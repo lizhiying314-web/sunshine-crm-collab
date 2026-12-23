@@ -1,0 +1,24 @@
+{
+  "name": "sunshine-crm-collab",
+  "private": true,
+  "version": "1.0.0",
+  "description": "SUNSHINE CRM 7-Person Collaborative Platform & Live Test Environment",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5180",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4180",
+    "sync:pull": "node scripts/github-sync.mjs pull",
+    "sync:push": "node scripts/github-sync.mjs push",
+    "sync:deploy": "node scripts/github-sync.mjs deploy"
+  },
+  "dependencies": {
+    "lucide-vue-next": "^0.468.0",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "typescript": "~5.6.2",
+    "vite": "^6.0.5"
+  }
+}

@@ -1,0 +1,344 @@
+<script setup lang="ts">
+import { moduleOwner } from '../shared/mockSeedData'
+import { X, CheckCircle2, FolderGit2, Copy, ArrowRight, Sparkles } from 'lucide-vue-next'
+import { CRM_MODULES, type RegisteredCrmModule } from './moduleRegistry'
+import { notifyToast, useCrmStore } from '../shared/crmSharedStore'
+import type { ModuleId } from '../shared/types'
+
+const emit = defineEmits<{ (e: 'close'): void }>()
+const store = useCrmStore()
+
+function buildColleaguePrompt(mod: RegisteredCrmModule): string {
+  return `你好！我们 7 个人正在协作开发 SUNSHINE CRM 平台。
+我负责的是【${mod.meta.code} ${mod.meta.name}】（负责人：${moduleOwner(mod.meta.id).name}）。
+
+请按以下步骤帮我完整开发我的模块：
+1. 先阅读项目根目录的 AGENTS.md、.agents/skills/sunshine-crm-module-builder/SKILL.md 以及 docs/MODULE_LOGIC_SPECS.md 中关于「${mod.meta.code} ${mod.meta.name}」的业务逻辑与会议手写修订要求；
+2. 严格遵守文件隔离红线：只允许新增或修改我专属目录 \`${mod.folderPath}\` 下的文件，绝对不要改动其他 6 位同事的目录或底层共享框架；
+3. 直接调用 \`src/shared/crmSharedStore.ts\` 中的 \`useCrmStore()\` 共享状态与跨模块方法（如打开公司详情 \`openCompanyDrawer\`、同步日程任务 \`upsertSharedTask\`、读取客群与统计口径），复用 \`src/styles/base.css\` 的统一企业级样式；
+4. 完整实现以下二级功能与业务规则：
+${mod.meta.subFeatures.map((f) => `   - ${f.title}（${f.subtitle}）：${f.rules.join('；')}`).join('\n')}
+${mod.meta.handwrittenNotes.length ? `5. 特别落实会议手写批注：${mod.meta.handwrittenNotes.join('；')}` : ''}
+完成后，请将 \`${mod.folderPath}module.meta.ts\` 中的 status 更新为 'completed'、progressPercent 更新为 100，并运行 \`npm run build\` 确保零报错！`
+}
+
+async function copyPrompt(mod: RegisteredCrmModule) {
+  await navigator.clipboard.writeText(buildColleaguePrompt(mod))
+  notifyToast(`已复制【${mod.meta.code} ${mod.meta.name} · ${moduleOwner(mod.meta.id).name}】专属 AI 开发指令！`)
+}
+
+function jumpTo(id: ModuleId) {
+  store.navigateToModule(id)
+  emit('close')
+}
+</script>
+
+<template>
+  <div class="drawer-backdrop" @click.self="emit('close')">
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <span class="eyebrow">GITHUB 实时同步测试环境 · 7人分工总控台</span>
+          <h2>SUNSHINE CRM 七模块协作进展与 AI 交付规范</h2>
+        </div>
+        <button type="button" class="crm-btn crm-btn-outline" @click="emit('close')">
+          <X :size="15" /> 关闭
+        </button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- 架构说明卡 -->
+        <div class="arch-banner">
+          <div class="arch-item">
+            <strong>1. 物理目录完全隔离（0 冲突）</strong>
+            <p>7 位负责人一人一个独立文件夹（<code>src/modules/01~07</code>），多人同时往 GitHub 推送代码绝不发生合并冲突。</p>
+          </div>
+          <div class="arch-item">
+            <strong>2. 内置专属 AI Skill 与一键提示词</strong>
+            <p>仓库内置 <code>.agents/skills/sunshine-crm-module-builder/</code>，同事用 Codex / Cursor / Claude 粘贴专属指令即可自动生成标准模块。</p>
+          </div>
+          <div class="arch-item">
+            <strong>3. 一键同步即更新线上测试网站</strong>
+            <p>内置跨平台同步命令 <code>npm run sync:push</code>，任何人推送代码后约 15 秒内线上测试网址自动刷新。</p>
+          </div>
+        </div>
+
+        <!-- 7 人模块进度列表 -->
+        <div class="module-grid">
+          <div
+            v-for="mod in CRM_MODULES"
+            :key="mod.meta.id"
+            class="mod-card crm-card"
+            :class="{ 'is-done': mod.meta.status === 'completed' }"
+          >
+            <div class="mod-card-top">
+              <div class="mod-title-row">
+                <span class="mod-code">{{ mod.meta.code }}</span>
+                <h3>{{ mod.meta.name }}</h3>
+                <span
+                  class="crm-badge"
+                  :class="mod.meta.status === 'completed' ? 'crm-badge-success' : 'crm-badge-neutral'"
+                >
+                  {{ mod.meta.status === 'completed' ? '已完成样板' : '任务舱就绪 · 待同事AI填入' }}
+                </span>
+              </div>
+              <div class="mod-owner-pill">
+                负责人：<strong>{{ moduleOwner(mod.meta.id).name }}</strong>（{{ moduleOwner(mod.meta.id).roleLabel }} · {{ mod.meta.ownerRole }}）
+              </div>
+            </div>
+
+            <p class="mod-summary">{{ mod.meta.summary }}</p>
+
+            <div class="mod-folder">
+              <FolderGit2 :size="13" />
+              <span>专属改动范围：<code>{{ mod.folderPath }}</code></span>
+              <span class="pdf-ref">对应规划稿：{{ mod.meta.pdfReferencePages }}</span>
+            </div>
+
+            <div v-if="mod.meta.handwrittenNotes.length" class="mod-notes">
+              <Sparkles :size="13" class="note-icon" />
+              <div>
+                <strong>会议手写修订重点：</strong>
+                <span>{{ mod.meta.handwrittenNotes.join(' ｜ ') }}</span>
+              </div>
+            </div>
+
+            <div class="mod-sub-tags">
+              <span v-for="sub in mod.meta.subFeatures" :key="sub.id" class="sub-chip" :class="{ done: sub.done }">
+                <CheckCircle2 v-if="sub.done" :size="11" />
+                {{ sub.title }}
+              </span>
+            </div>
+
+            <div class="mod-actions">
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="copyPrompt(mod)">
+                <Copy :size="12" /> 复制给 {{ moduleOwner(mod.meta.id).name }} 的 AI 开发指令
+              </button>
+              <button type="button" class="crm-btn crm-btn-soft crm-btn-sm" @click="jumpTo(mod.meta.id)">
+                进入模块查看 <ArrowRight :size="12" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(13, 21, 34, 0.42);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.drawer-panel {
+  width: min(920px, 94vw);
+  height: 100vh;
+  background: var(--crm-bg-canvas);
+  box-shadow: var(--crm-shadow-drawer);
+  display: flex;
+  flex-direction: column;
+}
+
+.drawer-header {
+  padding: 18px 24px;
+  background: #fff;
+  border-bottom: 1px solid var(--crm-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--crm-brand);
+}
+
+.drawer-header h2 {
+  font-size: 18px;
+  margin-top: 2px;
+}
+
+.drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px 36px;
+}
+
+.arch-banner {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.arch-item {
+  background: #fff;
+  border: 1px solid var(--crm-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.arch-item strong {
+  display: block;
+  font-size: 13px;
+  color: var(--crm-ink);
+  margin-bottom: 4px;
+}
+
+.arch-item p {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+  line-height: 1.45;
+}
+
+.arch-item code {
+  font-family: var(--crm-font-mono);
+  color: var(--crm-brand-active);
+  overflow-wrap: anywhere;
+}
+
+.module-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mod-card {
+  padding: 20px;
+}
+
+.mod-card.is-done {
+  border-color: var(--crm-teal-border);
+  box-shadow: inset 3px 0 var(--crm-teal);
+}
+
+.mod-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mod-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mod-code {
+  font-family: var(--crm-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--crm-ink);
+  color: #fff;
+}
+
+.mod-title-row h3 {
+  font-size: 16px;
+}
+
+.mod-owner-pill {
+  font-size: 12.5px;
+  color: var(--crm-text-secondary);
+}
+
+.mod-summary {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--crm-text-secondary);
+}
+
+.mod-folder {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.mod-folder code {
+  font-family: var(--crm-font-mono);
+  background: var(--crm-bg-subtle);
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--crm-ink);
+}
+
+.pdf-ref {
+  margin-left: auto;
+}
+
+.mod-notes {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--crm-brand-soft);
+  border: 1px solid var(--crm-brand-border);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--crm-brand-active);
+  overflow-wrap: anywhere;
+}
+
+.note-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.mod-sub-tags {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sub-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--crm-bg-subtle);
+  border: 1px solid var(--crm-border);
+  font-size: 12px;
+  color: var(--crm-text-secondary);
+}
+
+.sub-chip.done {
+  background: var(--crm-success-soft);
+  border-color: #A7F3D0;
+  color: #065F46;
+}
+
+.mod-actions {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--crm-border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.mod-title-row, .mod-folder, .mod-actions { flex-wrap: wrap; }
+.drawer-body { overscroll-behavior: contain; }
+.arch-item { min-width: 0; }
+@media (max-width: 760px) {
+  .arch-banner { grid-template-columns: minmax(0, 1fr); }
+  .drawer-panel { width: 100%; overflow-wrap: anywhere; }
+  .drawer-panel .crm-btn { white-space: normal; height: auto; padding-block: 6px; }
+}
+</style>

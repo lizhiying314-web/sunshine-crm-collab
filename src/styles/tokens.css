@@ -1,0 +1,67 @@
+/* ==========================================================================
+   SUNSHINE CRM — DESIGN TOKENS (Codex Visual Upgrade Layer)
+   Codex 视觉设计入口：所有颜色、圆角、阴影、间距与排版变量集中于此，方便一键升级全站视觉
+   ========================================================================== */
+:root {
+  /* Brand Palette (Aligned with SUNSHINE官网演示稿 V1.0.1 & CRM 产品规划稿) */
+  --crm-brand: #ED6D1E;
+  --crm-brand-hover: #D95C12;
+  --crm-brand-active: #B94A0C;
+  --crm-brand-soft: #FFF4EC;
+  --crm-brand-border: #FAD5BC;
+  --crm-amber: #F6AC1D;
+
+  /* Editorial Teal (Aligned with PDF 规划稿数据与状态辅色) */
+  --crm-teal: #0F766E;
+  --crm-teal-soft: #ECFDF5;
+  --crm-teal-border: #A7F3D0;
+
+  /* Neutral Surfaces */
+  --crm-bg-canvas: #F5F6F8;
+  --crm-bg-surface: #FFFFFF;
+  --crm-bg-subtle: #F7F8FA;
+  --crm-bg-hover: #F1F5F9;
+
+  /* Typography Ink */
+  --crm-ink: #192233;
+  --crm-text: #293345;
+  --crm-text-secondary: #505D70;
+  --crm-text-muted: #687588;
+  --crm-text-subtle: #8490A1;
+
+  /* Borders & Dividers */
+  --crm-border: #E4E7EC;
+  --crm-border-strong: #D8DDE5;
+
+  /* Semantic Status */
+  --crm-success: #12A66A;
+  --crm-success-soft: #ECFDF5;
+  --crm-warning: #D97706;
+  --crm-warning-soft: #FFFBEB;
+  --crm-danger: #DC2626;
+  --crm-danger-soft: #FEF2F2;
+  --crm-info: #2563EB;
+  --crm-info-soft: #EFF6FF;
+
+  /* Layout Metrics */
+  --crm-topbar-h: 52px;
+  --crm-sidebar-w: 196px;
+  --crm-radius-sm: 6px;
+  --crm-radius-md: 10px;
+  --crm-radius-lg: 12px;
+  --crm-radius-pill: 999px;
+
+  /* Elevation */
+  --crm-shadow-xs: 0 2px 4px rgba(25, 34, 51, 0.025);
+  --crm-shadow-sm: 0 2px 8px rgba(13, 21, 34, 0.06);
+  --crm-shadow-md: 0 8px 24px rgba(13, 21, 34, 0.10);
+  --crm-shadow-drawer: -12px 0 40px rgba(13, 21, 34, 0.14);
+
+  /* Font Stacks */
+  --crm-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --crm-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@media (max-width: 1360px) {
+  :root { --crm-sidebar-w: 184px; }
+}
