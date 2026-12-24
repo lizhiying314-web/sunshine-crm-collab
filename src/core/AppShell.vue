@@ -444,7 +444,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
               :class="{ active: store.activeModuleId.value === mod.meta.id }"
               @click="store.navigateToModule(mod.meta.id)"
             >
-              <component :is="moduleIcons[mod.meta.id]" :size="16" :stroke-width="1.8" />
+              <component :is="moduleIcons[mod.meta.id]" :size="17" :stroke-width="1.8" />
               <span class="nav-name">{{ mod.meta.name }}</span>
               <span class="nav-owner-tag">{{ moduleOwner(mod.meta.id).name }}</span>
               <span
@@ -530,10 +530,10 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   height: var(--crm-topbar-h);
   background: var(--crm-bg-surface);
   border-bottom: 1px solid var(--crm-border);
-  padding: 0 26px 0 0;
+  padding: 0 var(--crm-gutter) 0 0;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
 }
 
 .topbar-brand {
@@ -541,13 +541,13 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   align-items: center;
   width: var(--crm-sidebar-w);
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   cursor: pointer;
   flex-shrink: 0;
 }
 
 .brand-logo {
-  height: 28px;
+  height: 30px;
   width: auto;
 }
 
@@ -562,8 +562,8 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 6px;
-  padding: 7px;
+  border-radius: 8px;
+  padding: 9px;
   background: transparent;
   color: var(--crm-text-muted);
 }
@@ -571,26 +571,26 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 .topbar-search-wrap {
   position: relative;
   flex: 1;
-  max-width: 440px;
+  max-width: 480px;
   min-width: 0;
 }
 
 .topbar-search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 10px 0 12px;
+  gap: 10px;
+  height: var(--crm-control-h);
+  padding: 0 10px 0 14px;
   background: var(--crm-bg-subtle);
   border: 1px solid var(--crm-border);
-  border-radius: 8px;
-  transition: all 0.16s ease;
+  border-radius: 10px;
+  transition: border-color .16s, box-shadow .16s, background-color .16s;
 }
 
 .topbar-search:focus-within {
   background: #fff;
   border-color: var(--crm-brand);
-  box-shadow: 0 0 0 3px rgba(237, 109, 30, 0.12);
+  box-shadow: var(--crm-focus-ring);
 }
 
 .search-icon {
@@ -619,13 +619,13 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 
 .search-dropdown {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 10px);
   left: 0;
   right: 0;
   z-index: 60;
-  padding: 10px;
+  padding: 12px;
   box-shadow: var(--crm-shadow-md);
-  max-height: 400px;
+  max-height: min(480px, 75vh);
   overflow-y: auto;
 }
 
@@ -635,7 +635,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   align-items: center;
   font-size: 12px;
   color: var(--crm-text-muted);
-  padding: 4px 8px 8px;
+  padding: 6px 10px 12px;
   border-bottom: 1px solid var(--crm-border);
 }
 
@@ -652,9 +652,9 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 
 .search-group-label {
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--crm-text-muted);
-  padding: 4px 8px;
+  padding: 6px 10px;
 }
 
 .search-item {
@@ -665,7 +665,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   text-align: left;
   gap: 8px;
   overflow-wrap: anywhere;
-  padding: 10px;
+  padding: 12px 10px;
   border: 0;
   background: transparent;
   border-radius: 8px;
@@ -700,15 +700,15 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 
 .alert-badge {
   position: absolute;
-  top: -5px;
-  right: -5px;
-  min-width: 17px;
-  height: 17px;
+  top: -2px;
+  right: -2px;
+  min-width: 19px;
+  height: 19px;
   padding: 0 4px;
   border-radius: 999px;
   background: var(--crm-danger);
   color: #fff;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   display: grid;
   place-items: center;
@@ -717,11 +717,11 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 
 .alerts-popover {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 10px);
   right: 0;
-  width: 360px;
+  width: min(392px, 94vw);
   z-index: 65;
-  padding: 10px;
+  padding: 12px;
   box-shadow: var(--crm-shadow-md);
 }
 
@@ -729,38 +729,40 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  padding: 4px 6px 10px;
+  padding: 6px 10px 14px;
   border-bottom: 1px solid var(--crm-border);
 }
 
 .alerts-head strong {
   display: block;
-  font-size: 13.5px;
+  font-size: 15px;
   color: var(--crm-ink);
+  margin-bottom: 3px;
 }
 
 .alerts-head span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--crm-text-muted);
 }
 
 .alerts-list {
   margin-top: 6px;
-  max-height: 340px;
+  max-height: min(440px, 65vh);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .alert-row {
   width: 100%;
   text-align: left;
-  padding: 9px 10px;
+  padding: 12px 10px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   transition: background 0.14s ease;
+  flex: none;
 }
 
 .alert-row:hover {
@@ -770,8 +772,8 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 .alert-row-top {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-bottom: 3px;
+  gap: 9px;
+  margin-bottom: 5px;
   font-size: 13px;
   color: var(--crm-ink);
 }
@@ -780,13 +782,14 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   display: block;
   font-size: 12px;
   color: var(--crm-text-muted);
-  line-height: 1.4;
+  line-height: 1.65;
 }
 
 .search-meta {
   display: block;
   font-size: 12px;
   color: var(--crm-text-muted);
+  margin-top: 3px;
 }
 
 .search-jump {
@@ -795,7 +798,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   gap: 2px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--crm-brand);
+  color: var(--crm-brand-active);
   white-space: nowrap;
 }
 
@@ -810,7 +813,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
 
@@ -821,24 +824,24 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   font-size: 13px;
   color: var(--crm-text-secondary);
 }
-.collab-pill { background: white; border: 1px solid var(--crm-border); padding: 6px 11px; border-radius: 8px; }
+.collab-pill { background: white; border: 1px solid var(--crm-border); padding: 0 12px; border-radius: 9px; height: 38px; margin-left: 4px; }
 .collab-pill:hover, .role-switcher:hover, .icon-pill:hover { background: var(--crm-bg-subtle); }
 .icon-pill {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   border-radius: 8px;
-  border: 1px solid var(--crm-border);
-  background: #fff;
+  border: none;
+  background: transparent;
   color: var(--crm-text-secondary);
-  transition: all 0.15s ease;
+  transition: background-color .16s, color .16s;
 }
 .sandbox-reset-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 36px;
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid var(--crm-brand-border);
@@ -856,22 +859,22 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   background: var(--crm-brand);
   box-shadow: 0 0 0 3px rgba(237, 109, 30, 0.2);
 }
-.collab-count { font-size: 12px; color: var(--crm-teal); background: var(--crm-teal-soft); padding: 0 6px; border-radius: 5px; }
-.role-switcher { position: relative; border-left: 1px solid var(--crm-border); padding-left: 20px; margin-left: 8px; }
+.collab-count { font-size: 12px; color: var(--crm-teal); background: var(--crm-teal-soft); padding: 2px 7px; border-radius: 5px; font-weight: 600; }
+.role-switcher { position: relative; border-left: 1px solid var(--crm-border); padding-left: 18px; margin-left: 10px; }
 .role-select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .role-switcher:focus-within { outline: 2px solid var(--crm-brand); }
 .avatar {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   color: var(--crm-brand-active);
-  background: #ffe8d6;
+  background: #FBEADC;
   font-size: 15px;
   font-weight: 600;
 }
-.account { display: grid; margin-right: 8px; line-height: 1.4; }
+.account { display: grid; margin-right: 5px; line-height: 1.5; }
 .account strong { color: var(--crm-ink); font-size: 14px; }
 .account span { color: var(--crm-text-muted); font-size: 12px; }
 
@@ -886,7 +889,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   flex-shrink: 0;
   background: var(--crm-bg-surface);
   border-right: 1px solid var(--crm-border);
-  padding: 14px 10px;
+  padding: 18px 12px 14px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -896,31 +899,34 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   overflow-y: auto;
 }
 
-.sidebar-nav { display: grid; gap: 5px; }
+.sidebar-nav { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); }
 .sidebar-section-title {
   color: var(--crm-text-muted);
   font-size: 12px;
-  padding: 10px 16px 5px;
+  padding: 10px 12px 6px;
+  letter-spacing: .04em;
+  font-weight: 500;
 }
-.sidebar-section-title:not(:first-child) { border-top: 1px solid var(--crm-border); margin-top: 13px; padding-top: 20px; }
+.sidebar-section-title:not(:first-child) { border-top: 1px solid var(--crm-divider); margin-top: 16px; padding-top: 22px; }
 .nav-item {
   display: flex;
   align-items: center;
   gap: 9px;
-  height: 38px;
-  padding: 0 12px;
+  height: 44px;
+  padding: 0 11px;
   border: none;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: var(--crm-text-secondary);
   text-align: left;
   transition: background .15s ease;
 }
-.nav-name { white-space: nowrap; flex: 1; font-weight: 500; font-size: 13.5px; }
-.nav-owner-tag { font-size: 11px; color: var(--crm-text-subtle); white-space: nowrap; }
-.nav-item.active .nav-owner-tag { color: #ce530a; opacity: 0.85; }
+.nav-item svg { flex: none; }
+.nav-name { white-space: nowrap; flex: 1; font-weight: 500; font-size: 14px; }
+.nav-owner-tag { font-size: 12px; color: var(--crm-text-muted); white-space: nowrap; }
+.nav-item.active .nav-owner-tag { color: var(--crm-brand-active); opacity: 1; }
 .nav-item:hover { background: var(--crm-bg-hover); }
-.nav-item.active { color: #ce530a; background: #fff0e5; }
+.nav-item.active { color: var(--crm-brand-active); background: var(--crm-brand-soft); }
 .nav-item.active .nav-name { font-weight: 600; }
 .nav-status-dot {
   width: 6px;
@@ -931,7 +937,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 
 .nav-status-dot.completed {
   background: var(--crm-success);
-  box-shadow: 0 0 0 3px rgba(18, 166, 106, 0.16);
+  box-shadow: 0 0 0 3px var(--crm-teal-soft);
 }
 
 .nav-status-dot.in_progress {
@@ -945,7 +951,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 .sidebar-footer { margin-top: 24px; }
 .sidebar-footer summary {
   white-space: nowrap;
-  padding: 10px 7px;
+  padding: 12px 11px;
   font-size: 13px;
   color: var(--crm-text-muted);
   cursor: pointer;
@@ -960,7 +966,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 .footer-box {
   overflow-wrap: anywhere;
   margin-top: 6px;
-  padding: 10px;
+  padding: 12px;
   border-radius: 10px;
   background: var(--crm-bg-subtle);
   border: 1px solid var(--crm-border);
@@ -984,7 +990,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 .footer-box-desc {
   font-size: 12px;
   color: var(--crm-text-muted);
-  line-height: 1.45;
+  line-height: 1.65;
 }
 
 .footer-box-desc code {
@@ -995,7 +1001,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 .shell-main {
   flex: 1;
   min-width: 0;
-  padding: 10px 18px 18px;
+  padding: 22px var(--crm-gutter) 32px;
 }
 
 .global-toast {
@@ -1014,6 +1020,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   font-weight: 500;
   box-shadow: var(--crm-shadow-md);
   max-width: min(520px, calc(100vw - 48px));
+  pointer-events: none;
 }
 
 .global-toast.warning {
@@ -1033,8 +1040,13 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 .collapsed .shell-sidebar { width: 68px; }
 .collapsed :is(.sidebar-section-title, .nav-name, .nav-owner-tag, .nav-status-dot, .sidebar-footer) { display: none; }
 .collapsed .nav-item { justify-content: center; }
+@media (min-width: 1191px) and (max-height: 820px) {
+  .shell-main { padding-block: 18px 20px; }
+}
 @media (max-width: 1360px) {
-  .shell-main { padding: 10px 14px 16px; }
+  .nav-item { gap: 7px; padding-inline: 8px; }
+  .shell-sidebar { padding-inline: 10px; }
+  .sidebar-section-title { padding-inline: 8px; }
 }
 @media (max-width: 1120px) {
   .shell-sidebar { width: 68px; }
@@ -1047,6 +1059,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   .brand-crm-tag, .brand-divider, .account, .search-kbd, .collab-pill span, .collab-count { display: none; }
   .role-switcher { padding: 0; margin: 0; border: none; gap: 1px; }
   .topbar-actions { gap: 6px; }
+  .alerts-popover { position: fixed; right: 8px; top: var(--crm-topbar-h); }
   .search-dropdown { position: fixed; left: 8px; right: 8px; top: var(--crm-topbar-h); }
   .shell-body { display: block; }
   .shell-root .shell-sidebar { position: static; width: 100%; height: auto; padding: 5px; }

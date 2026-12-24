@@ -330,7 +330,7 @@ const dealStages: DealOpportunity['stage'][] = [
             <span class="crm-badge crm-badge-brand">{{ company.companyType }}</span>
             <span
               class="crm-badge"
-              :class="company.aiCredit.confirmedGrade === 'Unrated' ? 'crm-badge-neutral' : 'crm-badge-teal-solid'"
+              :class="company.aiCredit.confirmedGrade === 'Unrated' ? 'crm-badge-neutral' : 'crm-badge-teal'"
             >
               信用评估：{{
                 company.aiCredit.confirmedGrade === 'Unrated'
@@ -1215,13 +1215,13 @@ const dealStages: DealOpportunity['stage'][] = [
   position: fixed;
   inset: 0;
   z-index: 85;
-  background: rgba(13, 21, 34, 0.45);
+  background: var(--crm-overlay);
   display: flex;
   justify-content: flex-end;
 }
 
 .detail-drawer {
-  width: min(1080px, 96vw);
+  width: min(1120px, 96vw);
   overflow-y: auto;
   overscroll-behavior: contain;
   height: 100vh;
@@ -1229,23 +1229,26 @@ const dealStages: DealOpportunity['stage'][] = [
   box-shadow: var(--crm-shadow-drawer);
   display: flex;
   flex-direction: column;
+  --drawer-inset: 28px;
+  overflow-wrap: anywhere;
 }
 
 .detail-header {
-  padding: 18px 24px 0;
+  padding: 22px var(--drawer-inset) 16px;
   background: #fff;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+  flex: none;
 }
 
 .dh-code-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .dh-code {
@@ -1255,19 +1258,16 @@ const dealStages: DealOpportunity['stage'][] = [
   color: var(--crm-text-muted);
 }
 
-.crm-badge-teal-solid {
-  background: var(--crm-teal);
-  color: #fff;
-}
-
 .dh-name {
-  font-size: 22px;
+  font-size: 23px;
   color: var(--crm-ink);
+  font-weight: 650;
+  line-height: 1.35;
 }
 
 .dh-materials {
-  margin-top: 3px;
-  font-size: 12.5px;
+  margin-top: 5px;
+  font-size: 13px;
   color: var(--crm-text-secondary);
 }
 
@@ -1278,21 +1278,22 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .blacklist-banner {
-  background: #FEF2F2;
-  border-bottom: 1px solid #FECACA;
-  color: #991B1B;
-  padding: 10px 24px;
+  background: var(--crm-danger-soft);
+  border-bottom: 0;
+  color: #9B3633;
+  padding: 12px var(--drawer-inset);
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 12.5px;
+  line-height: 1.65;
 }
 
 .readonly-banner {
-  background: #EFF6FF;
-  border-bottom: 1px solid #BFDBFE;
-  color: #1E40AF;
-  padding: 8px 24px;
+  background: var(--crm-info-soft);
+  border-bottom: 0;
+  color: var(--crm-info);
+  padding: 10px var(--drawer-inset);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1301,26 +1302,27 @@ const dealStages: DealOpportunity['stage'][] = [
 
 .pinned-summary {
   background: #fff;
-  border-bottom: 1px solid var(--crm-border);
-  padding: 14px 24px;
+  border-bottom: 1px solid var(--crm-divider);
+  padding: 0 var(--drawer-inset) 14px;
+  flex: none;
 }
 
 .ps-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
 .ps-item {
-  padding: 10px 14px;
-  border-radius: 8px;
+  padding: 12px 16px;
+  border-radius: 10px;
   background: var(--crm-bg-subtle);
   display: flex;
   flex-direction: column;
 }
 
 .ps-item.highlight-comm {
-  background: #ecf8f5;
+  background: var(--crm-teal-soft);
 }
 
 .ps-label {
@@ -1329,9 +1331,10 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .ps-val {
-  font-size: 15px;
+  font-size: 16px;
   color: var(--crm-ink);
-  margin: 2px 0;
+  margin: 4px 0;
+  font-weight: 600;
 }
 
 .ps-sub {
@@ -1348,17 +1351,17 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .ps-bottom-bar {
-  margin-top: 10px;
+  margin-top: 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .ps-obstacle {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 8px;
+  font-size: 13px;
   color: var(--crm-text-secondary);
 }
 
@@ -1370,49 +1373,53 @@ const dealStages: DealOpportunity['stage'][] = [
 .ps-task-strip {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .ps-task-chip {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 7px 12px;
-  border-radius: 8px;
-  background: #f4f7fc;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #F2F6FA;
   font-size: 13px;
-  color: #374b6a;
+  color: #41566D;
 }
 
 .overdue-tag {
   margin-left: 6px;
-  padding: 1px 6px;
+  padding: 3px 7px;
   border-radius: 4px;
-  background: var(--crm-danger);
-  color: #fff;
+  background: var(--crm-danger-soft);
+  color: var(--crm-danger);
   font-style: normal;
   font-size: 12px;
+  font-weight: 600;
 }
 
 .reschedule-pop {
   width: 100%;
   display: flex;
-  gap: 8px;
-  margin-top: 6px;
+  gap: 10px;
+  margin-top: 2px;
+  align-items: center;
 }
 
 .ps-task-chip > span { flex: 1; }
+.reschedule-pop input[type="text"] { flex: 1; }
+.blacklist-banner + .pinned-summary, .readonly-banner + .pinned-summary { padding-top: 14px; }
 
 .detail-tabs {
   flex: none;
   justify-content: space-between;
   background: #fff;
   border-bottom: 1px solid var(--crm-border);
-  padding: 0 24px;
+  padding: 0 var(--drawer-inset);
   display: flex;
-  gap: 6px;
+  gap: 12px;
   overflow-x: auto;
 }
 
@@ -1420,69 +1427,72 @@ const dealStages: DealOpportunity['stage'][] = [
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 46px;
+  height: 50px;
   padding: 0 3px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
   font-size: 13px;
-  font-weight: 600;
-  color: var(--crm-text-muted);
+  font-weight: 500;
+  color: var(--crm-text-secondary);
   white-space: nowrap;
 }
 
 .detail-tabs button:hover { color: var(--crm-brand-active); }
 .detail-tabs button.active {
-  color: #ce530a;
+  color: var(--crm-brand-active);
   border-bottom-color: var(--crm-brand);
+  font-weight: 600;
 }
 
 .detail-body {
   min-height: 290px;
   flex: 1;
   overflow-y: auto;
-  padding: 18px 24px 36px;
+  padding: 20px var(--drawer-inset) 40px;
 }
 
 .tab-pane {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
 }
 
 .form-box,
 .chain-box,
 .audit-card,
 .market-card {
-  padding: 18px 20px;
+  padding: 22px 24px;
 }
 
 .form-box h3,
 .chain-box h3,
 .market-card h3 {
-  font-size: 14.5px;
+  font-size: 15px;
   color: var(--crm-ink);
-  margin-bottom: 10px;
+  margin-bottom: 16px;
+  font-weight: 600;
 }
 
 .form-grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
 }
 
 .form-grid-3 {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 16px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
+  gap: 6px;
+  font-size: 13px;
   color: var(--crm-text-secondary);
+  min-width: 0;
 }
 
 .mt-8 {
@@ -1524,18 +1534,18 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .next-task-subbox {
-  margin-top: 10px;
-  padding: 10px;
+  margin-top: 14px;
+  padding: 14px;
   border-radius: 8px;
-  background: var(--crm-brand-soft);
-  border: 1px solid var(--crm-brand-border);
+  background: var(--crm-bg-subtle);
+  border: 1px solid var(--crm-divider);
   display: grid;
-  grid-template-columns: 140px 1fr 145px 110px;
-  gap: 8px;
+  grid-template-columns: 150px minmax(0,1fr) 155px 125px;
+  gap: 12px;
 }
 
 .form-footer {
-  margin-top: 12px;
+  margin-top: 18px;
   display: flex;
   justify-content: flex-end;
 }
@@ -1549,7 +1559,7 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .timeline-header h3 {
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .tl-filters {
@@ -1559,53 +1569,56 @@ const dealStages: DealOpportunity['stage'][] = [
 
 .tl-filters button {
   flex: 1 0 auto;
-  padding: 7px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--crm-border);
-  background: #fff;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
   font-size: 12px;
   color: var(--crm-text-secondary);
 }
 
+.tl-filters button:hover { background: var(--crm-bg-hover); }
 .tl-filters button.active {
-  background: var(--crm-ink);
-  color: #fff;
-  border-color: var(--crm-ink);
+  background: white;
+  color: var(--crm-brand-active);
+  border-color: var(--crm-border);
+  box-shadow: var(--crm-shadow-xs);
+  font-weight: 600;
 }
 
 .timeline-list {
   margin-left: 7px;
-  padding-left: 20px;
+  padding-left: 24px;
   border-left: 1px solid var(--crm-border-strong);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 .tl-card::before {
   content: '';
   position: absolute;
-  left: -27px;
-  top: 19px;
+  left: -31px;
+  top: 24px;
   width: 11px;
   height: 11px;
-  background: var(--crm-teal);
+  background: var(--crm-success);
   border: 2px solid white;
   border-radius: 50%;
   box-shadow: 0 0 0 1px var(--crm-teal-border);
 }
 .tl-card {
   position: relative;
-  padding: 14px 18px;
+  padding: 18px 22px;
 }
 
 .tl-card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 6px;
-  font-size: 13px;
+  margin-bottom: 9px;
+  font-size: 14px;
 }
 
 .tl-time {
@@ -1620,15 +1633,19 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .tl-summary {
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--crm-text-secondary);
+  line-height: 1.8;
+  white-space: pre-wrap;
 }
 
 .tl-tags {
-  margin-top: 8px;
+  margin-top: 12px;
   display: flex;
-  gap: 12px;
+  gap: 8px 18px;
   font-size: 12px;
+  flex-wrap: wrap;
+  line-height: 1.65;
 }
 
 .tl-obstacle {
@@ -1649,22 +1666,22 @@ const dealStages: DealOpportunity['stage'][] = [
 .chain-steps {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  gap: 12px;
 }
 
 .chain-step {
-  padding: 9px 11px;
-  border-radius: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
   background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
+  border: 1px solid var(--crm-divider);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 5px;
 }
 
 .chain-step.done {
-  background: #eef9f6;
-  border-color: #ccebe1;
+  background: var(--crm-teal-soft);
+  border-color: transparent;
 }
 
 .chain-step span {
@@ -1673,26 +1690,27 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .chain-step strong {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--crm-ink);
+  font-weight: 600;
 }
 
 .quota-bar {
-  margin-top: 12px;
-  padding: 10px 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
   border-radius: 8px;
-  background: var(--crm-brand-soft);
-  border: 1px solid var(--crm-brand-border);
+  background: var(--crm-bg-subtle);
+  border: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 18px;
-  font-size: 12.5px;
+  gap: 10px 20px;
+  font-size: 13px;
 }
 
 .audit-bridge-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
 }
 
 .audit-head {
@@ -1710,15 +1728,16 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .audit-note {
-  margin-top: 8px;
-  font-size: 12.5px;
+  margin-top: 12px;
+  font-size: 13px;
   color: var(--crm-text-secondary);
+  line-height: 1.7;
 }
 
 .audit-sim-bar {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--crm-border);
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--crm-divider);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1726,13 +1745,8 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .sim-label {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--crm-text-muted);
-}
-
-.lost-pill.current {
-  background: #991B1B;
-  border-color: #991B1B;
 }
 
 .lost-deal-box {
@@ -1748,14 +1762,15 @@ const dealStages: DealOpportunity['stage'][] = [
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .simple-list li {
-  padding: 8px 10px;
+  padding: 12px 14px;
   border-radius: 8px;
   background: var(--crm-bg-subtle);
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.65;
 }
 
 .list-meta {
@@ -1776,27 +1791,28 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .interest-group {
-  padding: 7px 0;
-  border-bottom: 1px dashed var(--crm-border);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--crm-divider);
   font-size: 12.5px;
+  line-height: 1.7;
 }
 
 .credit-tri-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+  gap: 16px;
 }
 
 .tri-card {
-  padding: 14px 16px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 7px;
 }
 
 .tri-card.highlight {
   border-color: var(--crm-teal-border);
-  background: #effaf6;
+  background: #F5FBF9;
 }
 
 .tri-label {
@@ -1805,7 +1821,7 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .tri-big {
-  font-size: 20px;
+  font-size: 22px;
   color: var(--crm-ink);
 }
 
@@ -1817,8 +1833,9 @@ const dealStages: DealOpportunity['stage'][] = [
 .bg-check-rows {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   font-size: 13px;
+  line-height: 1.75;
 }
 
 .bg-check-rows span {
@@ -1826,11 +1843,11 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .credit-confirm-box {
-  margin-top: 14px;
-  padding: 12px 14px;
+  margin-top: 18px;
+  padding: 16px 18px;
   border-radius: 10px;
   background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
+  border: 1px solid var(--crm-divider);
 }
 
 .credit-confirm-box h4 {
@@ -1838,12 +1855,12 @@ const dealStages: DealOpportunity['stage'][] = [
   align-items: center;
   gap: 6px;
   font-size: 13.5px;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
 }
 
 .cc-controls {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -1866,20 +1883,21 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .coach-topics {
-  margin: 0 0 10px;
+  margin: 0 0 14px;
   padding-left: 18px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--crm-teal);
+  line-height: 1.75;
 }
 
 .draft-box {
-  padding: 12px;
+  padding: 16px 18px;
   border-radius: 8px;
-  background: #F8FAFC;
-  border: 1px solid var(--crm-border);
-  font-size: 12.5px;
+  background: var(--crm-bg-subtle);
+  border: 1px solid var(--crm-divider);
+  font-size: 13px;
   color: var(--crm-ink);
-  line-height: 1.55;
+  line-height: 1.8;
 }
 
 .sec-head-inline {
@@ -1887,7 +1905,7 @@ const dealStages: DealOpportunity['stage'][] = [
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 16px;
 }
 
 .sub-caption {
@@ -1896,15 +1914,15 @@ const dealStages: DealOpportunity['stage'][] = [
 }
 
 .sub-create-panel {
-  padding: 12px;
+  padding: 16px 18px;
   border-radius: 10px;
   background: var(--crm-bg-subtle);
   border: 1px solid var(--crm-border);
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .deal-item {
-  padding: 12px;
+  padding: 16px 18px;
   border-radius: 10px;
   background: var(--crm-bg-subtle);
   border: 1px solid var(--crm-border);
@@ -1914,7 +1932,8 @@ const dealStages: DealOpportunity['stage'][] = [
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
+  gap: 12px;
 }
 
 .deal-meta {
@@ -1927,37 +1946,37 @@ const dealStages: DealOpportunity['stage'][] = [
 .stage-stepper {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .stage-pill {
   flex: 1 0 auto;
-  padding: 7px 10px;
-  border-radius: 6px;
+  padding: 9px 10px;
+  border-radius: 8px;
   border: 1px solid var(--crm-border);
   background: #fff;
   font-size: 12px;
 }
 
 .stage-pill.current {
-  background: var(--crm-brand);
-  border-color: var(--crm-brand);
-  color: #fff;
+  background: var(--crm-brand-soft);
+  border-color: var(--crm-brand-border);
+  color: var(--crm-brand-active);
   font-weight: 600;
 }
 
 .period-card {
-  padding: 12px 14px;
+  padding: 18px;
   border-radius: 10px;
   border: 1px solid var(--crm-border);
-  margin-top: 10px;
+  margin-top: 14px;
 }
 
 .period-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
   font-size: 13px;
 }
 
@@ -1969,15 +1988,16 @@ const dealStages: DealOpportunity['stage'][] = [
 .outcome-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 8px;
+  gap: 12px;
 }
 
 .outcome-cell {
-  padding: 8px 10px;
+  padding: 12px 14px;
   border-radius: 8px;
   background: var(--crm-bg-subtle);
   display: flex;
   flex-direction: column;
+  gap: 5px;
 }
 
 .outcome-cell.highlight {
@@ -2004,19 +2024,32 @@ const dealStages: DealOpportunity['stage'][] = [
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 12px;
+  padding: 14px 16px;
   border-radius: 8px;
   background: var(--crm-bg-subtle);
+  gap: 12px;
 }
 
 .empty-tip {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--crm-text-muted);
+  line-height: 1.7;
 }
 
+.form-box > .mt-8 { margin-top: 14px; }
+.sec-head-inline h3, .chain-top h3, .ai-coach-head h3 { margin-bottom: 4px; }
+.stage-pill.lost-pill.current { color: var(--crm-danger); background: var(--crm-danger-soft); border-color: #EBC8C4; }
+.deal-item + .deal-item { margin-top: 12px; }
 .tri-card.highlight .tri-big, .chain-step.done strong { color: var(--crm-teal); }
 .stage-pill:hover { border-color: var(--crm-brand); }
 .chain-top, .audit-head, .ai-coach-head, .timeline-header, .tl-filters, .period-head { flex-wrap: wrap; gap: 8px; }
+@media (max-height: 820px) {
+  .detail-header { padding-block: 16px 12px; }
+  .ps-item { padding-block: 10px; }
+  .ps-bottom-bar { margin-top: 10px; gap: 8px; }
+  .ps-task-chip { padding-block: 8px; }
+  .detail-tabs button { height: 46px; }
+}
 @media (max-width: 960px), (max-height: 680px) {
   .detail-drawer { display: block; }
   .detail-tabs { position: sticky; top: 0; z-index: 1; gap: 20px; }
@@ -2024,8 +2057,9 @@ const dealStages: DealOpportunity['stage'][] = [
   .ps-grid, .outcome-grid, .chain-steps { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
 @media (max-width: 760px) {
-  .detail-drawer { width: 100%; overflow-wrap: anywhere; }
-  .detail-header, .detail-body, .pinned-summary, .detail-tabs { padding-inline: 12px; }
+  .detail-drawer { width: 100%; --drawer-inset: 12px; }
+  .next-task-subbox { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-box, .chain-box, .audit-card, .market-card { padding: 16px; }
   .detail-header, .dh-actions, .ps-task-chip, .ai-btns, .sec-head-inline, .tl-tags, .reschedule-pop, .deal-top { flex-wrap: wrap; }
   .detail-drawer .crm-badge { white-space: normal; }
   .form-grid-2, .form-grid-3, .credit-tri-grid, .audit-bridge-grid { grid-template-columns: minmax(0,1fr); }

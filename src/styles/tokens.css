@@ -7,54 +7,60 @@
   --crm-brand: #ED6D1E;
   --crm-brand-hover: #D95C12;
   --crm-brand-active: #B94A0C;
-  --crm-brand-soft: #FFF4EC;
-  --crm-brand-border: #FAD5BC;
+  --crm-brand-soft: #FFF5EC;
+  --crm-brand-border: #F2D6BE;
   --crm-amber: #F6AC1D;
 
   /* Editorial Teal (Aligned with PDF 规划稿数据与状态辅色) */
   --crm-teal: #0F766E;
-  --crm-teal-soft: #ECFDF5;
-  --crm-teal-border: #A7F3D0;
+  --crm-teal-soft: #EDF7F4;
+  --crm-teal-border: #CDE6DF;
 
   /* Neutral Surfaces */
-  --crm-bg-canvas: #F5F6F8;
+  --crm-bg-canvas: #F5F7F9;
   --crm-bg-surface: #FFFFFF;
-  --crm-bg-subtle: #F7F8FA;
-  --crm-bg-hover: #F1F5F9;
+  --crm-bg-subtle: #F7F9FB;
+  --crm-bg-hover: #F0F4F7;
 
   /* Typography Ink */
-  --crm-ink: #192233;
-  --crm-text: #293345;
-  --crm-text-secondary: #505D70;
-  --crm-text-muted: #687588;
-  --crm-text-subtle: #8490A1;
+  --crm-ink: #202D40;
+  --crm-text: #303D50;
+  --crm-text-secondary: #516075;
+  --crm-text-muted: #667488;
+  --crm-text-subtle: #7B899B;
 
   /* Borders & Dividers */
-  --crm-border: #E4E7EC;
-  --crm-border-strong: #D8DDE5;
+  --crm-border: #E6EAF0;
+  --crm-border-strong: #D9DFE7;
 
   /* Semantic Status */
-  --crm-success: #12A66A;
-  --crm-success-soft: #ECFDF5;
-  --crm-warning: #D97706;
-  --crm-warning-soft: #FFFBEB;
-  --crm-danger: #DC2626;
-  --crm-danger-soft: #FEF2F2;
-  --crm-info: #2563EB;
-  --crm-info-soft: #EFF6FF;
+  --crm-success: #339678;
+  --crm-success-soft: #EDF7F4;
+  --crm-warning: #996019;
+  --crm-warning-soft: #FCF6E9;
+  --crm-danger: #BF413B;
+  --crm-danger-soft: #FDF1EF;
+  --crm-info: #46688F;
+  --crm-info-soft: #EFF4FA;
 
   /* Layout Metrics */
-  --crm-topbar-h: 52px;
-  --crm-sidebar-w: 196px;
-  --crm-radius-sm: 6px;
+  --crm-topbar-h: 64px;
+  --crm-sidebar-w: 208px;
+  --crm-radius-sm: 8px;
   --crm-radius-md: 10px;
-  --crm-radius-lg: 12px;
+  --crm-radius-lg: 14px;
   --crm-radius-pill: 999px;
 
+  --crm-gutter: 24px;
+  --crm-control-h: 38px;
+  --crm-divider: #EDF0F4;
+  --crm-overlay: rgba(28, 40, 56, 0.34);
+  --crm-focus-ring: 0 0 0 3px rgba(237, 109, 30, 0.11);
+
   /* Elevation */
-  --crm-shadow-xs: 0 2px 4px rgba(25, 34, 51, 0.025);
-  --crm-shadow-sm: 0 2px 8px rgba(13, 21, 34, 0.06);
-  --crm-shadow-md: 0 8px 24px rgba(13, 21, 34, 0.10);
+  --crm-shadow-xs: 0 1px 2px #23344904, 0 4px 14px #23344903;
+  --crm-shadow-sm: 0 2px 6px #2334490D;
+  --crm-shadow-md: 0 3px 8px #23344908, 0 16px 42px #2334491A;
   --crm-shadow-drawer: -12px 0 40px rgba(13, 21, 34, 0.14);
 
   /* Font Stacks */
@@ -63,5 +69,5 @@
 }
 
 @media (max-width: 1360px) {
-  :root { --crm-sidebar-w: 184px; }
+  :root { --crm-sidebar-w: 188px; --crm-gutter: 18px; }
 }

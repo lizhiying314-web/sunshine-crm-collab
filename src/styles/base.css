@@ -23,6 +23,7 @@ h1, h2, h3, h4, p {
 
 button, input, select, textarea {
   font: inherit;
+  font-variant-numeric: tabular-nums;
   color: inherit;
 }
 
@@ -36,6 +37,7 @@ button {
   border: 1px solid var(--crm-border);
   border-radius: var(--crm-radius-lg);
   box-shadow: var(--crm-shadow-xs);
+  min-width: 0;
 }
 
 .crm-btn {
@@ -43,13 +45,13 @@ button {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 36px;
+  height: var(--crm-control-h);
   padding: 0 14px;
-  border-radius: 7px;
+  border-radius: var(--crm-radius-sm);
   font-size: 13px;
   font-weight: 500;
   border: 1px solid transparent;
-  transition: all 0.16s ease;
+  transition: background-color .16s, border-color .16s, box-shadow .16s, color .16s;
   white-space: nowrap;
 }
 
@@ -74,8 +76,9 @@ button {
   color: var(--crm-text);
 }
 .crm-btn-outline:hover:not(:disabled) {
-  border-color: var(--crm-brand);
-  color: var(--crm-brand);
+  border-color: var(--crm-brand-border);
+  background: var(--crm-brand-soft);
+  color: var(--crm-brand-active);
 }
 
 .crm-btn-soft {
@@ -84,7 +87,7 @@ button {
   color: var(--crm-brand-active);
 }
 .crm-btn-soft:hover:not(:disabled) {
-  background: #FFE7D4;
+  background: #FDEBD9;
 }
 
 .crm-btn-teal {
@@ -93,7 +96,7 @@ button {
   color: var(--crm-teal);
 }
 .crm-btn-teal:hover:not(:disabled) {
-  background: #D1FAE5;
+  background: #DDEFE9;
 }
 
 .crm-btn-danger {
@@ -103,7 +106,7 @@ button {
 }
 
 .crm-btn-sm {
-  height: 28px;
+  height: 30px;
   padding: 0 10px;
   font-size: 12px;
   border-radius: 6px;
@@ -113,7 +116,7 @@ button {
   background: #fff;
   min-width: 0;
   border: 1px solid var(--crm-border-strong);
-  border-radius: 7px;
+  border-radius: var(--crm-radius-sm);
   padding: 6px 11px;
   font-size: 13px;
   outline: none;
@@ -121,35 +124,37 @@ button {
 }
 
 .crm-input, .crm-select {
-  height: 36px;
+  height: var(--crm-control-h);
 }
 
 .crm-input:focus, .crm-select:focus, .crm-textarea:focus {
   border-color: var(--crm-brand);
-  box-shadow: 0 0 0 3px rgba(237, 109, 30, 0.12);
+  box-shadow: var(--crm-focus-ring);
 }
 
 .crm-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
 }
 
 .crm-badge-brand { background: var(--crm-brand-soft); color: var(--crm-brand-active); }
-.crm-badge-teal, .crm-badge-success { background: #E7F7F1; color: #087659; }
-.crm-badge-warning { background: #FFF4DB; color: #985800; }
-.crm-badge-danger { background: #FFF0EE; color: #BE3E34; }
-.crm-badge-info { background: #EDF4FF; color: #315FB3; }
-.crm-badge-neutral { background: #EFF2F6; color: #526075; }
+.crm-badge-teal, .crm-badge-success { background: var(--crm-teal-soft); color: var(--crm-teal); }
+.crm-badge-warning { background: var(--crm-warning-soft); color: var(--crm-warning); }
+.crm-badge-danger { background: var(--crm-danger-soft); color: var(--crm-danger); }
+.crm-badge-info { background: var(--crm-info-soft); color: var(--crm-info); }
+.crm-badge-neutral { background: var(--crm-bg-hover); color: var(--crm-text-secondary); }
 
 .crm-table-wrap {
   width: 100%;
   overflow-x: auto;
+  min-width: 0;
+  overscroll-behavior-x: contain;
 }
 
 .crm-table {
@@ -160,9 +165,9 @@ button {
 
 .crm-table th {
   text-align: left;
-  padding: 11px 14px;
+  padding: 13px 16px;
   background: var(--crm-bg-subtle);
-  color: var(--crm-text-muted);
+  color: var(--crm-text-secondary);
   font-weight: 500;
   font-size: 12px;
   border-bottom: 1px solid var(--crm-border);
@@ -170,19 +175,20 @@ button {
 }
 
 .crm-table td {
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--crm-border);
+  padding: 15px 16px;
+  border-bottom: 1px solid var(--crm-divider);
   vertical-align: middle;
 }
 
 .crm-table tbody tr:hover {
-  background: #FAFBFD;
+  background: var(--crm-bg-subtle);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
+/* WebView 保留原生选择箭头，不叠加背景图标。 */
 .crm-select {
   background-color: #fff;
   padding-right: 10px;
@@ -191,10 +197,11 @@ button {
   text-overflow: ellipsis;
   cursor: pointer;
 }
+.crm-textarea { line-height: 1.65; }
 .crm-input::placeholder, .crm-textarea::placeholder { color: var(--crm-text-subtle); }
-.crm-input:disabled { background: var(--crm-bg-subtle); }
+:is(.crm-input, .crm-textarea, .crm-select):disabled { background: var(--crm-bg-subtle); }
 :is(.crm-input, .crm-select, .crm-textarea):hover:not(:disabled, :focus) { border-color: #a7b0bd; }
-button:focus-visible, summary:focus-visible, a:focus-visible {
+button:focus-visible, summary:focus-visible, a:focus-visible, [role="button"]:focus-visible {
   outline: 2px solid var(--crm-brand);
   outline-offset: 2px;
 }
@@ -202,7 +209,7 @@ input:is([type=checkbox],[type=radio]) { cursor: pointer; width: 15px; height: 1
 input:disabled { cursor: not-allowed; }
 .crm-btn:active:not(:disabled) { transform: translateY(1px); }
 .crm-table tr:last-child td { border-bottom: none; }
-.crm-table th { color: var(--crm-text-secondary); }
+
 body:has(.detail-backdrop, .drawer-backdrop, .modal-backdrop) { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .detail-drawer, .drawer-panel { animation: slide-in .2s ease-out; }

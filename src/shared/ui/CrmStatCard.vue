@@ -28,10 +28,10 @@ defineProps<{
 
 <style scoped>
 .std-stat-card {
-  padding: 12px 16px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 6px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
@@ -41,16 +41,17 @@ defineProps<{
 
 .std-stat-card.clickable:hover {
   border-color: var(--crm-brand-border);
+  box-shadow: var(--crm-shadow-sm);
 }
 
 .std-stat-card.active {
-  border-color: var(--crm-brand);
+  border-color: var(--crm-brand-border);
   background: var(--crm-brand-soft);
 }
 
 .ssc-label {
-  font-size: 12px;
-  color: var(--crm-text-muted);
+  font-size: 13px;
+  color: var(--crm-text-secondary);
 }
 
 .ssc-value-row {
@@ -60,8 +61,8 @@ defineProps<{
 }
 
 .ssc-value-row strong {
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 24px;
+  font-weight: 650;
   color: var(--crm-ink);
   line-height: 1.2;
 }
@@ -82,7 +83,8 @@ defineProps<{
 }
 
 .ssc-hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--crm-text-muted);
+  line-height: 1.6;
 }
 </style>

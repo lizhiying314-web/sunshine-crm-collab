@@ -139,7 +139,9 @@ function jumpTo(id: ModuleId) {
               <Sparkles :size="13" class="note-icon" />
               <div>
                 <strong>会议手写修订重点：</strong>
-                <span>{{ mod.meta.handwrittenNotes.join(' ｜ ') }}</span>
+                <ul>
+                  <li v-for="(note, index) in mod.meta.handwrittenNotes" :key="index">{{ note }}</li>
+                </ul>
               </div>
             </div>
 
@@ -170,13 +172,13 @@ function jumpTo(id: ModuleId) {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgba(13, 21, 34, 0.42);
+  background: var(--crm-overlay);
   display: flex;
   justify-content: flex-end;
 }
 
 .drawer-panel {
-  width: min(920px, 94vw);
+  width: min(960px, 94vw);
   height: 100vh;
   background: var(--crm-bg-canvas);
   box-shadow: var(--crm-shadow-drawer);
@@ -185,7 +187,7 @@ function jumpTo(id: ModuleId) {
 }
 
 .drawer-header {
-  padding: 18px 24px;
+  padding: 22px 28px;
   background: #fff;
   border-bottom: 1px solid var(--crm-border);
   display: flex;
@@ -195,33 +197,35 @@ function jumpTo(id: ModuleId) {
 }
 
 .eyebrow {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--crm-brand);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: .04em;
+  color: var(--crm-text-muted);
 }
 
 .drawer-header h2 {
-  font-size: 18px;
-  margin-top: 2px;
+  font-size: 20px;
+  margin-top: 5px;
+  font-weight: 650;
+  color: var(--crm-ink);
 }
 
 .drawer-body {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px 36px;
+  padding: 22px 28px 40px;
 }
 
 .arch-banner {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  margin-bottom: 18px;
+  gap: 14px;
+  margin-bottom: 20px;
 }
 
 .progress-overview {
-  padding: 14px 16px;
-  margin-bottom: 14px;
+  padding: 20px 22px;
+  margin-bottom: 16px;
 }
 
 .po-top {
@@ -230,13 +234,14 @@ function jumpTo(id: ModuleId) {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 16px;
 }
 
 .po-top strong {
   display: block;
-  font-size: 13.5px;
+  font-size: 15px;
   color: var(--crm-ink);
+  margin-bottom: 4px;
 }
 
 .po-sub {
@@ -246,61 +251,63 @@ function jumpTo(id: ModuleId) {
 
 .po-btns {
   display: flex;
-  gap: 8px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .po-track {
-  height: 8px;
+  height: 7px;
   border-radius: 999px;
-  background: #E2E8F0;
+  background: var(--crm-bg-hover);
   overflow: hidden;
 }
 
 .po-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--crm-brand), var(--crm-teal));
+  background: var(--crm-success);
 }
 
 .arch-item {
   background: #fff;
   border: 1px solid var(--crm-border);
-  border-radius: 12px;
-  padding: 12px 14px;
+  border-radius: var(--crm-radius-lg);
+  padding: 16px 18px;
 }
 
 .arch-item strong {
   display: block;
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--crm-ink);
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 .arch-item p {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--crm-text-muted);
-  line-height: 1.45;
+  line-height: 1.7;
 }
 
 .arch-item code {
   font-family: var(--crm-font-mono);
-  color: var(--crm-brand-active);
+  color: var(--crm-text-secondary);
   overflow-wrap: anywhere;
+  font-size: 12px;
 }
 
 .module-grid {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 18px;
 }
 
 .mod-card {
-  padding: 20px;
+  padding: 22px 24px;
 }
 
 .mod-card.is-done {
   border-color: var(--crm-teal-border);
-  box-shadow: inset 3px 0 var(--crm-teal);
+  box-shadow: inset 3px 0 var(--crm-teal-border);
 }
 
 .mod-card-top {
@@ -314,21 +321,23 @@ function jumpTo(id: ModuleId) {
 .mod-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .mod-code {
   font-family: var(--crm-font-mono);
   font-size: 12px;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 6px;
-  background: var(--crm-ink);
-  color: #fff;
+  background: var(--crm-bg-hover);
+  color: var(--crm-text-secondary);
 }
 
 .mod-title-row h3 {
-  font-size: 16px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--crm-ink);
 }
 
 .mod-owner-pill {
@@ -337,18 +346,20 @@ function jumpTo(id: ModuleId) {
 }
 
 .mod-summary {
-  margin-top: 8px;
-  font-size: 13px;
+  margin-top: 12px;
+  font-size: 13.5px;
   color: var(--crm-text-secondary);
+  line-height: 1.75;
 }
 
 .mod-folder {
-  margin-top: 10px;
+  margin-top: 12px;
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 12px;
   color: var(--crm-text-muted);
+  line-height: 1.65;
 }
 
 .mod-folder code {
@@ -364,56 +375,59 @@ function jumpTo(id: ModuleId) {
 }
 
 .mod-notes {
-  margin-top: 10px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--crm-brand-soft);
-  border: 1px solid var(--crm-brand-border);
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #FFFAF2;
+  border: 1px solid #F1E6D2;
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 12px;
-  color: var(--crm-brand-active);
+  font-size: 13px;
+  color: #65513D;
   overflow-wrap: anywhere;
+  line-height: 1.7;
 }
 
+.mod-notes strong, .note-icon { color: #8B541E; }
+.mod-notes ul { padding-left: 18px; margin: 4px 0 0; }
+.mod-notes li + li { margin-top: 4px; }
 .note-icon {
   flex-shrink: 0;
   margin-top: 2px;
 }
 
 .mod-sub-tags {
-  margin-top: 10px;
+  margin-top: 16px;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .sub-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
-  border-radius: 6px;
+  padding: 5px 10px;
+  border-radius: 7px;
   background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
+  border: 0;
   font-size: 12px;
   color: var(--crm-text-secondary);
 }
 
 .sub-chip.done {
-  background: var(--crm-success-soft);
-  border-color: #A7F3D0;
-  color: #065F46;
+  background: var(--crm-teal-soft);
+  color: var(--crm-teal);
 }
 
 .mod-actions {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--crm-border);
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--crm-divider);
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
 }
 
 .mod-title-row, .mod-folder, .mod-actions { flex-wrap: wrap; }

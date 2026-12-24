@@ -68,12 +68,12 @@ function handleRetry() {
 .eb-card {
   max-width: 760px;
   margin: 36px auto;
-  padding: 24px;
+  padding: 28px;
   display: flex;
   align-items: flex-start;
-  gap: 16px;
-  border-color: #FECACA;
-  background: #FFFDFD;
+  gap: 18px;
+  border-color: #EADCDC;
+  background: var(--crm-bg-surface);
 }
 
 .eb-icon {
@@ -87,15 +87,18 @@ function handleRetry() {
   flex-shrink: 0;
 }
 
+.eb-content { min-width: 0; overflow-wrap: anywhere; }
+
 .eb-content h3 {
   font-size: 16px;
   color: var(--crm-ink);
 }
 
 .eb-desc {
-  margin-top: 6px;
+  margin-top: 8px;
   font-size: 13px;
   color: var(--crm-text-secondary);
+  line-height: 1.75;
 }
 
 .eb-desc code {
@@ -104,21 +107,25 @@ function handleRetry() {
 }
 
 .eb-stack {
-  margin: 12px 0;
-  padding: 10px 12px;
+  margin: 18px 0;
+  padding: 14px 16px;
   border-radius: 8px;
-  background: #F8FAFC;
+  background: var(--crm-bg-subtle);
   border: 1px solid var(--crm-border);
   font-family: var(--crm-font-mono);
   font-size: 12px;
-  color: #991B1B;
+  color: #883F3C;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  line-height: 1.7;
+  max-height: 40vh;
+  overflow: auto;
 }
 
 .eb-actions {
   display: flex;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 @media (prefers-reduced-motion: no-preference) {

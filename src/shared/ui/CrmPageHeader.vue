@@ -29,13 +29,13 @@ defineProps<{
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 20px;
 }
 
 .sph-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -43,28 +43,29 @@ defineProps<{
   font-family: var(--crm-font-mono);
   font-size: 12px;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 6px;
-  background: var(--crm-ink);
-  color: #fff;
+  background: var(--crm-bg-hover);
+  color: var(--crm-text-secondary);
 }
 
 .sph-title-row h1 {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 650;
   color: var(--crm-ink);
 }
 
 .sph-sub {
-  margin-top: 4px;
-  font-size: 12.5px;
+  margin-top: 6px;
+  font-size: 13px;
   color: var(--crm-text-muted);
+  line-height: 1.65;
 }
 
 .sph-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 </style>

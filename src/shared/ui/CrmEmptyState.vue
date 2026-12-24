@@ -24,35 +24,36 @@ defineProps<{
 
 <style scoped>
 .std-empty {
-  padding: 36px 20px;
+  padding: 48px 24px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .se-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
   background: var(--crm-bg-subtle);
   border: 1px solid var(--crm-border);
   color: var(--crm-text-muted);
   display: grid;
   place-items: center;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .std-empty strong {
-  font-size: 14px;
+  font-size: 15px;
   color: var(--crm-ink);
 }
 
 .std-empty p {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--crm-text-muted);
   max-width: 460px;
+  line-height: 1.7;
 }
 
 .se-actions {
