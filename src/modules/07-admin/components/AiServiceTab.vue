@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onUnmounted, reactive, ref } from 'vue'
 import {
   Activity,
   Bot,
@@ -18,31 +18,63 @@ import type { UserRole } from '../../../shared/types'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import type { LlmModelConfig, LlmProviderType } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
+import { useModalEsc } from '../useModalEsc'
 
 const props = defineProps<{
   mode?: 'models_and_boundary' | 'prompts'
 }>()
 
 const store = useCrmStore()
-const { adminState, appendAuditLog } = useAdminState()
+const { adminState, appendAuditLog, isCurrentUserAdmin, requireAdminAction } = useAdminState()
 
 const activeScenarioKey = ref<'backcheck' | 'credit' | 'followup'>('backcheck')
 const previewCompanyId = ref<string>(store.state.companies[0]?.id || 'comp-meridian')
-const testingModelId = ref<string | null>(null)
+const testingModelIds = reactive(new Set<string>())
+const testTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+onUnmounted(() => {
+  testTimers.forEach((timer) => clearTimeout(timer))
+  testTimers.clear()
+})
 
 const activeScenario = computed(
-  () => adminState.aiTemplates.find((t) => t.key === activeScenarioKey.value) || adminState.aiTemplates[0]
+  () =>
+    adminState.aiTemplates.find((t) => t.key === activeScenarioKey.value) ||
+    adminState.aiTemplates[0] || {
+      key: 'backcheck' as const,
+      title: '企业背调模型',
+      subtitle: '',
+      enabled: true,
+      assignedModelConfigId: '',
+      allowedRoles: ['admin', 'manager', 'sales'] as UserRole[],
+      requireHumanConfirm: false,
+      systemPrompt: '',
+      variables: [],
+      updatedAt: '',
+    }
 )
 
 const previewCompany = computed(
   () => store.state.companies.find((c) => c.id === previewCompanyId.value) || store.state.companies[0]
 )
 
-const assignedModelForScenario = computed(() =>
-  adminState.llmModels.find((m) => m.id === activeScenario.value.assignedModelConfigId) ||
-  adminState.llmModels.find((m) => m.enabled) ||
-  adminState.llmModels[0]
-)
+// 主力模型停用时，自动路由至已启用的容灾备用 Fallback 模型或任一在线模型
+const assignedModelForScenario = computed(() => {
+  const primary = adminState.llmModels.find(
+    (m) => m.id === activeScenario.value.assignedModelConfigId && m.enabled
+  )
+  if (primary) return primary
+  const fallback = adminState.llmModels.find((m) => m.isFallback && m.enabled)
+  if (fallback) return fallback
+  return adminState.llmModels.find((m) => m.enabled) || adminState.llmModels[0]
+})
+
+const isUsingFallbackRoute = computed(() => {
+  const configured = adminState.llmModels.find(
+    (m) => m.id === activeScenario.value.assignedModelConfigId
+  )
+  return Boolean(configured && !configured.enabled && assignedModelForScenario.value?.id !== configured.id)
+})
 
 const roleLabels: { role: UserRole; label: string }[] = [
   { role: 'admin', label: '系统管理员' },
@@ -52,6 +84,7 @@ const roleLabels: { role: UserRole; label: string }[] = [
 ]
 
 function toggleRoleInScenario(role: UserRole) {
+  if (!requireAdminAction('修改 AI 场景适用岗位')) return
   const list = activeScenario.value.allowedRoles
   const idx = list.indexOf(role)
   if (idx >= 0) {
@@ -66,13 +99,32 @@ function toggleRoleInScenario(role: UserRole) {
 }
 
 function insertVariableToPrompt(variable: string) {
+  if (!requireAdminAction('编辑 AI 提示词模板')) return
   activeScenario.value.systemPrompt = `${activeScenario.value.systemPrompt} ${variable}`
 }
 
-// 模拟模型网关连通性测速
+function onToggleModelEnabled(model: LlmModelConfig, event: Event) {
+  if (!requireAdminAction('启停大模型网关')) {
+    ;(event.target as HTMLInputElement).checked = model.enabled
+    return
+  }
+  const checked = (event.target as HTMLInputElement).checked
+  if (!checked && adminState.llmModels.filter((m) => m.enabled).length <= 1) {
+    ;(event.target as HTMLInputElement).checked = true
+    notifyToast('至少需保留 1 个处于启用状态的大语言模型网关！', 'warning')
+    return
+  }
+  model.enabled = checked
+}
+
+// 模拟模型网关连通性测速（支持多卡并发且卸载安全清理）
 function testModelConnection(model: LlmModelConfig) {
-  testingModelId.value = model.id
-  setTimeout(() => {
+  if (testingModelIds.has(model.id)) return
+  testingModelIds.add(model.id)
+  const existing = testTimers.get(model.id)
+  if (existing) clearTimeout(existing)
+
+  const timer = setTimeout(() => {
     const simulatedMs =
       model.provider === 'deepseek'
         ? Math.floor(290 + Math.random() * 130)
@@ -82,12 +134,16 @@ function testModelConnection(model: LlmModelConfig) {
     model.latencyMs = simulatedMs
     model.lastTestedAt = formatNowTimestamp()
     model.healthStatus = 'healthy'
-    testingModelId.value = null
+    testingModelIds.delete(model.id)
+    testTimers.delete(model.id)
     notifyToast(`模型网关「${model.brandName} · ${model.modelId}」握手成功，响应耗时 ${simulatedMs} ms！`)
   }, 320)
+
+  testTimers.set(model.id, timer)
 }
 
 function setFallbackModel(target: LlmModelConfig) {
+  if (!requireAdminAction('设置容灾备用模型')) return
   adminState.llmModels.forEach((m) => {
     m.isFallback = m.id === target.id
   })
@@ -129,6 +185,7 @@ function onProviderPresetChange() {
 }
 
 function openCreateModelModal() {
+  if (!requireAdminAction('新增接入大模型')) return
   editingModelId.value = null
   modelForm.provider = 'custom'
   onProviderPresetChange()
@@ -137,6 +194,7 @@ function openCreateModelModal() {
 }
 
 function openEditModelModal(m: LlmModelConfig) {
+  if (!requireAdminAction('配置大模型密钥与参数')) return
   editingModelId.value = m.id
   modelForm.provider = m.provider
   modelForm.brandName = m.brandName
@@ -156,11 +214,21 @@ function maskApiKey(raw: string): string {
   return `${trimmed.slice(0, 6)}************${trimmed.slice(-4)}`
 }
 
+function normalizeTemperature(val: number): number {
+  const n = Number(val)
+  if (!Number.isFinite(n)) return 0.3
+  return Math.min(1, Math.max(0, Number(n.toFixed(2))))
+}
+
 function saveModelConfig() {
+  if (!requireAdminAction('保存大模型配置')) return
   if (!modelForm.brandName.trim() || !modelForm.modelId.trim() || !modelForm.endpointUrl.trim()) {
     notifyToast('请填写模型品牌名称、Model ID 与接口地址', 'warning')
     return
   }
+  const safeTemp = normalizeTemperature(modelForm.temperature)
+  const safeTokens = Math.max(256, Number(modelForm.maxTokens) || 4096)
+
   if (editingModelId.value) {
     const target = adminState.llmModels.find((x) => x.id === editingModelId.value)
     if (!target) return
@@ -172,14 +240,14 @@ function saveModelConfig() {
     if (modelForm.apiKeyInput.trim()) {
       target.apiKeyMasked = maskApiKey(modelForm.apiKeyInput)
     }
-    target.temperature = Number(modelForm.temperature) || 0.3
-    target.maxTokens = Number(modelForm.maxTokens) || 4096
+    target.temperature = safeTemp
+    target.maxTokens = safeTokens
 
     appendAuditLog({
       actionCategory: 'AI模型与脱敏配置',
       riskLevel: 'sensitive',
       targetLabel: `${target.brandName} (${target.modelId})`,
-      summary: `更新大语言模型接入端点与采样参数（接入方式：${target.accessMode}）`,
+      summary: `更新大语言模型接入端点与采样参数（接入方式：${target.accessMode}，Temp=${safeTemp}）`,
     })
     notifyToast(`已更新大模型「${target.brandName}」接入参数！`)
   } else {
@@ -191,8 +259,8 @@ function saveModelConfig() {
       accessMode: modelForm.accessMode,
       endpointUrl: modelForm.endpointUrl.trim(),
       apiKeyMasked: maskApiKey(modelForm.apiKeyInput),
-      temperature: Number(modelForm.temperature) || 0.3,
-      maxTokens: Number(modelForm.maxTokens) || 4096,
+      temperature: safeTemp,
+      maxTokens: safeTokens,
       enabled: true,
       isPrimaryFor: [],
       isFallback: false,
@@ -219,15 +287,40 @@ function saveModelConfig() {
 }
 
 function removeCustomModel(m: LlmModelConfig) {
+  if (!requireAdminAction('移除大模型网关')) return
   if (adminState.llmModels.length <= 1) {
     notifyToast('至少需保留一个可用大模型网关', 'warning')
     return
   }
+  if (m.enabled && adminState.llmModels.filter((x) => x.enabled).length <= 1) {
+    notifyToast('当前模型为唯一启用中的模型，请先启用其他模型后再移除！', 'warning')
+    return
+  }
   adminState.llmModels = adminState.llmModels.filter((x) => x.id !== m.id)
+  const replacement =
+    adminState.llmModels.find((x) => x.isFallback && x.enabled) ||
+    adminState.llmModels.find((x) => x.enabled) ||
+    adminState.llmModels[0]
+  if (replacement) {
+    adminState.aiTemplates.forEach((tpl) => {
+      if (tpl.assignedModelConfigId === m.id) {
+        tpl.assignedModelConfigId = replacement.id
+      }
+    })
+    if (m.isFallback) {
+      replacement.isFallback = true
+    }
+  }
+  appendAuditLog({
+    actionCategory: 'AI模型与脱敏配置',
+    riskLevel: 'sensitive',
+    targetLabel: `${m.brandName} (${m.modelId})`,
+    summary: `移除自定义大模型配置「${m.brandName}」，关联场景已自动平迁至 ${replacement?.brandName || '默认网关'}`,
+  })
   notifyToast(`已移除模型配置「${m.brandName}」`, 'info')
 }
 
-// 真实客户数据脱敏载荷与试运行预览
+// 真实客户数据脱敏载荷与试运行预览（完整联动全部 9 项脱敏白名单与拦截开关）
 const sanitizedPayloadPreview = computed(() => {
   const c = previewCompany.value
   if (!c) return ''
@@ -244,11 +337,28 @@ const sanitizedPayloadPreview = computed(() => {
       `周期互动成果: 档位=${c.currentTier} · 供求=${p?.outcomes.validSupplyDemandPosts ?? 0}条 · 有效询盘回复=${p?.outcomes.effectiveReplies ?? 0}次`
     )
   }
+  if (b.allowBrowsingTopics) {
+    const topics = [
+      ...c.browsingInterests.priceSubscriptions,
+      ...c.browsingInterests.newsTopics,
+    ]
+    lines.push(`行情与政策阅读偏好: ${topics.length ? topics.join(' / ') : '暂无订阅记录'}`)
+  }
   if (b.allowMaskedContactRole) {
     lines.push(
-      `对接人角色: ${primaryCt?.title || 'Purchasing Manager'} (私人手机=${b.blockRawPhoneAndWhatsapp ? '[已脱敏拦截]' : primaryCt?.phone} · 邮箱=${b.blockRawPersonalEmail ? '[已脱敏拦截]' : primaryCt?.email})`
+      `对接人角色: ${primaryCt?.title || 'Purchasing Manager'} (私人手机=${b.blockRawPhoneAndWhatsapp ? '[REDACTED_PHONE]' : primaryCt?.phone || '-'} · 邮箱=${b.blockRawPersonalEmail ? '[REDACTED_EMAIL]' : primaryCt?.email || '-'})`
     )
   }
+  const latestDeal = c.deals[0]
+  lines.push(
+    `报价与财务单据保护: ${
+      b.blockPiPriceAndBankSlip
+        ? '[REDACTED_PI_AND_BANK_SLIP 商业底价与水单已本地剥离]'
+        : latestDeal
+          ? `商机报价 $${latestDeal.estimatedUsd} (${latestDeal.piNumber || '待出PI'})`
+          : '无在跟PI'
+    }`
+  )
   return lines.join('\n')
 })
 
@@ -265,14 +375,16 @@ const renderedAiOutputPreview = computed(() => {
 })
 
 function saveAiServiceAll() {
+  if (!requireAdminAction('保存 AI 服务配置与脱敏边界')) return
   activeScenario.value.updatedAt = formatNowTimestamp()
+  const b = adminState.aiBoundary
   appendAuditLog({
     moduleCode: '07 平台管理',
     actionCategory: 'AI模型与脱敏配置',
     riskLevel: 'sensitive',
     targetLabel: `${activeScenario.value.title} → ${assignedModelForScenario.value?.brandName}`,
     summary: `保存多模型网关路由、脱敏读取字段白名单与【${activeScenario.value.title}】提示词模板`,
-    afterSnapshot: `启用模型=${adminState.llmModels.filter((m) => m.enabled).map((m) => m.brandName).join(' / ')} · 电话邮箱PI脱敏拦截=开启`,
+    afterSnapshot: `启用模型=${adminState.llmModels.filter((m) => m.enabled).map((m) => m.brandName).join(' / ')} · 电话脱敏=${b.blockRawPhoneAndWhatsapp ? '开启' : '关闭'} · 邮箱脱敏=${b.blockRawPersonalEmail ? '开启' : '关闭'} · PI水单禁传=${b.blockPiPriceAndBankSlip ? '开启' : '关闭'}`,
   })
   store.pushBusEvent(
     '07 平台管理',
@@ -282,6 +394,16 @@ function saveAiServiceAll() {
   )
   notifyToast('AI 多模型接入网关、数据脱敏边界与提示词模板已保存并同步全平台！')
 }
+
+useModalEsc([
+  () => {
+    if (showAddModelModal.value) {
+      showAddModelModal.value = false
+      return true
+    }
+    return false
+  },
+])
 </script>
 
 <template>
@@ -324,7 +446,12 @@ function saveAiServiceAll() {
               <code>{{ m.modelId }}</code>
             </div>
             <label class="enable-switch">
-              <input v-model="m.enabled" type="checkbox" />
+              <input
+                type="checkbox"
+                :checked="m.enabled"
+                :disabled="!isCurrentUserAdmin()"
+                @change="onToggleModelEnabled(m, $event)"
+              />
               <span>{{ m.enabled ? '已启用' : '已停用' }}</span>
             </label>
           </div>
@@ -359,11 +486,11 @@ function saveAiServiceAll() {
           <div class="llm-foot">
             <button
               class="crm-btn crm-btn-outline crm-btn-sm"
-              :disabled="testingModelId === m.id"
+              :disabled="testingModelIds.has(m.id)"
               @click="testModelConnection(m)"
             >
               <Activity :size="13" />
-              {{ testingModelId === m.id ? '测速中...' : '连通性测速' }}
+              {{ testingModelIds.has(m.id) ? '测速中...' : '连通性测速' }}
             </button>
             <button class="crm-btn crm-btn-outline crm-btn-sm" @click="openEditModelModal(m)">
               <KeyRound :size="13" />
@@ -379,6 +506,8 @@ function saveAiServiceAll() {
             <button
               v-if="m.provider === 'custom'"
               class="crm-btn crm-btn-danger crm-btn-sm"
+              title="移除自定义模型网关"
+              aria-label="移除自定义模型网关"
               @click="removeCustomModel(m)"
             >
               <Trash2 :size="13" />
@@ -404,12 +533,12 @@ function saveAiServiceAll() {
         <div class="boundary-box allow">
           <h4>✅ 允许 AI 模型读取的脱敏业务字段</h4>
           <div class="check-grid">
-            <label><input v-model="adminState.aiBoundary.allowCompanyBasic" type="checkbox" /> 企业名称、国家城市与经营类型</label>
-            <label><input v-model="adminState.aiBoundary.allowMaterialsAndSpecs" type="checkbox" /> 主营废料品类与 ISRI 标准牌号</label>
-            <label><input v-model="adminState.aiBoundary.allowCustomsSummary" type="checkbox" /> 企业规模与海关进出口提单统计摘要</label>
-            <label><input v-model="adminState.aiBoundary.allowPlatformOutcomes" type="checkbox" /> 会员周期使用成果（供求数/询盘回复数）</label>
-            <label><input v-model="adminState.aiBoundary.allowBrowsingTopics" type="checkbox" /> 平台每日价格订阅与政策新闻阅读标签</label>
-            <label><input v-model="adminState.aiBoundary.allowMaskedContactRole" type="checkbox" /> 联系人职务头衔（不含私人直拨号码）</label>
+            <label><input v-model="adminState.aiBoundary.allowCompanyBasic" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 企业名称、国家城市与经营类型</label>
+            <label><input v-model="adminState.aiBoundary.allowMaterialsAndSpecs" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 主营废料品类与 ISRI 标准牌号</label>
+            <label><input v-model="adminState.aiBoundary.allowCustomsSummary" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 企业规模与海关进出口提单统计摘要</label>
+            <label><input v-model="adminState.aiBoundary.allowPlatformOutcomes" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 会员周期使用成果（供求数/询盘回复数）</label>
+            <label><input v-model="adminState.aiBoundary.allowBrowsingTopics" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 平台每日价格订阅与政策新闻阅读标签</label>
+            <label><input v-model="adminState.aiBoundary.allowMaskedContactRole" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 联系人职务头衔（不含私人直拨号码）</label>
           </div>
         </div>
 
@@ -417,15 +546,15 @@ function saveAiServiceAll() {
           <h4>🛡️ 强制脱敏与禁传隐私红线（网关级剥离）</h4>
           <div class="check-grid single-col">
             <label>
-              <input v-model="adminState.aiBoundary.blockRawPhoneAndWhatsapp" type="checkbox" />
+              <input v-model="adminState.aiBoundary.blockRawPhoneAndWhatsapp" type="checkbox" :disabled="!isCurrentUserAdmin()" />
               <span><strong>拦截未脱敏手机与 WhatsApp 号码</strong>（发送前自动替换为 `[REDACTED_PHONE]`）</span>
             </label>
             <label>
-              <input v-model="adminState.aiBoundary.blockRawPersonalEmail" type="checkbox" />
+              <input v-model="adminState.aiBoundary.blockRawPersonalEmail" type="checkbox" :disabled="!isCurrentUserAdmin()" />
               <span><strong>拦截未脱敏联系人直邮地址</strong>（仅保留企业公开主域名用于官网背调核验）</span>
             </label>
             <label>
-              <input v-model="adminState.aiBoundary.blockPiPriceAndBankSlip" type="checkbox" />
+              <input v-model="adminState.aiBoundary.blockPiPriceAndBankSlip" type="checkbox" :disabled="!isCurrentUserAdmin()" />
               <span><strong>禁传形式发票 (PI) 特批折扣底价与银行水单附件</strong>（商业机密本地隔离）</span>
             </label>
           </div>
@@ -557,7 +686,10 @@ function saveAiServiceAll() {
           </div>
 
           <div class="payload-box">
-            <div class="box-label">1. 经脱敏边界过滤后实际发送给 {{ assignedModelForScenario?.brandName }} 的上下文：</div>
+            <div class="box-label">
+              1. 经脱敏边界过滤后实际发送给 {{ assignedModelForScenario?.brandName }} 的上下文
+              <span v-if="isUsingFallbackRoute" class="crm-badge crm-badge-warning">主力停用 · 已自动路由至备用模型</span>：
+            </div>
             <pre>{{ sanitizedPayloadPreview }}</pre>
           </div>
 
@@ -571,8 +703,8 @@ function saveAiServiceAll() {
 
     <!-- 新增 / 编辑大模型接入弹窗 -->
     <div v-if="showAddModelModal" class="modal-backdrop" @click.self="showAddModelModal = false">
-      <div class="crm-card modal-card">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showAddModelModal = false">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="大语言模型接入配置">
+        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="showAddModelModal = false">
           <X :size="14" />
         </button>
         <div class="modal-head">
@@ -679,7 +811,7 @@ function saveAiServiceAll() {
 
 .llm-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 14px;
 }
 

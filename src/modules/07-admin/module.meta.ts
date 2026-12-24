@@ -24,7 +24,6 @@ export const moduleMeta: ModuleMeta = {
     'useCrmStore().state.companies',
     'useCrmStore().state.leads',
     'useCrmStore().state.tasks',
-    'useCrmStore().transferCompanyOwner',
     'useCrmStore().syncVerificationProgress',
     'useCrmStore().openCompanyDrawer',
     'useCrmStore().pushBusEvent',
@@ -34,10 +33,11 @@ export const moduleMeta: ModuleMeta = {
     {
       id: '07-1',
       title: '账号管理',
-      subtitle: '部门管理与员工账号启停维护',
+      subtitle: '部门管理、员工账号启停与离职或调岗交接',
       tag: 'revision_focus',
       done: true,
       rules: [
+        '离职和调岗可转交客户、线索、在跟商机、客群和未结日程，保留原承诺日期与历史沟通，离职同步停用账号',
         '包含独立的【账号管理】与【部门管理】双视图：维护一级部门、业务组别、部门负责人及职责，管理员工账号新增、岗位分配、密码重置与账号启停',
       ],
     },

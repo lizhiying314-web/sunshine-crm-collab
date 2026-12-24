@@ -10,7 +10,7 @@ import {
   Wrench,
 } from 'lucide-vue-next'
 import type { CompanyAccount, StoreStatus, VerificationStatus } from '../../../shared/types'
-import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
+import { canEditCompanyForUser, formatNowTimestamp, maskSensitiveText, notifyToast, shouldMaskCompanyForUser, useCrmStore } from '../../../shared/crmSharedStore'
 import type { PlatformSyncTicket } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
 
@@ -19,7 +19,20 @@ const props = defineProps<{
 }>()
 
 const store = useCrmStore()
-const { adminState, appendAuditLog } = useAdminState()
+const { adminState, appendAuditLog, isCurrentUserAdmin, requireAdminAction } = useAdminState()
+
+function canOperateCompanySync(comp: CompanyAccount): boolean {
+  const cur = store.currentUser.value
+  if (cur.role === 'auditor') {
+    notifyToast('权限拦截：审核专员在 CRM 内仅查阅审批资料，不可直接改写同步状态（规划稿 P14）', 'warning')
+    return false
+  }
+  if (isCurrentUserAdmin() && canEditCompanyForUser(comp, cur)) {
+    return true
+  }
+  notifyToast('权限拦截：仅管理员可模拟外部审核回调', 'warning')
+  return false
+}
 
 const auditFilter = ref<'all' | 'pending_action' | 'verified_online'>('all')
 
@@ -63,6 +76,7 @@ function triggerVerificationSync(
   comp: CompanyAccount,
   targetStatus: 'rejected_notified' | 'resubmitted_pending' | 'verified'
 ) {
+  if (!canOperateCompanySync(comp)) return
   const prev = comp.verificationStatus
   store.syncVerificationProgress(comp.id, targetStatus)
   appendAuditLog({
@@ -78,6 +92,7 @@ function triggerVerificationSync(
 
 // 同步店铺上线审核回调（与企业认证、会员开通各自独立记录！）
 function syncStoreAuditOnline(comp: CompanyAccount) {
+  if (!canOperateCompanySync(comp)) return
   const prev = comp.storeStatus
   const nowStr = formatNowTimestamp()
   comp.storeStatus = 'online'
@@ -123,36 +138,47 @@ function jumpToSunshinePlatformAudit(comp: CompanyAccount, targetType: 'enterpri
 
 // 平台数据同步：幂等校验演练与 syncStatus = anomaly 异常工单人工核实修复
 function simulateIdempotentPush() {
-  const sample = store.state.companies[0]
-  const dupEvtId = 'EVT-20251108-10294-DUP'
-  adminState.syncTickets.unshift({
-    id: `sync-${Date.now()}`,
-    eventId: dupEvtId,
-    platformAccount: sample?.contacts[0]?.platformAccount || 'ella.park@meridianplastics.com',
-    companyId: sample?.id || 'comp-meridian',
-    companyCode: sample?.companyCode || 'CUS-2026-0108',
-    companyName: sample?.name || 'Meridian Plastics Inc.',
-    eventType: '历史补录幂等校验',
-    syncState: 'idempotent_skipped',
-    failReason: `校验 (platformAccount + companyCode + eventId=${dupEvtId}) 已存在记录：重复推送自动幂等忽略，且历史补录未触发过期跟进任务！`,
-    occurredAt: formatNowTimestamp(),
-    lastSyncAt: formatNowTimestamp(),
-    isHistoricalBackfill: true,
-  })
+  if (!requireAdminAction('模拟重复推送')) return
+  const sample = adminState.syncTickets.find(t => t.isHistoricalBackfill)
+  if (!sample) return
+  const duplicate = adminState.syncTickets.find(t => t.eventId === sample.eventId &&
+    t.companyCode === sample.companyCode && t.platformAccount === sample.platformAccount)
+  if (!duplicate) return
+  duplicate.lastSyncAt = formatNowTimestamp()
   notifyToast('幂等网关校验通过：重复事件 ID 只记一次，历史补录已自动豁免生成过期任务！', 'info')
 }
 
+// 动态对齐 store 内公司的真实 syncStatus，避免单独点击顶栏“重置测试数据”后工单状态与公司主档脱节
+function platformAccountText(ticket: PlatformSyncTicket) {
+  const company = store.state.companies.find(c => c.id === ticket.companyId)
+  return maskSensitiveText(ticket.platformAccount, !company || shouldMaskCompanyForUser(company, store.currentUser.value))
+}
+
+const displaySyncTickets = computed(() =>
+  adminState.syncTickets.map((tk) => {
+    const comp = store.state.companies.find((c) => c.id === tk.companyId)
+    if (tk.eventType === '企业行为流同步' && comp) {
+      return {
+        ...tk,
+        syncState: comp.syncStatus === 'anomaly' ? ('anomaly' as const) : ('synced' as const),
+      }
+    }
+    return tk
+  })
+)
+
 function resolveSyncAnomalyTicket(ticket: PlatformSyncTicket) {
-  const comp = store.state.companies.find((c) => c.id === ticket.companyId)
+  if (!requireAdminAction('人工核实修复平台数据同步异常工单')) return
+  const realTicket = adminState.syncTickets.find((x) => x.id === ticket.id) || ticket
+  const comp = store.state.companies.find((c) => c.id === realTicket.companyId)
   const nowStr = formatNowTimestamp()
-  ticket.syncState = 'synced'
-  ticket.lastSyncAt = nowStr
-  ticket.resolvedNote = `已由 ${store.currentUser.value.name} 于 ${nowStr} 完成集团子公司账号归属核实并恢复实时行为流`
+  realTicket.syncState = 'synced'
+  realTicket.lastSyncAt = nowStr
+  realTicket.resolvedNote = `已由 ${store.currentUser.value.name} 于 ${nowStr} 完成集团子公司账号归属核实并恢复实时行为流`
 
   if (comp && comp.syncStatus === 'anomaly') {
     comp.syncStatus = 'normal'
-    comp.browsingInterests.lastActiveAt = nowStr
-    comp.aiCredit.platformActivityLevel = '高活跃'
+    // 修复同步状态不会产生用户行为，保留最近活跃时间及原评级。
   }
 
   appendAuditLog({
@@ -265,9 +291,13 @@ function resolveSyncAnomalyTicket(ticket: PlatformSyncTicket) {
               </td>
 
               <td>
-                <div class="sync-btns">
+                <span v-if="!isCurrentUserAdmin()" class="muted-sync-tip">仅查阅 · 由现有平台审核</span>
+                <div v-else class="sync-btns">
+                  <span v-if="comp.verificationStatus === 'unsubmitted'" class="muted-sync-tip">
+                    待企业在平台提交资质
+                  </span>
                   <button
-                    v-if="comp.verificationStatus !== 'rejected_notified' && comp.verificationStatus !== 'verified'"
+                    v-if="comp.verificationStatus === 'pending_review'"
                     class="crm-btn crm-btn-outline crm-btn-sm"
                     @click="triggerVerificationSync(comp, 'rejected_notified')"
                   >
@@ -282,7 +312,10 @@ function resolveSyncAnomalyTicket(ticket: PlatformSyncTicket) {
                     同步②客户已重交
                   </button>
                   <button
-                    v-if="comp.verificationStatus !== 'verified'"
+                    v-if="
+                      comp.verificationStatus === 'pending_review' ||
+                      comp.verificationStatus === 'resubmitted_pending'
+                    "
                     class="crm-btn crm-btn-teal crm-btn-sm"
                     @click="triggerVerificationSync(comp, 'verified')"
                   >
@@ -360,7 +393,7 @@ function resolveSyncAnomalyTicket(ticket: PlatformSyncTicket) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="tk in adminState.syncTickets" :key="tk.id">
+            <tr v-for="tk in displaySyncTickets" :key="tk.id">
               <td class="tabular-nums">
                 <code>{{ tk.eventId }}</code>
                 <div class="sub-line">最后同步：{{ tk.lastSyncAt }}</div>
@@ -374,7 +407,7 @@ function resolveSyncAnomalyTicket(ticket: PlatformSyncTicket) {
                 >
                   {{ tk.companyName }}
                 </button>
-                <div class="sub-line">{{ tk.companyCode }} · {{ tk.platformAccount }}</div>
+                <div class="sub-line">{{ tk.companyCode }} · {{ platformAccountText(tk) }}</div>
               </td>
 
               <td>
@@ -548,5 +581,10 @@ function resolveSyncAnomalyTicket(ticket: PlatformSyncTicket) {
   font-size: 12px;
   color: var(--crm-teal);
   font-weight: 500;
+}
+
+.muted-sync-tip {
+  font-size: 12px;
+  color: var(--crm-text-muted);
 }
 </style>

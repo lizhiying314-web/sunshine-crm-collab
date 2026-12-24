@@ -10,12 +10,13 @@ import {
   X,
 } from 'lucide-vue-next'
 import { CrmEmptyState } from '../../../shared/ui'
-import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
+import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import type { AdminAuditLogItem } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
+import { useModalEsc } from '../useModalEsc'
 
 const store = useCrmStore()
-const { adminState, appendAuditLog } = useAdminState()
+const { adminState, appendAuditLog, isCurrentUserAdmin } = useAdminState()
 
 const keyword = ref('')
 const categoryFilter = ref('all')
@@ -33,32 +34,36 @@ const categoryOptions = [
   '数据导入导出与指派',
 ]
 
-// 合并模块内结构化审计日志与跨模块事件总线实时脉冲，确保全平台任何敏感动作均可追溯
+function inferBusEventCategory(summary: string, source: string): AdminAuditLogItem['actionCategory'] {
+  if (/黑名单|禁联/.test(summary)) return '黑名单风控加解锁'
+  if (/认证|补件|同步|anomaly/.test(summary) || source.includes('同步')) return '平台审核与同步'
+  if (/权限/.test(summary)) return '账号权限变更'
+  if (/模型|AI|信用/.test(summary)) return 'AI模型与脱敏配置'
+  if (/字段|字典/.test(summary)) return '字段与字典设置'
+  if (/公海|移除|回收/.test(summary)) return '客户回收规则'
+  return '数据导入导出与指派'
+}
+
+// 合并模块内结构化审计日志与其他模块 (01~06) 的跨模块总线事件，剔除 07 本模块自身脉冲防止双倍重复日志
 const unifiedLogs = computed<AdminAuditLogItem[]>(() => {
-  const busMapped: AdminAuditLogItem[] = store.busActivityLog.value.map((ev) => ({
-    id: `bus-map-${ev.id}`,
-    occurredAt: ev.time,
-    actorName: ev.actor,
-    actorRole: '跨模块业务联动',
-    moduleCode: `${ev.sourceModule} → ${ev.targetModules}`,
-    actionCategory: '数据导入导出与指派',
-    riskLevel: 'normal',
-    targetLabel: ev.targetModules,
-    summary: ev.summary,
-    ipAddress: '192.168.10.25',
-  }))
+  const busMapped: AdminAuditLogItem[] = store.busActivityLog.value
+    .filter((ev) => !ev.sourceModule.startsWith('07'))
+    .map((ev) => ({
+      id: `bus-map-${ev.id}`,
+      occurredAt: ev.time,
+      actorName: ev.actor,
+      actorRole: '跨模块业务联动',
+      moduleCode: `${ev.sourceModule} → ${ev.targetModules}`,
+      actionCategory: inferBusEventCategory(ev.summary, ev.sourceModule),
+      riskLevel: 'normal',
+      targetLabel: ev.targetModules,
+      summary: ev.summary,
+      ipAddress: '192.168.10.25',
+    }))
 
-  const combined = [...adminState.auditLogs]
-  busMapped.forEach((bm) => {
-    const existsDuplicate = combined.some(
-      (c) => c.occurredAt === bm.occurredAt && c.actorName === bm.actorName && c.summary.slice(0, 12) === bm.summary.slice(0, 12)
-    )
-    if (!existsDuplicate) {
-      combined.push(bm)
-    }
-  })
-
-  return combined.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
+  return [...adminState.auditLogs, ...busMapped].sort((a, b) =>
+    b.occurredAt.localeCompare(a.occurredAt)
+  )
 })
 
 const filteredLogs = computed(() => {
@@ -82,7 +87,29 @@ const riskMeta = {
   critical: { label: '高危风控', badge: 'crm-badge-danger' },
 }
 
+function escapeCsvCell(raw: string): string {
+  const singleLine = String(raw ?? '').replace(/\r?\n/g, ' ')
+  // 防护 Excel / WPS CSV 公式注入
+  const formulaSafe = /^\s*[=+\-@\t\r]/.test(singleLine) ? `'${singleLine}` : singleLine
+  return `"${formulaSafe.replace(/"/g, '""')}"`
+}
+
+function canCurrentUserExportLogs(): boolean {
+  if (isCurrentUserAdmin()) return true
+  const cur = store.currentUser.value
+  const prof = adminState.permissions.find(p => p.accountId === cur.id)
+  return Boolean(prof?.canExportData && prof.modules.some(m =>
+    m.moduleId === '07-admin' && m.canView && m.canExport))
+}
+
 function exportAuditCsv() {
+  if (!canCurrentUserExportLogs()) {
+    notifyToast(
+      `导出权限拦截：当前视角（${store.currentUser.value.name}）未被授予数据导出权限，请由管理员或获授权主管导出！`,
+      'warning'
+    )
+    return
+  }
   const headers = ['操作时间', '操作人', '岗位角色', '涉及模块', '动作分类', '审计等级', '操作对象', '详细审计摘要', '终端IP']
   const rows = filteredLogs.value.map((l) => [
     l.occurredAt,
@@ -92,21 +119,23 @@ function exportAuditCsv() {
     l.actionCategory,
     riskMeta[l.riskLevel].label,
     l.targetLabel,
-    l.summary.replace(/"/g, '""'),
+    l.summary,
     l.ipAddress,
   ])
 
   const csvContent =
     '\uFEFF' +
-    [headers.join(','), ...rows.map((r) => r.map((cell) => `"${cell}"`).join(','))].join('\n')
+    [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.map(escapeCsvCell).join(','))].join('\n')
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `SUNSHINE_CRM_平台操作审计日志_${new Date().toISOString().slice(0, 10)}.csv`
+  link.download = `SUNSHINE_CRM_平台操作审计日志_${formatNowTimestamp().slice(0, 10)}.csv`
+  document.body.appendChild(link)
   link.click()
-  URL.revokeObjectURL(url)
+  document.body.removeChild(link)
+  setTimeout(() => URL.revokeObjectURL(url), 1500)
 
   // 导出动作本身自动写入审计留痕（规划稿 P14：导出操作必须授权留痕）
   appendAuditLog({
@@ -118,6 +147,16 @@ function exportAuditCsv() {
   })
   notifyToast(`已导出 ${rows.length} 条平台操作日志（本次导出行为已同步写入审计留痕）！`)
 }
+
+useModalEsc([
+  () => {
+    if (selectedLogDetail.value) {
+      selectedLogDetail.value = null
+      return true
+    }
+    return false
+  },
+])
 </script>
 
 <template>
@@ -234,8 +273,8 @@ function exportAuditCsv() {
 
     <!-- 审计变更前后快照详情弹窗 -->
     <div v-if="selectedLogDetail" class="modal-backdrop" @click.self="selectedLogDetail = null">
-      <div class="crm-card modal-card">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="selectedLogDetail = null">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="操作审计溯源快照详情">
+        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="selectedLogDetail = null">
           <X :size="14" />
         </button>
         <div class="modal-head">

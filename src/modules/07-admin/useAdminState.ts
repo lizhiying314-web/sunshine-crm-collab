@@ -732,7 +732,7 @@ function createInitialAdminState() {
   ]
 
   const recycleRules: RecycleRulesConfig = {
-    meetingExecutionMode: 'auto_recycle',
+    meetingExecutionMode: 'remind_only_paused',
     leadRecycleEnabled: true,
     leadNoFirstContactDays: 7,
     leadNoFollowUpDays: 15,
@@ -901,10 +901,55 @@ function loadPersistedAdminState() {
     const raw = window.localStorage.getItem(ADMIN_STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw)
-    if (!parsed || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.permissions)) {
-      return null
-    }
-    return parsed as ReturnType<typeof createInitialAdminState>
+    if (!parsed || typeof parsed !== 'object') return null
+
+    const defaults = createInitialAdminState()
+    return {
+      departments: Array.isArray(parsed.departments) && parsed.departments.length
+        ? parsed.departments
+        : defaults.departments,
+      accounts: Array.isArray(parsed.accounts) && parsed.accounts.length
+        ? parsed.accounts
+        : defaults.accounts,
+      permissions: Array.isArray(parsed.permissions) && parsed.permissions.length
+        ? parsed.permissions
+        : defaults.permissions,
+      llmModels: Array.isArray(parsed.llmModels) && parsed.llmModels.length
+        ? parsed.llmModels
+        : defaults.llmModels,
+      aiBoundary: {
+        ...defaults.aiBoundary,
+        ...(parsed.aiBoundary && typeof parsed.aiBoundary === 'object' ? parsed.aiBoundary : {}),
+      },
+      aiTemplates: Array.isArray(parsed.aiTemplates) && parsed.aiTemplates.length
+        ? parsed.aiTemplates
+        : defaults.aiTemplates,
+      fields: Array.isArray(parsed.fields) && parsed.fields.length
+        ? parsed.fields
+        : defaults.fields,
+      recycleRules: {
+        ...defaults.recycleRules,
+        ...(parsed.recycleRules && typeof parsed.recycleRules === 'object' ? parsed.recycleRules : {}),
+      },
+      blacklistPolicy: {
+        ...defaults.blacklistPolicy,
+        ...(parsed.blacklistPolicy && typeof parsed.blacklistPolicy === 'object'
+          ? parsed.blacklistPolicy
+          : {}),
+        blockedDomains: Array.isArray(parsed.blacklistPolicy?.blockedDomains)
+          ? parsed.blacklistPolicy.blockedDomains
+          : defaults.blacklistPolicy.blockedDomains,
+        riskKeywords: Array.isArray(parsed.blacklistPolicy?.riskKeywords)
+          ? parsed.blacklistPolicy.riskKeywords
+          : defaults.blacklistPolicy.riskKeywords,
+      },
+      syncTickets: Array.isArray(parsed.syncTickets) && parsed.syncTickets.length
+        ? parsed.syncTickets
+        : defaults.syncTickets,
+      auditLogs: Array.isArray(parsed.auditLogs) && parsed.auditLogs.length
+        ? parsed.auditLogs
+        : defaults.auditLogs,
+    } as ReturnType<typeof createInitialAdminState>
   } catch {
     return null
   }
@@ -924,7 +969,7 @@ watch(
       try {
         window.localStorage.setItem(ADMIN_STORAGE_KEY, JSON.stringify(adminState))
       } catch {
-        // ignore quota errors
+        notifyToast('浏览器未能保存管理配置，请检查本地存储空间。', 'warning')
       }
     }, 120)
   },
@@ -944,7 +989,7 @@ export function useAdminState() {
     afterSnapshot?: string
   }) {
     const user = store.currentUser.value
-    const acc = adminState.accounts.find((a) => a.name === user.name)
+    const acc = adminState.accounts.find((a) => a.id === user.id)
     adminState.auditLogs.unshift({
       id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       occurredAt: formatNowTimestamp(),
@@ -962,14 +1007,31 @@ export function useAdminState() {
   }
 
   function isCurrentUserAdmin(): boolean {
-    const cur = store.currentUser.value
-    if (cur.role === 'admin' || cur.name === '刘刚') return true
-    const matched = adminState.accounts.find((a) => a.name === cur.name)
-    return Boolean(matched?.isSuperAdmin || matched?.role === 'admin')
+    const matched = adminState.accounts.find(a => a.id === store.currentUser.value.id)
+    return matched?.status === 'active' && (matched.isSuperAdmin || matched.role === 'admin')
+  }
+
+  function requireAdminAction(actionLabel = '修改系统管理配置'): boolean {
+    if (isCurrentUserAdmin()) return true
+    notifyToast(
+      `权限拦截：当前测试视角（${store.currentUser.value.name} · ${store.currentUser.value.roleLabel}）无权${actionLabel}，请切换为刘刚（最高管理员）视角操作！`,
+      'warning'
+    )
+    return false
   }
 
   function resetAdminConfigToDefault() {
+    if (!requireAdminAction('重置平台管理全部配置')) return
+    if (!window.confirm('确认重置平台配置及账号？共享业务数据与操作日志将保留。')) return
     const fresh = createInitialAdminState()
+    const removed = new Set(adminState.accounts.filter(a => !fresh.accounts.some(x => x.name === a.name)).map(a => a.name))
+    const assigned = [...store.state.leads, ...store.state.companySegments, ...store.state.companies,
+      ...store.state.tasks.filter(t => t.status !== 'completed'),
+      ...store.state.companies.flatMap(c => c.deals.filter(d => d.stage !== '赢单开通' && d.stage !== '未成交'))]
+    if (assigned.some(item => item.ownerName && removed.has(item.ownerName))) {
+      notifyToast('重置会移除仍持有业务的账号，请先完成交接。', 'warning')
+      return
+    }
     adminState.departments = fresh.departments
     adminState.accounts = fresh.accounts
     adminState.permissions = fresh.permissions
@@ -980,10 +1042,11 @@ export function useAdminState() {
     adminState.recycleRules = fresh.recycleRules
     adminState.blacklistPolicy = fresh.blacklistPolicy
     adminState.syncTickets = fresh.syncTickets
-    adminState.auditLogs = fresh.auditLogs
-    if (typeof window !== 'undefined') {
-      window.localStorage.removeItem(ADMIN_STORAGE_KEY)
-    }
+    appendAuditLog({
+      actionCategory: '账号权限变更', riskLevel: 'critical',
+      targetLabel: '平台管理配置', summary: '恢复默认配置及账号，保留既有操作审计记录',
+    })
+
     notifyToast('已将【07 平台管理】全部规则、权限矩阵与模型配置恢复为默认演示基线！', 'info')
   }
 
@@ -991,6 +1054,7 @@ export function useAdminState() {
     adminState,
     appendAuditLog,
     isCurrentUserAdmin,
+    requireAdminAction,
     resetAdminConfigToDefault,
     buildRoleDefaultModules,
     buildPermissionProfileForAccount,

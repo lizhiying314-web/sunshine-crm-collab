@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   Bot,
   ChevronDown,
@@ -14,18 +14,19 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-vue-next'
-import { CrmEmptyState } from '../../shared/ui'
+import { CrmPageHeader, CrmEmptyState } from '../../shared/ui'
 import { useCrmStore } from '../../shared/crmSharedStore'
 import { moduleMeta } from './module.meta'
 import { useAdminState } from './useAdminState'
 
 import OrgAccountsTab from './components/OrgAccountsTab.vue'
 import PermissionsTab from './components/PermissionsTab.vue'
-import AiServiceTab from './components/AiServiceTab.vue'
 import FieldSettingsTab from './components/FieldSettingsTab.vue'
-import CustomerRulesTab from './components/CustomerRulesTab.vue'
 import AuditSyncTab from './components/AuditSyncTab.vue'
 import OperationLogsTab from './components/OperationLogsTab.vue'
+
+const AiServiceTab = defineAsyncComponent(() => import('./components/AiServiceTab.vue'))
+const CustomerRulesTab = defineAsyncComponent(() => import('./components/CustomerRulesTab.vue'))
 
 const store = useCrmStore()
 const { adminState, isCurrentUserAdmin, resetAdminConfigToDefault } = useAdminState()
@@ -63,6 +64,8 @@ const activeMenuKey = ref<SecondaryMenuKey>('account_manage')
 const menuSearch = ref('')
 const secondColCollapsed = ref(false)
 const showMeetingNotes = ref(false)
+const configVersion = ref(0)
+watch(() => adminState.accounts, () => { configVersion.value++ })
 
 // 记录各分类分组的展开/收缩状态（默认展开，点击可随时收缩/展开）
 const expandedGroups = reactive<Record<string, boolean>>({
@@ -76,8 +79,11 @@ function toggleGroup(groupId: string) {
   expandedGroups[groupId] = !expandedGroups[groupId]
 }
 
-// 进入 07 平台管理时，自动将最左侧全局一级类目导航切换为「紧凑图标 + 一级类目名称」窄栏模式（形成标准三栏结构），离开本模块时平滑还原
+// 进入 07 平台管理时，自动将最左侧全局一级类目导航切换为「紧凑图标 + 一级类目名称」窄栏模式（形成标准三栏结构）
+// 若用户在页内手动点击了顶栏折叠按钮，则尊重用户手动意向不再在离开时反向覆盖
 let autoCollapsedPrimarySidebar = false
+let programmingFoldClick = false
+let detachFoldListener: (() => void) | null = null
 
 onMounted(() => {
   const shellRoot = document.querySelector('.shell-root')
@@ -85,26 +91,44 @@ onMounted(() => {
     shellRoot.classList.add('admin-compact-rail')
   }
   const foldBtn = document.querySelector('.shell-topbar .fold') as HTMLButtonElement | null
-  if (shellRoot && foldBtn && !shellRoot.classList.contains('collapsed') && window.innerWidth > 1120) {
+  if (foldBtn) {
+    const onManualFold = () => {
+      if (!programmingFoldClick) {
+        autoCollapsedPrimarySidebar = false
+      }
+    }
+    foldBtn.addEventListener('click', onManualFold)
+    detachFoldListener = () => foldBtn.removeEventListener('click', onManualFold)
+  }
+
+  if (shellRoot && foldBtn && !shellRoot.classList.contains('collapsed')) {
+    programmingFoldClick = true
     foldBtn.click()
+    programmingFoldClick = false
     autoCollapsedPrimarySidebar = true
   }
 })
 
 onUnmounted(() => {
+  if (detachFoldListener) {
+    detachFoldListener()
+    detachFoldListener = null
+  }
   const shellRoot = document.querySelector('.shell-root')
   if (shellRoot) {
     shellRoot.classList.remove('admin-compact-rail')
   }
   if (autoCollapsedPrimarySidebar) {
     const foldBtn = document.querySelector('.shell-topbar .fold') as HTMLButtonElement | null
-    if (shellRoot && foldBtn && shellRoot.classList.contains('collapsed') && window.innerWidth > 1120) {
+    if (shellRoot && foldBtn && shellRoot.classList.contains('collapsed')) {
+      programmingFoldClick = true
       foldBtn.click()
+      programmingFoldClick = false
     }
   }
 })
 
-const menuGroups = computed<MenuCategoryGroup[]>(() => [
+const allGroups = computed<MenuCategoryGroup[]>(() => [
   {
     id: 'grp-org',
     title: '组织与权限',
@@ -214,6 +238,26 @@ const menuGroups = computed<MenuCategoryGroup[]>(() => [
   },
 ])
 
+const menuGroups = computed(() => {
+  if (isCurrentUserAdmin()) return allGroups.value
+  const id = store.currentUser.value.id
+  const account = adminState.accounts.find(a => a.id === id)
+  const profile = adminState.permissions.find(p => p.accountId === id)
+  if (account?.status !== 'active' || !profile?.modules?.some(m => m.moduleId === '07-admin' && m.canView)) return []
+  const auditOnly = account.role === 'auditor' || profile.visibilityScope === 'audit_only'
+  return allGroups.value.map(group => ({
+    ...group,
+    items: group.items.filter(item => item.key === 'platform_audit' ||
+      (!auditOnly && (item.key === 'platform_sync' || item.key === 'operation_logs')))
+  })).filter(group => group.items.length)
+})
+
+watch(menuGroups, groups => {
+  if (!groups.some(g => g.items.some(item => item.key === activeMenuKey.value))) {
+    activeMenuKey.value = groups[0]?.items[0]?.key ?? 'account_manage'
+  }
+}, { immediate: true })
+
 const filteredMenuGroups = computed(() => {
   const q = menuSearch.value.trim().toLowerCase()
   if (!q) return menuGroups.value
@@ -253,7 +297,7 @@ const currentActiveMeta = computed(() => {
 <template>
   <div class="admin-three-col-workspace">
     <!-- ==================== 中间栏（第二栏）：二级类目垂直菜单树 ==================== -->
-    <aside class="admin-second-sidebar" :class="{ collapsed: secondColCollapsed }">
+    <aside v-if="menuGroups.length" class="admin-second-sidebar" :class="{ collapsed: secondColCollapsed }">
       <div class="sec-sidebar-top">
         <strong v-if="!secondColCollapsed" class="sec-sidebar-title">平台管理</strong>
         <button
@@ -279,6 +323,8 @@ const currentActiveMeta = computed(() => {
           v-if="menuSearch"
           type="button"
           class="clear-menu-search"
+          aria-label="清空菜单搜索"
+          title="清空菜单搜索"
           @click="menuSearch = ''"
         >
           <X :size="13" />
@@ -359,16 +405,13 @@ const currentActiveMeta = computed(() => {
     <section class="admin-third-content">
       <div class="content-sheet crm-card">
         <!-- 右侧内容面板顶栏（对齐参考图：清晰二级类目标题 + 底部分割线 + 右侧轻量工具按钮） -->
-        <header class="sheet-header">
-          <div class="sh-left">
-            <div class="sh-title-line">
-              <h2>{{ currentActiveMeta.label }}</h2>
-              <span class="sh-breadcrumb">{{ currentActiveMeta.groupTitle }}</span>
-            </div>
-            <p class="sh-desc">{{ currentActiveMeta.desc }}</p>
-          </div>
-
-          <div class="sh-right">
+        <CrmPageHeader class="sheet-header"
+          :title="menuGroups.length ? currentActiveMeta.label : '平台管理'"
+          :subtitle="menuGroups.length ? currentActiveMeta.desc : undefined">
+          <template v-if="menuGroups.length" #badges>
+            <span class="sh-breadcrumb">{{ currentActiveMeta.groupTitle }}</span>
+          </template>
+          <template #actions>
             <span
               class="crm-badge"
               :class="isCurrentUserAdmin() ? 'crm-badge-teal' : 'crm-badge-warning'"
@@ -398,14 +441,15 @@ const currentActiveMeta = computed(() => {
 
             <button
               class="crm-btn crm-btn-outline crm-btn-sm"
+              v-if="isCurrentUserAdmin()"
               title="将 07 平台管理恢复为初始演示配置"
               @click="resetAdminConfigToDefault"
             >
               <RotateCcw :size="13" />
               重置配置
             </button>
-          </div>
-        </header>
+          </template>
+        </CrmPageHeader>
 
         <!-- 可按需展开的会议手写批注核对条 -->
         <div v-if="showMeetingNotes" class="handwritten-strip">
@@ -418,7 +462,9 @@ const currentActiveMeta = computed(() => {
         </div>
 
         <!-- 每个二级类目对应的独立业务工作台内容 -->
-        <div class="sheet-body">
+        <CrmEmptyState v-if="!menuGroups.length" title="当前账号没有平台管理访问权限"
+          description="可在测试环境切回刘刚视角，或联系管理员核对账号状态与模块权限。" />
+        <div v-else :key="store.currentUser.value.id + configVersion" class="sheet-body">
           <OrgAccountsTab v-if="activeMenuKey === 'dept_manage'" mode="departments" />
           <OrgAccountsTab v-else-if="activeMenuKey === 'account_manage'" mode="accounts" />
           <PermissionsTab v-else-if="activeMenuKey === 'perm_manage'" />
@@ -707,6 +753,7 @@ const currentActiveMeta = computed(() => {
 }
 
 .sheet-header {
+  margin-bottom: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -716,14 +763,7 @@ const currentActiveMeta = computed(() => {
   border-bottom: 1px solid var(--crm-divider);
 }
 
-.sh-title-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.sh-title-line h2 {
+.sheet-header :deep(h1) {
   font-size: 16.5px;
   font-weight: 650;
   color: var(--crm-ink);
@@ -738,13 +778,13 @@ const currentActiveMeta = computed(() => {
   color: var(--crm-text-muted);
 }
 
-.sh-desc {
+.sheet-header :deep(.sph-sub) {
   margin-top: 4px;
   font-size: 12.5px;
   color: var(--crm-text-muted);
 }
 
-.sh-right {
+.sheet-header :deep(.sph-actions) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -775,6 +815,7 @@ const currentActiveMeta = computed(() => {
 }
 
 .sheet-body {
+  container-type: inline-size;
   padding: 18px 24px 24px;
   min-width: 0;
 }
@@ -782,7 +823,8 @@ const currentActiveMeta = computed(() => {
 /* 让右侧单页卡片自然融入白色主面板，消除双层重边框 */
 .sheet-body :deep(.section-card),
 .sheet-body :deep(.logs-card),
-.sheet-body :deep(.fields-main-card) {
+.sheet-body :deep(.fields-main-card),
+.sheet-body :deep(.block-card) {
   border: 0;
   box-shadow: none;
   padding: 0;

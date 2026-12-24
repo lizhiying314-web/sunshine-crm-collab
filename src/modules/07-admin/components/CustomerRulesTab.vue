@@ -16,13 +16,14 @@ import {
 import type { CompanyAccount, SharedLeadSummary } from '../../../shared/types'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import { useAdminState } from '../useAdminState'
+import { useModalEsc } from '../useModalEsc'
 
 const props = defineProps<{
   mode?: 'recycle_rules' | 'blacklist_center'
 }>()
 
 const store = useCrmStore()
-const { adminState, appendAuditLog, isCurrentUserAdmin } = useAdminState()
+const { adminState, appendAuditLog, isCurrentUserAdmin, requireAdminAction } = useAdminState()
 
 // 支持由中间二级菜单分别独立打开「客户与线索回收规则」与「黑名单设置」
 const internalZone = ref<'recycle_rules' | 'blacklist_center'>('recycle_rules')
@@ -33,42 +34,59 @@ const subZone = computed({
   },
 })
 
+const draft = reactive({ ...adminState.recycleRules, exemptSyncAnomalyRecords: true })
+const form = ref<HTMLFormElement | null>(null)
+
 function daysSinceDateStr(dateStr: string | null): number | null {
   if (!dateStr) return null
   const clean = dateStr.slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null
   const [y, m, d] = clean.split('-').map(Number)
   const targetUtc = Date.UTC(y, m - 1, d)
-  // 以演示基准日 2026-12-24 计算未联系/未有效沟通天数
-  const refUtc = Date.UTC(2026, 11, 24)
+  // 动态兼容真实当前日期与 2026-12-24 种子演示日期，防止产生负数或新跟进失真
+  const now = new Date()
+  const nowUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const refUtc = Math.max(nowUtc, Date.UTC(2026, 11, 24))
   return Math.max(0, Math.round((refUtc - targetUtc) / 86400000))
 }
 
 // 实时扫描当前私海公司客户的回收命中与豁免保护状态
 const companyRecycleInspection = computed(() => {
   const rules = adminState.recycleRules
+  const isPausedByMeeting = rules.meetingExecutionMode === 'remind_only_paused'
   return store.state.companies
     .filter((c) => !c.isBlacklisted && c.ownerName !== null)
     .map((c) => {
-      const daysNoContact = daysSinceDateStr(c.lastContactAt) ?? daysSinceDateStr(c.createdAt) ?? 0
-      const daysNoEffective = daysSinceDateStr(c.lastEffectiveCommAt) ?? 99
+      const createdDays = daysSinceDateStr(c.createdAt) ?? 0
+      const daysNoContact = daysSinceDateStr(c.lastContactAt) ?? createdDays
+      const daysNoEffective = daysSinceDateStr(c.lastEffectiveCommAt) ?? createdDays
       const hasOpenTask = store.state.tasks.some(
         (t) => t.targetType === 'company' && t.targetId === c.id && t.status !== 'completed'
       )
       const isPaidInTerm =
         c.membershipState === '付费在期·尚未续签' || c.membershipState === '付费在期·已续签'
+      const isPendingFirstOverdue =
+        (c.followUpCount === 0 || c.followUpStage === 'pending_first') &&
+        daysNoContact >= rules.customerNoFirstContactDays
+      const isDisputed = Boolean(c.currentObstacle && /争议|复核|投诉/.test(c.currentObstacle))
 
       const overThreshold =
-        daysNoContact >= rules.customerNoContactDays ||
-        daysNoEffective >= rules.customerNoEffectiveCommDays
+        rules.customerRecycleEnabled &&
+        (isPendingFirstOverdue ||
+          daysNoContact >= rules.customerNoContactDays ||
+          daysNoEffective >= rules.customerNoEffectiveCommDays)
 
       let exemptReason = ''
-      if (rules.exemptSyncAnomalyRecords && c.syncStatus === 'anomaly') {
+      if (!rules.customerRecycleEnabled) {
+        exemptReason = '客户移除规则已暂停'
+      } else if (c.syncStatus === 'anomaly') {
         exemptReason = '同步异常保护 (syncStatus=anomaly)'
       } else if (rules.exemptActivePaidMembers && isPaidInTerm) {
         exemptReason = `在期付费会员豁免 (${c.currentTier})`
       } else if (rules.exemptWithOpenTaskSchedule && hasOpenTask) {
         exemptReason = '已有未结明确回访日程豁免'
+      } else if (rules.exemptDisputePendingReview && isDisputed) {
+        exemptReason = '争议复核保护需主管审批'
       }
 
       return {
@@ -76,36 +94,59 @@ const companyRecycleInspection = computed(() => {
         daysNoContact,
         daysNoEffective,
         overThreshold,
+        remaining: Math.min(
+          rules.customerNoContactDays - daysNoContact,
+          rules.customerNoEffectiveCommDays - daysNoEffective,
+          c.followUpCount === 0 || c.followUpStage === 'pending_first' ? rules.customerNoFirstContactDays - daysNoContact : Infinity
+        ),
         exemptReason,
-        canReleaseNow: overThreshold && !exemptReason,
+        isPausedByMeeting,
+        canReleaseNow: overThreshold && !exemptReason && !isPausedByMeeting,
       }
     })
 })
 
 const privateLeadsInspection = computed(() => {
   const rules = adminState.recycleRules
+  const isPausedByMeeting = rules.meetingExecutionMode === 'remind_only_paused'
   return store.state.leads
-    .filter((l) => l.ownerName !== null)
+    .filter(l => l.ownerName !== null && !l.convertedCompanyId)
     .map((l) => {
       const daysHeld = daysSinceDateStr(l.createdAt) ?? 0
       const hasOpenTask = store.state.tasks.some(
         (t) => t.targetType === 'lead' && t.targetId === l.id && t.status !== 'completed'
       )
-      const overDays = daysHeld >= rules.leadNoFollowUpDays
+      // 共享线索摘要可能只有建档日期。缺少联系记录时仅显示待核实提示。
+      const history = l as SharedLeadSummary & { lastContactAt?: string | null; claimedAt?: string }
+      const contacted = Boolean(history.lastContactAt)
+      const elapsed = daysSinceDateStr(history.lastContactAt ?? history.claimedAt ?? l.createdAt)
+      const limit = contacted ? rules.leadNoFollowUpDays : rules.leadNoFirstContactDays
+      const remaining = elapsed === null ? null : limit - elapsed
+      const unknown = history.lastContactAt === undefined || elapsed === null
+      const protectedLead = hasOpenTask || !rules.leadRecycleEnabled
       return {
-        lead: l,
-        daysHeld,
-        hasOpenTask,
-        shouldReturnToLeadPool: overDays && !hasOpenTask,
+        lead: l, daysHeld, hasOpenTask, unknown, remaining, contacted, isPausedByMeeting,
+        shouldReturnToLeadPool: !protectedLead && !unknown && remaining !== null && remaining <= 0 && !isPausedByMeeting,
       }
     })
 })
 
 function releaseCompanyToPublicPool(comp: CompanyAccount, manualReason: string) {
+  if (!requireAdminAction('执行客户释放回公海')) return
+  const inspection = companyRecycleInspection.value.find(item => item.company.id === comp.id)
+  if (!inspection?.canReleaseNow) return
   const prevOwner = comp.ownerName || '未知'
   comp.ownerName = null
   comp.department = '公海池（国际业务授权可见）'
   comp.followUpStage = 'public_pool'
+
+  // 归档原负责人名下该企业的未结任务，防止公海客户任务残留在原业务员日程中
+  store.state.tasks.forEach((t) => {
+    if (t.targetType === 'company' && t.targetId === comp.id && t.status !== 'completed') {
+      t.status = 'completed'
+      t.note = `${t.note} | [客户已释放至公海池，原跟进待办自动结案]`
+    }
+  })
 
   store.state.timelineEvents.unshift({
     id: `tl-pool-${Date.now()}`,
@@ -138,7 +179,11 @@ function releaseCompanyToPublicPool(comp: CompanyAccount, manualReason: string) 
 }
 
 function releaseLeadToTotalLeadPool(lead: SharedLeadSummary) {
-  const prevOwner = lead.ownerName || '未知'
+  if (!requireAdminAction('执行线索移除回总线索库')) return
+  const inspection = privateLeadsInspection.value.find(item => item.lead.id === lead.id)
+  if (!inspection || inspection.hasOpenTask || lead.convertedCompanyId || !lead.ownerName) return
+  if (!inspection.shouldReturnToLeadPool && !window.confirm(`请确认已核实「${lead.name}」的跟进情况，仍要手工移回总线索库？`)) return
+  const prevOwner = lead.ownerName
   lead.ownerName = null
   appendAuditLog({
     moduleCode: '07 平台管理 / 05 线索库',
@@ -159,6 +204,9 @@ function releaseLeadToTotalLeadPool(lead: SharedLeadSummary) {
 }
 
 function saveRecycleRules() {
+  if (!requireAdminAction('保存客户与线索移除规则')) return
+  if (!form.value?.reportValidity()) return
+  Object.assign(adminState.recycleRules, draft, { exemptSyncAnomalyRecords: true })
   adminState.recycleRules.updatedAt = formatNowTimestamp()
   adminState.recycleRules.updatedBy = store.currentUser.value.name
   const r = adminState.recycleRules
@@ -167,7 +215,7 @@ function saveRecycleRules() {
     actionCategory: '客户回收规则',
     riskLevel: 'sensitive',
     targetLabel: '线索移除总线索库 & 客户移除公海规则',
-    summary: `保存回收规则（模式=${r.meetingExecutionMode === 'auto_recycle' ? '自动移除生效' : '周二早会待定·仅到期提醒'}）：线索 ${r.leadNoFirstContactDays}天未首联/${r.leadNoFollowUpDays}天未跟进回总线索库；客户 ${r.customerNoContactDays}天未联系/${r.customerNoEffectiveCommDays}天无实质沟通回公海`,
+    summary: `保存回收规则（模式=${r.meetingExecutionMode === 'auto_recycle' ? '按阈值确认移除' : '周二早会待定·仅到期提醒'}）：线索 ${r.leadNoFirstContactDays}天未首联/${r.leadNoFollowUpDays}天未跟进回总线索库；客户 ${r.customerNoContactDays}天未联系/${r.customerNoEffectiveCommDays}天无实质沟通回公海`,
   })
 
   store.pushBusEvent(
@@ -209,6 +257,7 @@ const newDomainInput = ref('')
 const newKeywordInput = ref('')
 
 function addBlockedDomain() {
+  if (!requireAdminAction('维护禁联邮箱域名库')) return
   const d = newDomainInput.value.trim().toLowerCase()
   if (!d) return
   if (!adminState.blacklistPolicy.blockedDomains.includes(d)) {
@@ -219,12 +268,14 @@ function addBlockedDomain() {
 }
 
 function removeBlockedDomain(d: string) {
+  if (!requireAdminAction('移除禁联邮箱域名')) return
   adminState.blacklistPolicy.blockedDomains = adminState.blacklistPolicy.blockedDomains.filter(
     (x) => x !== d
   )
 }
 
 function addRiskKeyword() {
+  if (!requireAdminAction('维护风控欺诈特征词')) return
   const kw = newKeywordInput.value.trim()
   if (!kw) return
   if (!adminState.blacklistPolicy.riskKeywords.includes(kw)) {
@@ -235,6 +286,7 @@ function addRiskKeyword() {
 }
 
 function removeRiskKeyword(kw: string) {
+  if (!requireAdminAction('移除风控欺诈特征词')) return
   adminState.blacklistPolicy.riskKeywords = adminState.blacklistPolicy.riskKeywords.filter(
     (x) => x !== kw
   )
@@ -244,16 +296,19 @@ function removeRiskKeyword(kw: string) {
 const showAddBlacklistModal = ref(false)
 const blacklistForm = reactive({
   companyId: '',
-  reason: '经风控核查存在伪造装柜单据与贸易欺诈高危风险，执行整企禁联封锁',
-  approvedBy: '刘刚（总经理） & 平台风控组双人复核',
+  reason: '',
+  manager: '',
+  auditor: '',
 })
 
 function openAddBlacklistModal() {
-  blacklistForm.companyId = normalCompaniesForBlacklist.value[0]?.id || ''
+  if (!requireAdminAction('新增整企黑名单禁联')) return
+  Object.assign(blacklistForm, { companyId: '', reason: '', manager: '', auditor: '' })
   showAddBlacklistModal.value = true
 }
 
 function confirmAddBlacklist() {
+  if (!requireAdminAction('执行整企黑名单禁联')) return
   const comp = store.state.companies.find((c) => c.id === blacklistForm.companyId)
   if (!comp) {
     notifyToast('请选择要加入黑名单的企业', 'warning')
@@ -263,9 +318,14 @@ function confirmAddBlacklist() {
     notifyToast('请填写拉黑禁联原因以备合规审计', 'warning')
     return
   }
+  const { manager, auditor } = blacklistForm
+  if (!manager || !auditor || manager === auditor) {
+    notifyToast('请记录完成复核的主管与审核人员。', 'warning')
+    return
+  }
   comp.isBlacklisted = true
   comp.blacklistReason = blacklistForm.reason.trim()
-  comp.blacklistApprovedBy = blacklistForm.approvedBy.trim() || store.currentUser.value.name
+  comp.blacklistApprovedBy = manager + ' / ' + auditor
   comp.followUpStage = 'closed'
 
   // 自动关闭该企业未结外联待办日程，防止误触达
@@ -312,17 +372,20 @@ function confirmAddBlacklist() {
 
 // 解除黑名单限制（仅授权管理员可操作 — PDF P11/P17 铁律）
 const liftingCompany = ref<CompanyAccount | null>(null)
-const liftReason = ref('经法务与海外买方补充银行结汇凭证核实误报，批准解除整企黑名单限制并退回公海观察')
+const liftReason = ref('')
 
 function openLiftModal(comp: CompanyAccount) {
-  if (adminState.blacklistPolicy.onlyAdminCanLiftBlacklist && !isCurrentUserAdmin()) {
+  // 严格执行 MODULE_LOGIC_SPECS 第 6 条铁律：解除黑名单限制仅限授权最高管理员操作，不可绕过
+  if (!isCurrentUserAdmin()) {
     notifyToast('风控拦截：解除企业黑名单限制仅限系统最高管理员（请切换为刘刚视角操作）！', 'warning')
     return
   }
+  liftReason.value = ''
   liftingCompany.value = comp
 }
 
 function confirmLiftBlacklist() {
+  if (!requireAdminAction('解除整企黑名单禁联')) return
   const comp = liftingCompany.value
   if (!comp) return
   if (!liftReason.value.trim()) {
@@ -366,6 +429,23 @@ function confirmLiftBlacklist() {
   notifyToast(`已授权解除「${comp.name}」黑名单限制并完成高敏审计留痕！`)
   liftingCompany.value = null
 }
+
+useModalEsc([
+  () => {
+    if (liftingCompany.value) {
+      liftingCompany.value = null
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showAddBlacklistModal.value) {
+      showAddBlacklistModal.value = false
+      return true
+    }
+    return false
+  },
+])
 </script>
 
 <template>
@@ -400,24 +480,28 @@ function confirmLiftBlacklist() {
     </div>
 
     <!-- ==================== 专区 A：线索与客户超期移除规则 ==================== -->
-    <template v-if="subZone === 'recycle_rules'">
+    <form v-if="subZone === 'recycle_rules'" ref="form" @submit.prevent="saveRecycleRules">
       <!-- 会议手写 × 标记可开关策略提醒横幅 -->
       <section class="meeting-note-card crm-card">
         <div class="mn-left">
           <span class="crm-badge crm-badge-warning">会议手写 × 标记拍板开关</span>
           <div>
-            <strong>周二早会确认项：自动超期移除规则可一键切换「自动划转」或「仅到期预警暂缓自动移除」</strong>
+            <strong>周二早会确认项：首期是否保留到期提醒，待团队确认</strong>
             <p>
-              功能树上「◆ 分配与回收规则」旁标有手写 <code>×</code> 记号；本面板已做成灵活可开关配置，方便早会定稿后零代码即时切换运行模式。
+              扫描结果按已保存规则计算。测试环境由管理员确认移除，不在后台自动回收。
             </p>
           </div>
         </div>
         <div class="mn-right">
-          <select v-model="adminState.recycleRules.meetingExecutionMode" class="crm-select">
-            <option value="auto_recycle">模式一：正式启用超期自动移除（豁免客户除外）</option>
-            <option value="remind_only_paused">模式二：首期简化 · 仅发到期预警不自动移除（手工调配）</option>
+          <select
+            v-model="draft.meetingExecutionMode"
+            class="crm-select"
+            :disabled="!isCurrentUserAdmin()"
+          >
+            <option value="auto_recycle">超期扫描 · 确认后移除</option>
+            <option value="remind_only_paused">仅到期提醒 · 暂缓规则回收</option>
           </select>
-          <button class="crm-btn crm-btn-primary" @click="saveRecycleRules">
+          <button type="submit" class="crm-btn crm-btn-primary" :disabled="!isCurrentUserAdmin()">
             <Save :size="15" />
             保存规则生效
           </button>
@@ -434,13 +518,13 @@ function confirmLiftBlacklist() {
               <h3>线索超期移除规则（移除回「总的线索库」）</h3>
             </div>
             <label class="switch-pill">
-              <input v-model="adminState.recycleRules.leadRecycleEnabled" type="checkbox" />
-              <span>{{ adminState.recycleRules.leadRecycleEnabled ? '规则开启' : '已暂停' }}</span>
+              <input v-model="draft.leadRecycleEnabled" type="checkbox" />
+              <span>{{ draft.leadRecycleEnabled ? '规则开启' : '已暂停' }}</span>
             </label>
           </div>
 
           <p class="rc-desc">
-            销售认领或获分配进入「我的线索」后，若超期未首联或持续未跟进且尚未转化为公司客户，系统自动将其释放回<strong>05 总的线索库</strong>供其他同事重新认领。
+            销售认领或获分配进入「我的线索」后，若超期未首联或持续未跟进且尚未转化为公司客户，管理员核实后可移回<strong>05 总的线索库</strong>供其他同事重新认领。
           </p>
 
           <div class="threshold-list tabular-nums">
@@ -448,7 +532,7 @@ function confirmLiftBlacklist() {
               <span>认领后超过多久<strong>未首次联系</strong>移回总线索库：</span>
               <div class="num-unit">
                 <input
-                  v-model.number="adminState.recycleRules.leadNoFirstContactDays"
+                  required v-model.number="draft.leadNoFirstContactDays"
                   type="number"
                   min="1"
                   max="90"
@@ -462,7 +546,7 @@ function confirmLiftBlacklist() {
               <span>跟进中超过多久<strong>无新跟进记录</strong>移回总线索库：</span>
               <div class="num-unit">
                 <input
-                  v-model.number="adminState.recycleRules.leadNoFollowUpDays"
+                  required v-model.number="draft.leadNoFollowUpDays"
                   type="number"
                   min="3"
                   max="180"
@@ -473,10 +557,10 @@ function confirmLiftBlacklist() {
             </div>
 
             <div class="th-row">
-              <span>即将移除前提前多少天推送工作台预警提醒：</span>
+              <span>即将移除前提前多少天显示预警提醒：</span>
               <div class="num-unit">
                 <input
-                  v-model.number="adminState.recycleRules.leadWarnBeforeDays"
+                  required v-model.number="draft.leadWarnBeforeDays"
                   type="number"
                   min="1"
                   max="15"
@@ -490,7 +574,7 @@ function confirmLiftBlacklist() {
               <span>单名业务员私海同时持有未转化线索上限：</span>
               <div class="num-unit">
                 <input
-                  v-model.number="adminState.recycleRules.leadMaxHoldPerSales"
+                  required v-model.number="draft.leadMaxHoldPerSales"
                   type="number"
                   min="20"
                   max="2000"
@@ -510,8 +594,8 @@ function confirmLiftBlacklist() {
               <h3>公司客户超期移除规则（移除回「客户公海」）</h3>
             </div>
             <label class="switch-pill">
-              <input v-model="adminState.recycleRules.customerRecycleEnabled" type="checkbox" />
-              <span>{{ adminState.recycleRules.customerRecycleEnabled ? '规则开启' : '已暂停' }}</span>
+              <input v-model="draft.customerRecycleEnabled" type="checkbox" />
+              <span>{{ draft.customerRecycleEnabled ? '规则开启' : '已暂停' }}</span>
             </label>
           </div>
 
@@ -524,7 +608,7 @@ function confirmLiftBlacklist() {
               <span>公海认领后超过多久<strong>未完成首联</strong>移回公海：</span>
               <div class="num-unit">
                 <input
-                  v-model.number="adminState.recycleRules.customerNoFirstContactDays"
+                  required v-model.number="draft.customerNoFirstContactDays"
                   type="number"
                   min="1"
                   max="60"
@@ -538,7 +622,7 @@ function confirmLiftBlacklist() {
               <span>超过多久<strong>完全未联系 (lastContactAt)</strong> 移回公海：</span>
               <div class="num-unit">
                 <input
-                  v-model.number="adminState.recycleRules.customerNoContactDays"
+                  required v-model.number="draft.customerNoContactDays"
                   type="number"
                   min="7"
                   max="180"
@@ -552,7 +636,7 @@ function confirmLiftBlacklist() {
               <span>超过多久<strong>无客户实质回复 (lastEffectiveCommAt)</strong> 移回公海：</span>
               <div class="num-unit">
                 <input
-                  v-model.number="adminState.recycleRules.customerNoEffectiveCommDays"
+                  required v-model.number="draft.customerNoEffectiveCommDays"
                   type="number"
                   min="14"
                   max="365"
@@ -563,10 +647,10 @@ function confirmLiftBlacklist() {
             </div>
 
             <div class="th-row">
-              <span>掉落公海前提前多少天通知负责人及组长：</span>
+              <span>移入公海前提前多少天显示预警：</span>
               <div class="num-unit">
                 <input
-                  v-model.number="adminState.recycleRules.customerWarnBeforeDays"
+                  required v-model.number="draft.customerWarnBeforeDays"
                   type="number"
                   min="1"
                   max="30"
@@ -594,10 +678,10 @@ function confirmLiftBlacklist() {
         </div>
 
         <div class="exempt-bar">
-          <label><input v-model="adminState.recycleRules.exemptActivePaidMembers" type="checkbox" /> 在期付费会员（Bronze~Diamond）自动豁免</label>
-          <label><input v-model="adminState.recycleRules.exemptWithOpenTaskSchedule" type="checkbox" /> 已有未结明确回访日程约定自动豁免</label>
-          <label><input v-model="adminState.recycleRules.exemptSyncAnomalyRecords" type="checkbox" /> 平台同步异常 (syncStatus=anomaly) 强制豁免</label>
-          <label><input v-model="adminState.recycleRules.exemptDisputePendingReview" type="checkbox" /> 归属争议复核中客户需主管审批</label>
+          <label><input v-model="draft.exemptActivePaidMembers" type="checkbox" /> 在期付费会员（Bronze~Diamond）自动豁免</label>
+          <label><input v-model="draft.exemptWithOpenTaskSchedule" type="checkbox" /> 已有未结明确回访日程约定自动豁免</label>
+          <label><input :checked="true" disabled type="checkbox" /> 平台同步异常 (syncStatus=anomaly) 强制豁免</label>
+          <label><input v-model="draft.exemptDisputePendingReview" type="checkbox" /> 归属争议复核中客户需主管审批</label>
         </div>
 
         <div class="crm-table-wrap" style="margin-top: 14px">
@@ -626,14 +710,21 @@ function confirmLiftBlacklist() {
                 </td>
                 <td>{{ item.company.ownerName }}</td>
                 <td class="tabular-nums">
-                  未联系 {{ item.daysNoContact }} 天 · 无实质回复 {{ item.daysNoEffective }} 天
+                  <span v-if="item.company.syncStatus === 'anomaly'">未知 · 待核实</span>
+                  <template v-else>未联系 {{ item.daysNoContact }} 天 · 无实质回复 {{ item.daysNoEffective }} 天</template>
                 </td>
                 <td>
                   <span v-if="item.exemptReason" class="crm-badge crm-badge-teal">
                     豁免保护：{{ item.exemptReason }}
                   </span>
+                  <span v-else-if="item.overThreshold && item.isPausedByMeeting" class="crm-badge crm-badge-info">
+                    仅到期预警（早会暂缓自动移除）
+                  </span>
                   <span v-else-if="item.canReleaseNow" class="crm-badge crm-badge-warning">
                     已触达超期阈值 · 待移入公海
+                  </span>
+                  <span v-else-if="item.remaining <= adminState.recycleRules.customerWarnBeforeDays" class="crm-badge crm-badge-info">
+                    距到期 {{ item.remaining }} 天
                   </span>
                   <span v-else class="crm-badge crm-badge-neutral">
                     正常活跃跟进周期内
@@ -642,12 +733,9 @@ function confirmLiftBlacklist() {
                 <td>
                   <button
                     class="crm-btn crm-btn-outline crm-btn-sm"
-                    @click="
-                      releaseCompanyToPublicPool(
-                        item.company,
-                        item.overThreshold ? '超期未有效沟通规则释放' : '管理员手工释放回客户公海'
-                      )
-                    "
+                    type="button"
+                    :disabled="!item.canReleaseNow"
+                    @click="releaseCompanyToPublicPool(item.company, '达到已保存的超期阈值')"
                   >
                     <RotateCcw :size="13" />
                     移入客户公海
@@ -667,14 +755,19 @@ function confirmLiftBlacklist() {
                   <span v-if="lItem.hasOpenTask" class="crm-badge crm-badge-teal">
                     已有未结首联日程保护
                   </span>
-                  <span v-else-if="lItem.shouldReturnToLeadPool" class="crm-badge crm-badge-warning">
-                    超 {{ adminState.recycleRules.leadNoFollowUpDays }} 天未转化 · 可回总线索库
+                  <span v-else-if="!adminState.recycleRules.leadRecycleEnabled">规则已暂停</span>
+                  <span v-else-if="lItem.unknown" class="crm-badge crm-badge-info">缺少联系记录 · 待人工核实</span>
+                  <span v-else-if="lItem.remaining !== null && lItem.remaining <= 0" class="crm-badge crm-badge-warning">
+                    {{ lItem.contacted ? '跟进超期' : '首联超期' }} · {{ lItem.isPausedByMeeting ? '仅提醒' : '可回总线索库' }}
                   </span>
+                  <span v-else-if="lItem.remaining !== null && lItem.remaining <= adminState.recycleRules.leadWarnBeforeDays">距到期 {{ lItem.remaining }} 天</span>
                   <span v-else class="crm-badge crm-badge-neutral">跟进保护期内</span>
                 </td>
                 <td>
                   <button
                     class="crm-btn crm-btn-outline crm-btn-sm"
+                    type="button"
+                    :disabled="lItem.hasOpenTask"
                     @click="releaseLeadToTotalLeadPool(lItem.lead)"
                   >
                     <RotateCcw :size="13" />
@@ -686,7 +779,7 @@ function confirmLiftBlacklist() {
           </table>
         </div>
       </section>
-    </template>
+    </form>
 
     <!-- ==================== 专区 B：独立黑名单风控设置中心 ==================== -->
     <template v-else>
@@ -709,11 +802,11 @@ function confirmLiftBlacklist() {
         </div>
 
         <div class="policy-switches">
-          <label><input v-model="adminState.blacklistPolicy.interceptBatchImport" type="checkbox" /> 04/05 批量导入命中黑名单域名自动拦截</label>
-          <label><input v-model="adminState.blacklistPolicy.interceptSegmentEmail" type="checkbox" /> 03/06 客群营销群发邮件强制剔除禁联企业</label>
-          <label><input v-model="adminState.blacklistPolicy.interceptPoolClaimAndAssign" type="checkbox" /> 05/06 公海认领与批量派单强制冻结</label>
-          <label><input v-model="adminState.blacklistPolicy.requireDualApprovalForFraud" type="checkbox" /> 欺诈风控拉黑须组长 + 审核岗双人复核</label>
-          <label><input v-model="adminState.blacklistPolicy.onlyAdminCanLiftBlacklist" type="checkbox" /> 仅系统最高管理员可解除黑名单限制</label>
+          <label><input :checked="true" type="checkbox" disabled /> 04/05 批量导入命中黑名单域名自动拦截</label>
+          <label><input :checked="true" type="checkbox" disabled /> 03/06 客群营销群发邮件强制剔除禁联企业</label>
+          <label><input :checked="true" type="checkbox" disabled /> 05/06 公海认领与批量派单强制冻结</label>
+          <label><input :checked="true" type="checkbox" disabled /> 欺诈风控拉黑须组长 + 审核岗双人复核</label>
+          <label><input :checked="true" type="checkbox" disabled /> 仅系统最高管理员可解除黑名单限制（核心风控铁律锁定）</label>
         </div>
 
         <!-- 禁联高危域名库 & 欺诈特征词配置 -->
@@ -838,8 +931,8 @@ function confirmLiftBlacklist() {
 
     <!-- 新增企业拉黑弹窗 -->
     <div v-if="showAddBlacklistModal" class="modal-backdrop" @click.self="showAddBlacklistModal = false">
-      <div class="crm-card modal-card">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showAddBlacklistModal = false">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="新增整企黑名单禁联">
+        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="showAddBlacklistModal = false">
           <X :size="14" />
         </button>
         <div class="modal-head">
@@ -850,6 +943,7 @@ function confirmLiftBlacklist() {
           <label class="field-item">
             <span>选择目标公司客户 *</span>
             <select v-model="blacklistForm.companyId" class="crm-select">
+              <option value="" disabled>请选择目标公司</option>
               <option v-for="c in normalCompaniesForBlacklist" :key="c.id" :value="c.id">
                 {{ c.name }} ({{ c.companyCode }} · {{ c.country }} · 负责人: {{ c.ownerName || '公海' }})
               </option>
@@ -860,8 +954,18 @@ function confirmLiftBlacklist() {
             <textarea v-model="blacklistForm.reason" rows="3" class="crm-textarea" />
           </label>
           <label class="field-item">
-            <span>联合审批复核人</span>
-            <input v-model="blacklistForm.approvedBy" class="crm-input" />
+            <span>已完成复核的主管 *</span>
+            <select v-model="blacklistForm.manager" class="crm-select">
+              <option value="" disabled>按外部审核记录选择主管</option>
+              <option v-for="a in adminState.accounts.filter(a => a.status === 'active' && ['manager', 'admin'].includes(a.role))" :key="a.id" :value="a.name">{{ a.name }}</option>
+            </select>
+          </label>
+          <label class="field-item">
+            <span>已完成复核的审核人员 *</span>
+            <select v-model="blacklistForm.auditor" class="crm-select">
+              <option value="" disabled>按外部审核记录选择审核人员</option>
+              <option v-for="a in adminState.accounts.filter(a => a.status === 'active' && a.role === 'auditor')" :key="a.id" :value="a.name">{{ a.name }}</option>
+            </select>
           </label>
         </div>
         <div class="modal-foot">
@@ -873,8 +977,8 @@ function confirmLiftBlacklist() {
 
     <!-- 管理员授权解除黑名单弹窗 -->
     <div v-if="liftingCompany" class="modal-backdrop" @click.self="liftingCompany = null">
-      <div class="crm-card modal-card">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="liftingCompany = null">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="管理员授权解除黑名单禁联">
+        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="liftingCompany = null">
           <X :size="14" />
         </button>
         <div class="modal-head">
@@ -897,6 +1001,8 @@ function confirmLiftBlacklist() {
 </template>
 
 <style scoped>
+.rules-tab-wrap > form { display: contents; }
+
 .rules-tab-wrap {
   display: flex;
   flex-direction: column;

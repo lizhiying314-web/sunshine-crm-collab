@@ -17,18 +17,24 @@ import {
   X,
 } from 'lucide-vue-next'
 import type { UserRole } from '../../../shared/types'
-import { CrmEmptyState } from '../../../shared/ui'
-import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
+import { CrmEmptyState, CrmStatCard } from '../../../shared/ui'
+import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import type { AdminAccountItem, DepartmentGroup } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
+import { useModalEsc } from '../useModalEsc'
 
 const props = defineProps<{
   mode?: 'accounts' | 'departments'
 }>()
 
 const store = useCrmStore()
-const { adminState, appendAuditLog, buildPermissionProfileForAccount, isCurrentUserAdmin } =
-  useAdminState()
+const {
+  adminState,
+  appendAuditLog,
+  buildPermissionProfileForAccount,
+  isCurrentUserAdmin,
+  requireAdminAction,
+} = useAdminState()
 
 // 支持由中间二级类目菜单直接驱动展示「部门管理」或「账号管理」
 const internalSubView = ref<'accounts' | 'departments'>('accounts')
@@ -85,6 +91,7 @@ const deptForm = reactive({
 })
 
 function openCreateDeptModal() {
+  if (!requireAdminAction('新增组织部门')) return
   editingDeptId.value = null
   deptForm.deptName = '国际业务二部'
   deptForm.groupName = '亚太再生塑料组 (C组)'
@@ -96,6 +103,7 @@ function openCreateDeptModal() {
 }
 
 function openEditDeptModal(dept: DepartmentGroup) {
+  if (!requireAdminAction('编辑组织部门')) return
   editingDeptId.value = dept.id
   deptForm.deptName = dept.deptName
   deptForm.groupName = dept.groupName
@@ -107,6 +115,11 @@ function openEditDeptModal(dept: DepartmentGroup) {
 }
 
 function handleSaveDept() {
+  if (!requireAdminAction('保存组织部门配置')) return
+  if (adminState.departments.some(d => d.id !== editingDeptId.value && d.groupName === deptForm.groupName.trim())) {
+    notifyToast('业务组别名称已存在，请使用不同名称以区分员工归属', 'warning')
+    return
+  }
   if (!deptForm.deptName.trim() || !deptForm.groupName.trim()) {
     notifyToast('请填写完整的部门名称与业务组别名称', 'warning')
     return
@@ -116,6 +129,7 @@ function handleSaveDept() {
     const target = adminState.departments.find((d) => d.id === editingDeptId.value)
     if (!target) return
     const oldGroup = target.groupName
+    const oldDept = target.deptName
     const before = `${target.deptName} / ${target.groupName}（负责人：${target.leaderName}）`
 
     target.deptName = deptForm.deptName.trim()
@@ -125,8 +139,8 @@ function handleSaveDept() {
     target.status = deptForm.status
     target.description = deptForm.description.trim()
 
-    // 若组名变更，同步更新归属该组的员工账号显示
-    if (oldGroup !== target.groupName) {
+    // 若组名或一级部门名变更，同步级联更新归属该组的员工账号
+    if (oldGroup !== target.groupName || oldDept !== target.deptName) {
       adminState.accounts.forEach((a) => {
         if (a.groupName === oldGroup) {
           a.groupName = target.groupName
@@ -145,7 +159,11 @@ function handleSaveDept() {
     })
     notifyToast(`已更新部门组别「${target.deptName} · ${target.groupName}」`)
   } else {
-    const nextCode = `DEPT-${String(adminState.departments.length + 1).padStart(2, '0')}`
+    const maxDeptSeq = adminState.departments.reduce((max, d) => {
+      const m = d.deptCode.match(/(\d+)$/)
+      return m ? Math.max(max, Number(m[1])) : max
+    }, 0)
+    const nextCode = `DEPT-${String(maxDeptSeq + 1).padStart(2, '0')}`
     const created: DepartmentGroup = {
       id: `dept-${Date.now()}`,
       deptCode: nextCode,
@@ -177,6 +195,7 @@ function handleSaveDept() {
 }
 
 function toggleDeptStatus(dept: DepartmentGroup) {
+  if (!requireAdminAction('启停组织部门')) return
   dept.status = dept.status === 'active' ? 'disabled' : 'active'
   appendAuditLog({
     actionCategory: '部门与账号管理',
@@ -187,7 +206,8 @@ function toggleDeptStatus(dept: DepartmentGroup) {
 }
 
 function deleteDepartment(dept: DepartmentGroup) {
-  const memberCount = adminState.accounts.filter((a) => a.groupName === dept.groupName).length
+  if (!requireAdminAction('删除组织部门')) return
+  const memberCount = getDeptStats(dept).memberCount
   if (memberCount > 0) {
     notifyToast(
       `无法直接删除：组别「${dept.groupName}」下仍有 ${memberCount} 名员工账号，请先在账号管理中调整其归属部门！`,
@@ -261,6 +281,7 @@ const accountForm = reactive({
 })
 
 function openCreateAccountModal() {
+  if (!requireAdminAction('新增员工账号')) return
   editingAccountId.value = null
   accountForm.name = ''
   accountForm.email = ''
@@ -276,6 +297,7 @@ function openCreateAccountModal() {
 }
 
 function openEditAccountModal(acc: AdminAccountItem) {
+  if (!requireAdminAction('编辑员工账号角色与归属')) return
   editingAccountId.value = acc.id
   accountForm.name = acc.name
   accountForm.email = acc.email
@@ -313,6 +335,13 @@ function syncRoleLabelByRole() {
 }
 
 function handleSaveAccount() {
+  if (!requireAdminAction('保存员工账号变更')) return
+  const duplicate = adminState.accounts.some(a => a.id !== editingAccountId.value &&
+    (a.name === accountForm.name.trim() || a.email.toLowerCase() === accountForm.email.trim().toLowerCase()))
+  if (duplicate) {
+    notifyToast('姓名或登录邮箱已存在，无法区分业务归属', 'warning')
+    return
+  }
   if (!accountForm.name.trim() || !accountForm.email.trim()) {
     notifyToast('请填写员工姓名与企业登录邮箱', 'warning')
     return
@@ -320,15 +349,58 @@ function handleSaveAccount() {
   if (editingAccountId.value) {
     const target = adminState.accounts.find((a) => a.id === editingAccountId.value)
     if (!target) return
-    const before = `${target.department}/${target.groupName} · ${target.roleLabel}`
-    target.name = accountForm.name.trim()
+    if (target.id === 'staff-liu' && accountForm.role !== 'admin') {
+      notifyToast('安全保护：系统最高管理员（刘刚）不可降级角色！', 'warning')
+      return
+    }
+    const oldName = target.name
+    const oldRole = target.role
+    const newName = accountForm.name.trim()
+    const before = `${target.name} · ${target.department}/${target.groupName} · ${target.roleLabel}`
+
+    target.name = newName
     target.email = accountForm.email.trim()
     target.phone = accountForm.phone.trim() || '-'
     target.department = accountForm.department
     target.groupName = accountForm.groupName
     target.role = accountForm.role
     target.roleLabel = accountForm.roleLabel
-    target.isSuperAdmin = accountForm.isSuperAdmin
+    target.isSuperAdmin = target.id === 'staff-liu' ? true : accountForm.isSuperAdmin
+
+    // 若姓名变更，事务级级联更新跨模块 Store 与部门/权限表中的负责人关联引用，防止产生数据孤岛
+    if (oldName !== newName) {
+      store.state.companies.forEach((c) => {
+        if (c.ownerName === oldName) c.ownerName = newName
+        c.deals.forEach((d) => {
+          if (d.ownerName === oldName) d.ownerName = newName
+        })
+      })
+      store.state.leads.forEach((l) => {
+        if (l.ownerName === oldName) l.ownerName = newName
+      })
+      store.state.tasks.forEach((t) => {
+        if (t.ownerName === oldName) t.ownerName = newName
+      })
+      store.state.companySegments.forEach((s) => {
+        if (s.ownerName === oldName) s.ownerName = newName
+      })
+      adminState.departments.forEach((d) => {
+        if (d.leaderName === oldName) d.leaderName = newName
+      })
+    }
+
+    // 同步对应账号的权限档案姓名与角色基准
+    const permIdx = adminState.permissions.findIndex((p) => p.accountId === target.id)
+    if (permIdx >= 0) {
+      if (oldRole !== target.role) {
+        adminState.permissions[permIdx] = buildPermissionProfileForAccount(target)
+      } else {
+        adminState.permissions[permIdx].accountName = newName
+        adminState.permissions[permIdx].isSuperAdmin = target.isSuperAdmin
+      }
+    } else {
+      adminState.permissions.push(buildPermissionProfileForAccount(target))
+    }
 
     appendAuditLog({
       actionCategory: '部门与账号管理',
@@ -336,11 +408,15 @@ function handleSaveAccount() {
       targetLabel: `${target.name} (${target.staffCode})`,
       summary: `修改员工账号部门与岗位信息：${target.department} · ${target.groupName} · ${target.roleLabel}`,
       beforeSnapshot: before,
-      afterSnapshot: `${target.department}/${target.groupName} · ${target.roleLabel}`,
+      afterSnapshot: `${target.name} · ${target.department}/${target.groupName} · ${target.roleLabel}`,
     })
     notifyToast(`已更新账号「${target.name}」的部门与岗位配置`)
   } else {
-    const nextNum = String(adminState.accounts.length + 1).padStart(3, '0')
+    const maxStaffSeq = adminState.accounts.reduce((max, a) => {
+      const m = a.staffCode.match(/(\d+)$/)
+      return m ? Math.max(max, Number(m[1])) : max
+    }, 0)
+    const nextNum = String(maxStaffSeq + 1).padStart(3, '0')
     const newAcc: AdminAccountItem = {
       id: `staff-custom-${Date.now()}`,
       staffCode: `SUN-${nextNum}`,
@@ -377,15 +453,87 @@ function handleSaveAccount() {
   showAccountModal.value = false
 }
 
-function toggleAccountStatus(acc: AdminAccountItem) {
-  if (!isCurrentUserAdmin() && store.currentUser.value.role !== 'manager') {
-    notifyToast('权限拦截：仅管理员或主管可启停员工账号', 'warning')
-    return
+// 历史沟通按公司 ID 关联。保留原记录、操作者和日期，接手人通过同一份档案查阅。
+function collectHandover(name: string) {
+  const assets = getAccountAssets(name)
+  const companyIds = new Set(assets.companies.map(c => c.id))
+  const leadIds = new Set(assets.leads.map(l => l.id))
+  const deals = store.state.companies.flatMap(c => c.deals.filter(d =>
+    d.ownerName === name && d.stage !== '赢单开通' && d.stage !== '未成交'
+  ))
+  const tasks = store.state.tasks.filter(t => t.status !== 'completed' &&
+    (t.ownerName === name || (t.targetType === 'company' ? companyIds : leadIds).has(t.targetId)))
+  const segments = store.state.companySegments.filter(s => s.ownerName === name)
+  return { ...assets, deals, tasks, segments }
+}
+
+const handingOver = ref<AdminAccountItem | null>(null)
+const recipientId = ref('')
+const handoverMode = ref<'transfer' | 'leave'>('transfer')
+const handoverAssets = computed(() => handingOver.value && collectHandover(handingOver.value.name))
+const recipients = computed(() => adminState.accounts.filter(a =>
+  a.id !== handingOver.value?.id && a.status === 'active' && a.role !== 'auditor' &&
+  adminState.departments.some(d => d.groupName === a.groupName && d.status !== 'disabled')
+))
+
+function openHandover(acc: AdminAccountItem, leaving = false) {
+  if (!requireAdminAction('办理业务交接')) return
+  recipientId.value = ''
+  handoverMode.value = leaving ? 'leave' : 'transfer'
+  handingOver.value = acc
+}
+
+function confirmHandover() {
+  if (!requireAdminAction('确认业务交接')) return
+  const from = handingOver.value
+  const to = recipients.value.find(a => a.id === recipientId.value)
+  const assets = handoverAssets.value
+  const leaving = handoverMode.value === 'leave'
+  if (!assets || !from || !to || !adminState.accounts.includes(from) || (leaving && from.isSuperAdmin)) return
+  const { companies, leads, deals, tasks, segments } = assets
+  const now = formatNowTimestamp()
+  const actor = store.currentUser.value.name
+  const action = leaving ? '离职交接' : '调岗交接'
+  const title = `${action}：${from.name} → ${to.name}`
+  const summary = `${companies.length} 家客户、${leads.length} 条线索、${deals.length} 个在跟商机、${tasks.length} 条未结日程、${segments.length} 个客群。历史沟通及原承诺日期保留。`
+  for (const c of companies) {
+    c.ownerName = to.name
+    c.department = to.department
+    store.state.timelineEvents.unshift({
+      id: `handover-${Date.now()}-${c.id}`, companyId: c.id, occurredAt: now,
+      category: 'org_merge', direction: 'system', actor, title,
+      summary: '原有沟通记录留档，未结日程按原承诺时间交接。'
+    })
   }
+  for (const item of [...leads, ...deals, ...segments]) item.ownerName = to.name
+  for (const task of tasks) {
+    task.note = `${task.note} [${now} ${action}：${task.ownerName} → ${to.name}]`
+    task.ownerName = to.name
+  }
+  const before = from.status
+  if (leaving) from.status = 'disabled'
+  appendAuditLog({
+    actionCategory: '数据导入导出与指派', riskLevel: 'sensitive', targetLabel: title,
+    summary, beforeSnapshot: `${from.staffCode} · ${before}`,
+    afterSnapshot: `${from.staffCode} · ${from.status}，接手人 ${to.staffCode}`,
+  })
+  store.pushBusEvent('07 平台管理', '01 My工作台 / 05 线索库 / 06 公司客户', actor, title + '，' + summary)
+  handingOver.value = null
+  notifyToast(`${title}，已移交 ${tasks.length} 条未结日程`)
+}
+
+function hasAssignments(acc: AdminAccountItem) {
+  const { companies, leads, tasks, deals, segments } = collectHandover(acc.name)
+  return Boolean(companies.length || leads.length || tasks.length || deals.length || segments.length)
+}
+
+function toggleAccountStatus(acc: AdminAccountItem) {
+  if (!requireAdminAction('启停员工账号')) return
   if (acc.isSuperAdmin && acc.status === 'active') {
     notifyToast('安全保护：系统最高管理员（刘刚）账号不可停用！', 'warning')
     return
   }
+  if (acc.status === 'active' && hasAssignments(acc)) return openHandover(acc, true)
   const prev = acc.status
   acc.status = acc.status === 'active' ? 'disabled' : 'active'
   appendAuditLog({
@@ -403,10 +551,12 @@ function toggleAccountStatus(acc: AdminAccountItem) {
 }
 
 function deleteCustomAccount(acc: AdminAccountItem) {
+  if (!requireAdminAction('删除员工账号')) return
   if (acc.isSuperAdmin || acc.isSystemSeed) {
     notifyToast('系统核心成员账号受保护不可物理删除（可使用“停用”冻结登录）', 'warning')
     return
   }
+  if (hasAssignments(acc)) return openHandover(acc, true)
   adminState.accounts = adminState.accounts.filter((a) => a.id !== acc.id)
   adminState.permissions = adminState.permissions.filter((p) => p.accountId !== acc.id)
   appendAuditLog({
@@ -432,6 +582,7 @@ function openResetPasswordModal(acc: AdminAccountItem) {
 }
 
 function confirmResetPassword() {
+  if (!requireAdminAction('重置员工密码')) return
   const acc = resettingPasswordAcc.value
   if (!acc) return
   if (newPasswordInput.value.trim().length < 6) {
@@ -451,6 +602,35 @@ function confirmResetPassword() {
 function canSwitchSandboxStaff(staffId: string): boolean {
   return store.staffList.some((s) => s.id === staffId)
 }
+
+useModalEsc([
+  () => {
+    if (!handingOver.value) return false
+    handingOver.value = null
+    return true
+  },
+  () => {
+    if (resettingPasswordAcc.value) {
+      resettingPasswordAcc.value = null
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showAccountModal.value) {
+      showAccountModal.value = false
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showDeptModal.value) {
+      showDeptModal.value = false
+      return true
+    }
+    return false
+  },
+])
 </script>
 
 <template>
@@ -621,6 +801,9 @@ function canSwitchSandboxStaff(staffId: string): boolean {
 
                 <td>
                   <div class="row-actions">
+                    <button class="crm-btn crm-btn-soft crm-btn-sm" title="离职或调岗交接" @click="openHandover(acc)">
+                      <UserCheck :size="13" />交接
+                    </button>
                     <button
                       class="crm-btn crm-btn-outline crm-btn-sm"
                       title="编辑账号部门与岗位"
@@ -843,8 +1026,8 @@ function canSwitchSandboxStaff(staffId: string): boolean {
 
     <!-- 弹窗 1：新增 / 编辑部门与业务组 -->
     <div v-if="showDeptModal" class="modal-backdrop" @click.self="showDeptModal = false">
-      <div class="crm-card modal-card">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showDeptModal = false">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="部门组别配置">
+        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="showDeptModal = false">
           <X :size="14" />
         </button>
         <div class="modal-head">
@@ -886,10 +1069,42 @@ function canSwitchSandboxStaff(staffId: string): boolean {
       </div>
     </div>
 
+    <div v-if="handingOver && handoverAssets" class="modal-backdrop" @click.self="handingOver = null">
+      <form class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="业务交接" @submit.prevent="confirmHandover">
+        <div class="modal-head">
+          <h3>{{ handingOver.name }} · 业务交接</h3>
+          <p>历史沟通随公司档案保留，已结事项不变。未结日程保留原承诺日期和改期记录。</p>
+        </div>
+        <div class="modal-body form-grid-2">
+          <CrmStatCard label="公司客户" :value="handoverAssets.companies.length" unit="家" />
+          <CrmStatCard label="个人线索" :value="handoverAssets.leads.length" unit="人" />
+          <CrmStatCard label="在跟商机" :value="handoverAssets.deals.length" unit="个" />
+          <CrmStatCard label="未结日程" :value="handoverAssets.tasks.length" unit="条" tone="teal" />
+          <label>交接方式
+            <select v-model="handoverMode" class="crm-select">
+              <option value="transfer">调岗 · 保留账号状态</option>
+              <option v-if="!handingOver.isSuperAdmin" value="leave">离职 · 交接后停用账号</option>
+            </select>
+          </label>
+          <label>接手人
+            <select v-model="recipientId" class="crm-select" required>
+              <option value="" disabled>请选择在职接手人</option>
+              <option v-for="a in recipients" :key="a.id" :value="a.id">{{ a.name }} · {{ a.roleLabel }}</option>
+            </select>
+          </label>
+        </div>
+        <div class="modal-foot">
+          <span v-if="handoverAssets.segments.length">同时移交 {{ handoverAssets.segments.length }} 个客群</span>
+          <button type="button" class="crm-btn crm-btn-outline" @click="handingOver = null">取消</button>
+          <button class="crm-btn crm-btn-primary" :disabled="!recipientId">{{ handoverMode === 'leave' ? '确认交接并停用' : '确认交接' }}</button>
+        </div>
+      </form>
+    </div>
+
     <!-- 弹窗 2：新增 / 编辑员工账号 -->
     <div v-if="showAccountModal" class="modal-backdrop" @click.self="showAccountModal = false">
-      <div class="crm-card modal-card">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showAccountModal = false">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="员工账号配置">
+        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="showAccountModal = false">
           <X :size="14" />
         </button>
         <div class="modal-head">
@@ -950,8 +1165,8 @@ function canSwitchSandboxStaff(staffId: string): boolean {
 
     <!-- 弹窗 3：重置员工登录密码 -->
     <div v-if="resettingPasswordAcc" class="modal-backdrop" @click.self="resettingPasswordAcc = null">
-      <div class="crm-card modal-card" style="width: min(460px, 100%)">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="resettingPasswordAcc = null">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="重置登录密码" style="width: min(460px, 100%)">
+        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="resettingPasswordAcc = null">
           <X :size="14" />
         </button>
         <div class="modal-head">

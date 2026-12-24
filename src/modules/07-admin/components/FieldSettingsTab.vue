@@ -24,13 +24,14 @@ import type {
   FieldTargetEntity,
 } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
+import { useModalEsc } from '../useModalEsc'
 
 const props = defineProps<{
   entity?: FieldTargetEntity
 }>()
 
 const store = useCrmStore()
-const { adminState, appendAuditLog } = useAdminState()
+const { adminState, appendAuditLog, isCurrentUserAdmin, requireAdminAction } = useAdminState()
 
 const internalEntity = ref<FieldTargetEntity>('company')
 const activeEntity = computed<FieldTargetEntity>({
@@ -102,6 +103,7 @@ const previewFormFields = computed(() =>
 )
 
 function toggleFormVisible(f: CrmFieldConfig) {
+  if (!requireAdminAction('修改字段展示属性')) return
   if (f.coreLocked) {
     notifyToast(`核心主档字段「${f.label}」受跨模块契约锁定，不可隐藏！`, 'warning')
     return
@@ -116,13 +118,22 @@ function toggleFormVisible(f: CrmFieldConfig) {
   notifyToast(`字段「${f.label}」已设为表单${f.visibleInForm ? '展示' : '隐藏'}`)
 }
 
-function toggleTableVisible(f: CrmFieldConfig) {
+function toggleTableVisible(f: CrmFieldConfig, event?: Event) {
+  if (!requireAdminAction('修改字段列表列展示')) {
+    if (event) (event.target as HTMLInputElement).checked = f.visibleInTable
+    return
+  }
   f.visibleInTable = !f.visibleInTable
   f.updatedAt = formatNowTimestamp().slice(0, 10)
 }
 
-function toggleRequired(f: CrmFieldConfig) {
+function toggleRequired(f: CrmFieldConfig, event?: Event) {
+  if (!requireAdminAction('修改字段必填校验')) {
+    if (event) (event.target as HTMLInputElement).checked = f.required
+    return
+  }
   if (f.coreLocked) {
+    if (event) (event.target as HTMLInputElement).checked = f.required
     notifyToast(`核心主档主键字段「${f.label}」必须保持必填`, 'warning')
     return
   }
@@ -131,17 +142,25 @@ function toggleRequired(f: CrmFieldConfig) {
 }
 
 function moveFieldOrder(f: CrmFieldConfig, dir: -1 | 1) {
-  const list = entityFields.value
-  const idx = list.findIndex((x) => x.id === f.id)
-  const targetIdx = idx + dir
-  if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return
-  const neighbor = list[targetIdx]
+  if (!requireAdminAction('调整字段顺序')) return
+  // 先对当前主档全部字段按现有顺序归一化 1..N，防止相同 sortOrder 死锁
+  const fullList = entityFields.value
+  fullList.forEach((item, index) => {
+    item.sortOrder = index + 1
+  })
+  // 在当前可见过滤结果中定位相邻项交换，保证筛选态下移动同样直观生效
+  const visibleList = filteredFields.value
+  const visIdx = visibleList.findIndex((x) => x.id === f.id)
+  const targetVisIdx = visIdx + dir
+  if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visibleList.length) return
+  const neighbor = visibleList[targetVisIdx]
   const tmp = f.sortOrder
   f.sortOrder = neighbor.sortOrder
   neighbor.sortOrder = tmp
 }
 
 function removeCustomField(f: CrmFieldConfig) {
+  if (!requireAdminAction('删除自定义字段')) return
   if (f.isPreset) {
     notifyToast('系统预设底层字段不可物理删除（可通过关闭“表单展示/列表展示”将其隐藏）', 'warning')
     return
@@ -165,6 +184,9 @@ function removeCustomField(f: CrmFieldConfig) {
 // 新增 / 编辑字段弹窗（含字典项管理）
 const showFieldModal = ref(false)
 const editingFieldId = ref<string | null>(null)
+const editingFieldObj = computed(() =>
+  editingFieldId.value ? adminState.fields.find((x) => x.id === editingFieldId.value) || null : null
+)
 const fieldForm = reactive({
   label: '',
   fieldKey: '',
@@ -178,6 +200,7 @@ const fieldForm = reactive({
 })
 
 function openCreateFieldModal() {
+  if (!requireAdminAction('新增自定义字段')) return
   editingFieldId.value = null
   fieldForm.label = ''
   fieldForm.fieldKey = ''
@@ -192,6 +215,7 @@ function openCreateFieldModal() {
 }
 
 function openEditFieldModal(f: CrmFieldConfig) {
+  if (!requireAdminAction('编辑字段或标准字典')) return
   editingFieldId.value = f.id
   fieldForm.label = f.label
   fieldForm.fieldKey = f.fieldKey
@@ -206,11 +230,14 @@ function openEditFieldModal(f: CrmFieldConfig) {
 }
 
 function saveFieldModal() {
+  if (!requireAdminAction('保存字段与字典配置')) return
   if (!fieldForm.label.trim()) {
     notifyToast('请填写字段中文名称', 'warning')
     return
   }
-  const needsDict = fieldForm.inputType === 'select' || fieldForm.inputType === 'multiselect'
+  const existingTarget = editingFieldObj.value
+  const effectiveInputType = existingTarget?.isPreset ? existingTarget.inputType : fieldForm.inputType
+  const needsDict = effectiveInputType === 'select' || effectiveInputType === 'multiselect'
   const parsedOptions = needsDict
     ? fieldForm.optionsText
         .split(/\r?\n|,|，/)
@@ -226,49 +253,50 @@ function saveFieldModal() {
   const today = formatNowTimestamp().slice(0, 10)
   const targetModLabel = activeEntity.value === 'company' ? '06 公司客户' : '05 线索库'
 
-  if (editingFieldId.value) {
-    const target = adminState.fields.find((x) => x.id === editingFieldId.value)
-    if (!target) return
-    target.label = fieldForm.label.trim()
-    target.group = fieldForm.group
-    if (!target.isPreset) {
-      target.inputType = fieldForm.inputType
+  if (existingTarget) {
+    existingTarget.label = fieldForm.label.trim()
+    existingTarget.group = fieldForm.group
+    if (!existingTarget.isPreset) {
+      existingTarget.inputType = effectiveInputType
     }
-    target.placeholder = fieldForm.placeholder.trim()
-    if (!target.coreLocked) {
-      target.required = fieldForm.required
-      target.visibleInForm = fieldForm.visibleInForm
+    existingTarget.placeholder = fieldForm.placeholder.trim()
+    if (!existingTarget.coreLocked) {
+      existingTarget.required = fieldForm.required
+      existingTarget.visibleInForm = fieldForm.visibleInForm
     }
-    target.visibleInTable = fieldForm.visibleInTable
-    if (needsDict) {
-      target.options = parsedOptions
-    }
-    target.updatedAt = today
+    existingTarget.visibleInTable = fieldForm.visibleInTable
+    existingTarget.options = needsDict ? parsedOptions : undefined
+    existingTarget.updatedAt = today
 
     appendAuditLog({
       actionCategory: '字段与字典设置',
-      targetLabel: `${targetModLabel} · ${target.label}`,
-      summary: `更新${target.isPreset ? '预设字段字典/展示属性' : '自定义字段配置'}：${target.label}${needsDict ? `（共 ${parsedOptions?.length} 个字典项）` : ''}`,
+      targetLabel: `${targetModLabel} · ${existingTarget.label}`,
+      summary: `更新${existingTarget.isPreset ? '预设字段字典/展示属性' : '自定义字段配置'}：${existingTarget.label}${needsDict ? `（共 ${parsedOptions?.length} 个字典项）` : ''}`,
     })
     store.pushBusEvent(
       '07 平台管理',
       targetModLabel,
       store.currentUser.value.name,
-      `更新${targetModLabel}字段/字典「${target.label}」配置`
+      `更新${targetModLabel}字段/字典「${existingTarget.label}」配置`
     )
-    notifyToast(`已保存字段「${target.label}」配置！`)
+    notifyToast(`已保存字段「${existingTarget.label}」配置！`)
   } else {
-    const autoKey =
+    const rawKey =
       fieldForm.fieldKey.trim().replace(/[^a-zA-Z0-9_]/g, '_') ||
       `custom_${activeEntity.value}_${Date.now().toString().slice(-4)}`
+    const finalKey = rawKey.startsWith('custom_') ? rawKey : `custom_${rawKey}`
+    if (entityFields.value.some((x) => x.fieldKey.toLowerCase() === finalKey.toLowerCase())) {
+      notifyToast(`字段唯一编码「${finalKey}」已存在，请更换其他编码 Key！`, 'warning')
+      return
+    }
     const maxOrder = entityFields.value.reduce((m, x) => Math.max(m, x.sortOrder), 0)
     const created: CrmFieldConfig = {
       id: `fld-custom-${Date.now()}`,
       entity: activeEntity.value,
-      fieldKey: autoKey.startsWith('custom_') ? autoKey : `custom_${autoKey}`,
+      fieldKey: finalKey,
       label: fieldForm.label.trim(),
       group: fieldForm.group,
-      inputType: fieldForm.inputType,
+      inputType: effectiveInputType,
       isPreset: false,
       visibleInForm: fieldForm.visibleInForm,
       visibleInTable: fieldForm.visibleInTable,
@@ -297,9 +325,20 @@ function saveFieldModal() {
 
   showFieldModal.value = false
 }
+
+useModalEsc([
+  () => {
+    if (showFieldModal.value) {
+      showFieldModal.value = false
+      return true
+    }
+    return false
+  },
+])
 </script>
 
 <template>
+  <div class="fields-container-root">
   <div class="fields-layout">
     <!-- 左侧主区：字段列表管理 -->
     <section class="crm-card fields-main-card">
@@ -463,7 +502,8 @@ function saveFieldModal() {
                 <input
                   type="checkbox"
                   :checked="fld.visibleInTable"
-                  @change="toggleTableVisible(fld)"
+                  :disabled="!isCurrentUserAdmin()"
+                  @change="toggleTableVisible(fld, $event)"
                 />
               </td>
 
@@ -471,8 +511,8 @@ function saveFieldModal() {
                 <input
                   type="checkbox"
                   :checked="fld.required"
-                  :disabled="fld.coreLocked"
-                  @change="toggleRequired(fld)"
+                  :disabled="fld.coreLocked || !isCurrentUserAdmin()"
+                  @change="toggleRequired(fld, $event)"
                 />
               </td>
 
@@ -559,8 +599,8 @@ function saveFieldModal() {
 
     <!-- 新增 / 编辑字段与字典弹窗 -->
     <div v-if="showFieldModal" class="modal-backdrop" @click.self="showFieldModal = false">
-      <div class="crm-card modal-card">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showFieldModal = false">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="字段与字典配置">
+        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="showFieldModal = false">
           <X :size="14" />
         </button>
         <div class="modal-head">
@@ -598,8 +638,12 @@ function saveFieldModal() {
           </label>
 
           <label class="field-item">
-            <span>字段控件类型</span>
-            <select v-model="fieldForm.inputType" class="crm-select">
+            <span>字段控件类型{{ editingFieldObj?.isPreset ? '（系统预设类型锁定）' : '' }}</span>
+            <select
+              v-model="fieldForm.inputType"
+              class="crm-select"
+              :disabled="Boolean(editingFieldObj?.isPreset)"
+            >
               <option v-for="(label, k) in inputTypeLabels" :key="k" :value="k">
                 {{ label }}
               </option>
@@ -612,7 +656,10 @@ function saveFieldModal() {
           </label>
 
           <label
-            v-if="fieldForm.inputType === 'select' || fieldForm.inputType === 'multiselect'"
+            v-if="
+              (editingFieldObj?.isPreset ? editingFieldObj.inputType : fieldForm.inputType) === 'select' ||
+              (editingFieldObj?.isPreset ? editingFieldObj.inputType : fieldForm.inputType) === 'multiselect'
+            "
             class="field-item full-span"
           >
             <span>下拉标准字典选项（每行一个选项，如展会名称、来源渠道、废料规格） *</span>
@@ -625,9 +672,23 @@ function saveFieldModal() {
           </label>
 
           <div class="field-item full-span check-inline-bar">
-            <label><input v-model="fieldForm.visibleInForm" type="checkbox" /> 在新建/编辑表单中展示</label>
+            <label>
+              <input
+                v-model="fieldForm.visibleInForm"
+                type="checkbox"
+                :disabled="Boolean(editingFieldObj?.coreLocked)"
+              />
+              在新建/编辑表单中展示
+            </label>
             <label><input v-model="fieldForm.visibleInTable" type="checkbox" /> 在列表视图列中展示</label>
-            <label><input v-model="fieldForm.required" type="checkbox" /> 设为必填校验字段</label>
+            <label>
+              <input
+                v-model="fieldForm.required"
+                type="checkbox"
+                :disabled="Boolean(editingFieldObj?.coreLocked)"
+              />
+              设为必填校验字段
+            </label>
           </div>
         </div>
 
@@ -638,12 +699,17 @@ function saveFieldModal() {
       </div>
     </div>
   </div>
+  </div>
 </template>
 
 <style scoped>
+.fields-container-root {
+  container-type: inline-size;
+}
+
 .fields-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
+  grid-template-columns: minmax(0, 1fr) 296px;
   gap: 16px;
   align-items: start;
 }
@@ -1006,6 +1072,15 @@ function saveFieldModal() {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+@container (max-width: 960px) {
+  .fields-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .form-preview-panel {
+    position: static;
+  }
 }
 
 @media (max-width: 1180px) {
