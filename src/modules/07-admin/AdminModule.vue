@@ -833,9 +833,9 @@ const currentActiveMeta = computed(() => {
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-body > .shell-sidebar {
     width: 84px;
     padding: 14px 6px;
-    background: var(--crm-bg-subtle);
+    background: #EAEEF3;
     border-right: 0;
-    box-shadow: inset -1px 0 var(--crm-border);
+    box-shadow: inset -1px 0 #D3DAE3;
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .sidebar-nav {
@@ -851,12 +851,12 @@ const currentActiveMeta = computed(() => {
     min-height: 60px;
     padding: 9px 4px;
     border-radius: 9px;
-    color: var(--crm-text-secondary);
+    color: #44546A;
     text-align: center;
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item:hover {
-    background: var(--crm-bg-hover);
+    background: #DDE3EA;
     color: var(--crm-ink);
   }
 
