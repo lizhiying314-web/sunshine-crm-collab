@@ -79,54 +79,22 @@ function toggleGroup(groupId: string) {
   expandedGroups[groupId] = !expandedGroups[groupId]
 }
 
-// 进入 07 平台管理时，自动将最左侧全局一级类目导航切换为「紧凑图标 + 一级类目名称」窄栏模式（形成标准三栏结构）
-// 若用户在页内手动点击了顶栏折叠按钮，则尊重用户手动意向不再在离开时反向覆盖
-let autoCollapsedPrimarySidebar = false
-let programmingFoldClick = false
-let detachFoldListener: (() => void) | null = null
+// 仅还原进入本页时触发的折叠。用户手动操作后沿用其选择。
+let restoreSidebar: (() => void) | undefined
 
 onMounted(() => {
-  const shellRoot = document.querySelector('.shell-root')
-  if (shellRoot) {
-    shellRoot.classList.add('admin-compact-rail')
-  }
-  const foldBtn = document.querySelector('.shell-topbar .fold') as HTMLButtonElement | null
-  if (foldBtn) {
-    const onManualFold = () => {
-      if (!programmingFoldClick) {
-        autoCollapsedPrimarySidebar = false
-      }
-    }
-    foldBtn.addEventListener('click', onManualFold)
-    detachFoldListener = () => foldBtn.removeEventListener('click', onManualFold)
-  }
-
-  if (shellRoot && foldBtn && !shellRoot.classList.contains('collapsed')) {
-    programmingFoldClick = true
-    foldBtn.click()
-    programmingFoldClick = false
-    autoCollapsedPrimarySidebar = true
+  const fold = document.querySelector<HTMLButtonElement>('.shell-root:not(.collapsed) .shell-topbar .fold')
+  if (!fold) return
+  fold.click()
+  const keepUserChoice = () => { restoreSidebar = undefined }
+  fold.addEventListener('click', keepUserChoice, { once: true })
+  restoreSidebar = () => {
+    fold.removeEventListener('click', keepUserChoice)
+    if (fold.closest('.shell-root.collapsed')) fold.click()
   }
 })
 
-onUnmounted(() => {
-  if (detachFoldListener) {
-    detachFoldListener()
-    detachFoldListener = null
-  }
-  const shellRoot = document.querySelector('.shell-root')
-  if (shellRoot) {
-    shellRoot.classList.remove('admin-compact-rail')
-  }
-  if (autoCollapsedPrimarySidebar) {
-    const foldBtn = document.querySelector('.shell-topbar .fold') as HTMLButtonElement | null
-    if (shellRoot && foldBtn && shellRoot.classList.contains('collapsed')) {
-      programmingFoldClick = true
-      foldBtn.click()
-      programmingFoldClick = false
-    }
-  }
-})
+onUnmounted(() => restoreSidebar?.())
 
 const allGroups = computed<MenuCategoryGroup[]>(() => [
   {
@@ -859,21 +827,21 @@ const currentActiveMeta = computed(() => {
 }
 </style>
 
-<!-- 仅在 07 平台管理激活且左侧一级导航处于收缩窄栏时生效：展示「上方图标 + 下方一级类目名称」三栏对比质感 -->
+<!-- 直接按挂载中的 07 页面匹配，避免壳层更新折叠状态时覆盖手动添加的 class。 -->
 <style>
 @media (min-width: 761px) {
-  body .shell-root.admin-compact-rail.collapsed .shell-body > .shell-sidebar {
+  .shell-root.collapsed:has(.admin-three-col-workspace) .shell-body > .shell-sidebar {
     width: 84px;
     padding: 14px 6px;
     background: linear-gradient(180deg, #263152 0%, #172036 100%);
     border-right: 0;
   }
 
-  body .shell-root.admin-compact-rail.collapsed .shell-sidebar .sidebar-nav {
+  .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .sidebar-nav {
     gap: 6px;
   }
 
-  body .shell-root.admin-compact-rail.collapsed .shell-sidebar .nav-item {
+  .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item {
     flex-direction: column;
     align-items: center;
     justify-content: center;
@@ -886,24 +854,24 @@ const currentActiveMeta = computed(() => {
     text-align: center;
   }
 
-  body .shell-root.admin-compact-rail.collapsed .shell-sidebar .nav-item:hover {
+  .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item:hover {
     background: rgba(255, 255, 255, 0.1);
     color: #ffffff;
   }
 
-  body .shell-root.admin-compact-rail.collapsed .shell-sidebar .nav-item.active {
+  .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item.active {
     background: var(--crm-brand);
     color: #ffffff;
     box-shadow: 0 4px 12px rgba(237, 109, 30, 0.32);
   }
 
-  body .shell-root.admin-compact-rail.collapsed .shell-sidebar .nav-item svg {
+  .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item svg {
     width: 19px;
     height: 19px;
   }
 
-  body .shell-root.admin-compact-rail.collapsed .shell-sidebar .nav-item .nav-name {
-    display: block !important;
+  .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item .nav-name {
+    display: block;
     flex: none;
     font-size: 12px;
     line-height: 1.25;
@@ -913,44 +881,4 @@ const currentActiveMeta = computed(() => {
   }
 }
 
-@media (min-width: 761px) and (max-width: 1120px) {
-  body .shell-root.admin-compact-rail .shell-body > .shell-sidebar {
-    width: 84px;
-    padding: 14px 6px;
-    background: linear-gradient(180deg, #263152 0%, #172036 100%);
-    border-right: 0;
-  }
-
-  body .shell-root.admin-compact-rail .shell-sidebar .nav-item {
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    height: auto;
-    min-height: 60px;
-    padding: 9px 4px;
-    border-radius: 9px;
-    color: rgba(255, 255, 255, 0.78);
-    text-align: center;
-  }
-
-  body .shell-root.admin-compact-rail .shell-sidebar .nav-item:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: #ffffff;
-  }
-
-  body .shell-root.admin-compact-rail .shell-sidebar .nav-item.active {
-    background: var(--crm-brand);
-    color: #ffffff;
-  }
-
-  body .shell-root.admin-compact-rail .shell-sidebar .nav-item .nav-name {
-    display: block !important;
-    flex: none;
-    font-size: 12px;
-    line-height: 1.25;
-    white-space: nowrap;
-    color: inherit;
-  }
-}
 </style>
