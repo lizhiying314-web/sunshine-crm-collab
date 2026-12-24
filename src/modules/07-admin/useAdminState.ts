@@ -233,6 +233,7 @@ export function buildDefaultPersonalProfile(
 ): PersonalAccountProfile {
   const extra = SEED_PERSONAL_EXTRAS[acc.id]
   const emailPrefix = acc.email.split('@')[0] || 'member'
+  const seedTotpSuffix = acc.staffCode.replace(/[^A-Z0-9]/gi, '').padEnd(4, 'X').slice(0, 4).toUpperCase()
   return {
     accountId: acc.id,
     avatarDataUrl: '',
@@ -275,32 +276,14 @@ export function buildDefaultPersonalProfile(
     passwordPlain: initialPassword,
     passwordUpdatedAt: '2026-12-01 09:00',
     mustChangePassword: false,
-    twoFactorEnabled: acc.isSuperAdmin,
+    twoFactorEnabled: false,
     twoFactorChannel: 'email',
-    sessions: [
-      {
-        id: `sess-cur-${acc.id}`,
-        deviceLabel: 'Windows 11 · Microsoft Edge (当前浏览器)',
-        ipAddress: '192.168.10.18 · 宁波总部内网',
-        loginMethod: '密码登录',
-        loginAt: acc.lastLoginAt === '尚未首次登录' ? '2026-12-24 09:00' : acc.lastLoginAt,
-        lastActiveAt: '刚刚在线',
-        isCurrent: true,
-      },
-      ...(acc.role !== 'auditor'
-        ? [
-            {
-              id: `sess-mob-${acc.id}`,
-              deviceLabel: 'iPhone 16 · Safari 移动工作台',
-              ipAddress: '115.236.48.92 · 浙江宁波',
-              loginMethod: '密码登录' as const,
-              loginAt: '2026-12-23 20:15',
-              lastActiveAt: '2026-12-23 21:40',
-              isCurrent: false,
-            },
-          ]
-        : []),
-    ],
+    totpSecret: `JBSW Y3DP EHPK ${seedTotpSuffix}`,
+    totpBound: false,
+    failedLoginAttempts: 0,
+    lockoutUntil: null,
+    // 初始不再伪造“当前浏览器在线”会话；仅真实登录后才产生当前在线终端记录
+    sessions: [],
     updatedAt: '2026-12-24 09:00',
   }
 }
@@ -340,7 +323,7 @@ function createInitialAdminState() {
       department: '平台总经办',
       groupName: '系统管理与经营决策组',
       role: 'admin',
-      roleLabel: '总经理（系统最高管理员）',
+      roleLabel: '总经理',
       isSuperAdmin: true,
       isSystemSeed: true,
       status: 'active',
@@ -1119,9 +1102,20 @@ function loadPersistedAdminState() {
       const base = buildDefaultPersonalProfile(acc)
       const found = persistedProfiles.find((p) => p && p.accountId === acc.id)
       if (!found) return base
+      const rawSessions = Array.isArray(found.sessions)
+        ? found.sessions.filter((s) => s && typeof s.id === 'string' && !s.id.startsWith('sess-cur-'))
+        : base.sessions
       return {
         ...base,
         ...found,
+        totpSecret:
+          typeof found.totpSecret === 'string' && found.totpSecret.trim()
+            ? found.totpSecret
+            : base.totpSecret,
+        totpBound: Boolean(found.totpBound),
+        failedLoginAttempts:
+          typeof found.failedLoginAttempts === 'number' ? found.failedLoginAttempts : 0,
+        lockoutUntil: typeof found.lockoutUntil === 'number' ? found.lockoutUntil : null,
         socialLinks: {
           ...base.socialLinks,
           ...(found.socialLinks || {}),
@@ -1129,10 +1123,7 @@ function loadPersistedAdminState() {
         secondaryEmails: Array.isArray(found.secondaryEmails)
           ? found.secondaryEmails
           : base.secondaryEmails,
-        sessions:
-          Array.isArray(found.sessions) && found.sessions.length
-            ? found.sessions
-            : base.sessions,
+        sessions: rawSessions,
       }
     })
     return {
@@ -1230,6 +1221,10 @@ export function getViewableModuleIds(accountId: string): ModuleId[] {
 
 export const showGlobalPersonalSettingsModal = ref(false)
 
+export const LOGIN_MAX_FAILED_ATTEMPTS = 5
+export const LOGIN_LOCKOUT_DURATION_MS = 15 * 60 * 1000
+export const VERIFY_CODE_TTL_MS = 5 * 60 * 1000
+
 function loadPersistedAuthSession() {
   if (typeof window === 'undefined') return null
   try {
@@ -1242,6 +1237,7 @@ function loadPersistedAuthSession() {
     return {
       isLoggedIn: Boolean(parsed.isLoggedIn),
       loggedInAccountId: typeof parsed.loggedInAccountId === 'string' ? parsed.loggedInAccountId : '',
+      sessionId: typeof parsed.sessionId === 'string' ? parsed.sessionId : '',
       loginAt: typeof parsed.loginAt === 'string' ? parsed.loginAt : '',
       rememberMe: parsed.rememberMe !== false,
     }
@@ -1254,6 +1250,7 @@ export const crmAuthSession = reactive(
   loadPersistedAuthSession() || {
     isLoggedIn: false,
     loggedInAccountId: '',
+    sessionId: '',
     loginAt: '',
     rememberMe: true,
   }
@@ -1275,6 +1272,20 @@ function persistAuthSession() {
     }
   } catch {
     // ignore storage quota errors
+  }
+}
+
+function syncStoreUserFromAccount(acc: AdminAccountItem, silent = false) {
+  const store = useCrmStore()
+  if (!silent && store.staffList.some((s) => s.id === acc.id)) {
+    store.switchCurrentUser(acc.id)
+  }
+  store.currentUser.value = {
+    id: acc.id,
+    name: acc.name,
+    department: acc.department,
+    role: acc.role,
+    roleLabel: acc.roleLabel,
   }
 }
 
@@ -1303,6 +1314,44 @@ export function ensurePersonalProfile(
   adminState.personalProfiles.push(created)
   return created
 }
+
+/**
+ * 页面启动或刷新时，根据持久化登录会话恢复真实登录身份（支持自定义新建账号，并剔除已停用/已踢下线的失效会话）
+ */
+export function restoreAuthenticatedUserOnBoot() {
+  // 校准所有账号的 sessions.isCurrent 标记，杜绝未登录账号残留“当前终端在线”
+  adminState.personalProfiles.forEach((p) => {
+    p.sessions.forEach((s) => {
+      s.isCurrent =
+        crmAuthSession.isLoggedIn &&
+        p.accountId === crmAuthSession.loggedInAccountId &&
+        Boolean(crmAuthSession.sessionId) &&
+        s.id === crmAuthSession.sessionId
+    })
+  })
+
+  if (!crmAuthSession.isLoggedIn || !crmAuthSession.loggedInAccountId) return
+  const acc = adminState.accounts.find((a) => a.id === crmAuthSession.loggedInAccountId)
+  const prof = acc ? ensurePersonalProfile(acc.id) : null
+  const sessionValid =
+    acc &&
+    acc.status === 'active' &&
+    prof &&
+    (!crmAuthSession.sessionId || prof.sessions.some((s) => s.id === crmAuthSession.sessionId))
+
+  if (!sessionValid || !acc) {
+    crmAuthSession.isLoggedIn = false
+    crmAuthSession.loggedInAccountId = ''
+    crmAuthSession.sessionId = ''
+    crmAuthSession.loginAt = ''
+    persistAuthSession()
+    return
+  }
+
+  syncStoreUserFromAccount(acc, true)
+}
+
+restoreAuthenticatedUserOnBoot()
 
 export function getAccountAvatarDisplay(accountId: string): {
   avatarDataUrl: string
@@ -1342,45 +1391,113 @@ function detectBrowserDeviceLabel(): string {
   return `${os} · ${browser} (当前浏览器)`
 }
 
-export function authenticateCrmLogin(params: {
-  identifier: string
-  password: string
-  rememberMe: boolean
-  method?: '密码登录' | '测试快捷登录'
-}): { ok: boolean; message: string; account?: AdminAccountItem } {
-  const idInput = params.identifier.trim()
-  if (!idInput || !params.password) {
-    return { ok: false, message: '请输入登录邮箱/工号及登录密码。' }
-  }
-  const acc = adminState.accounts.find(
-    (a) =>
-      a.email.toLowerCase() === idInput.toLowerCase() ||
-      a.staffCode.toLowerCase() === idInput.toLowerCase() ||
-      a.name === idInput
-  )
-  if (!acc) {
-    return { ok: false, message: '未找到匹配的员工企业邮箱、工号或姓名，请核对后重试。' }
-  }
-  if (acc.status !== 'active') {
-    return {
-      ok: false,
-      message: `账号「${acc.name}（${acc.staffCode}）」已被管理员停用冻结，无法登录系统。`,
-    }
-  }
-  const prof = ensurePersonalProfile(acc.id)
-  if (params.password !== prof.passwordPlain) {
-    return {
-      ok: false,
-      message: '登录密码不正确，请核对后重试（若管理员已重置或本人已改密，请使用新密码）。',
-    }
-  }
+function maskEmailAddress(email: string): string {
+  const [local, domain] = email.split('@')
+  if (!local || !domain) return email
+  const head = local.slice(0, 2)
+  return `${head}***@${domain}`
+}
 
+/** 基于 TOTP 密钥与 30 秒时间窗口生成确定性 6 位动态码（供测试环境绑定与核验） */
+export function computeSimulatedTotpCode(secret: string): string {
+  const clean = secret.replace(/\s+/g, '').toUpperCase()
+  const timeStep = Math.floor(Date.now() / 30000)
+  let hash = timeStep % 1000000
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) % 1000000
+  }
+  return String(hash).padStart(6, '0')
+}
+
+interface PendingTwoFactorChallenge {
+  challengeId: string
+  accountId: string
+  channel: 'email' | 'authenticator'
+  targetLabel: string
+  expectedCode: string
+  expiresAt: number
+  attempts: number
+  rememberMe: boolean
+  method: '密码登录' | '测试快捷登录'
+}
+
+interface PendingPasswordChangeToken {
+  resetToken: string
+  accountId: string
+  expiresAt: number
+  rememberMe: boolean
+  method: '密码登录' | '测试快捷登录'
+}
+
+const pendingTwoFactorChallenges = new Map<string, PendingTwoFactorChallenge>()
+const pendingPasswordChangeTokens = new Map<string, PendingPasswordChangeToken>()
+
+export type LoginResultPayload =
+  | {
+      ok: true
+      stage: 'done'
+      message: string
+      account: AdminAccountItem
+    }
+  | {
+      ok: false
+      stage: 'error' | 'locked'
+      message: string
+    }
+  | {
+      ok: false
+      stage: 'require_2fa'
+      message: string
+      challengeId: string
+      channel: 'email' | 'authenticator'
+      targetLabel: string
+      demoCodeHint: string
+      accountName: string
+    }
+  | {
+      ok: false
+      stage: 'require_password_change'
+      message: string
+      resetToken: string
+      accountName: string
+    }
+
+function writeSystemAuthAuditLog(params: {
+  actorName: string
+  actorRole: string
+  riskLevel: AuditRiskLevel
+  targetLabel: string
+  summary: string
+}) {
+  adminState.auditLogs.unshift({
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    occurredAt: formatNowTimestamp(),
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    moduleCode: '07 平台管理',
+    actionCategory: '部门与账号管理',
+    riskLevel: params.riskLevel,
+    targetLabel: params.targetLabel,
+    summary: params.summary,
+    ipAddress: '192.168.10.18',
+  })
+}
+
+function finalizeLoginSession(
+  acc: AdminAccountItem,
+  rememberMe: boolean,
+  method: '密码登录' | '测试快捷登录'
+): LoginResultPayload {
+  const prof = ensurePersonalProfile(acc.id)
   const now = formatNowTimestamp()
-  const method = params.method || '密码登录'
+  const newSessionId = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+
   acc.lastLoginAt = now
+  prof.failedLoginAttempts = 0
+  prof.lockoutUntil = null
   prof.sessions = [
     {
-      id: `sess-${Date.now()}`,
+      id: newSessionId,
       deviceLabel: detectBrowserDeviceLabel(),
       ipAddress: '192.168.10.18 · 正阳信息办公网',
       loginMethod: method,
@@ -1394,64 +1511,367 @@ export function authenticateCrmLogin(params: {
       .slice(0, 4),
   ]
 
-  const store = useCrmStore()
-  if (store.staffList.some((s) => s.id === acc.id)) {
-    store.switchCurrentUser(acc.id)
-  }
-  store.currentUser.value = {
-    id: acc.id,
-    name: acc.name,
-    department: acc.department,
-    role: acc.role,
-    roleLabel: acc.roleLabel,
-  }
-
   crmAuthSession.isLoggedIn = true
   crmAuthSession.loggedInAccountId = acc.id
+  crmAuthSession.sessionId = newSessionId
   crmAuthSession.loginAt = now
-  crmAuthSession.rememberMe = params.rememberMe
+  crmAuthSession.rememberMe = rememberMe
   persistAuthSession()
 
-  adminState.auditLogs.unshift({
-    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    occurredAt: now,
+  syncStoreUserFromAccount(acc)
+
+  writeSystemAuthAuditLog({
     actorName: acc.name,
     actorRole: acc.roleLabel,
-    moduleCode: '07 平台管理',
-    actionCategory: '部门与账号管理',
     riskLevel: 'normal',
     targetLabel: `${acc.name} (${acc.staffCode})`,
-    summary: `通过【${method}】登录 SUNSHINE CRM 平台（${
-      params.rememberMe ? '记住登录状态' : '仅本次会话'
+    summary: `通过【${method}】成功登录 SUNSHINE CRM 平台（${
+      rememberMe ? '记住登录状态' : '仅本次会话'
     }）`,
-    ipAddress: '192.168.10.18',
   })
 
   return {
     ok: true,
+    stage: 'done',
     message: `登录成功，当前登录身份：${acc.name}（${acc.roleLabel}）`,
     account: acc,
+  }
+}
+
+function issuePasswordChangeToken(
+  acc: AdminAccountItem,
+  rememberMe: boolean,
+  method: '密码登录' | '测试快捷登录'
+): LoginResultPayload {
+  const resetToken = `pwd-rst-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  pendingPasswordChangeTokens.set(resetToken, {
+    resetToken,
+    accountId: acc.id,
+    expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
+    rememberMe,
+    method,
+  })
+  return {
+    ok: false,
+    stage: 'require_password_change',
+    resetToken,
+    accountName: acc.name,
+    message: `账号「${acc.name}」当前使用初始或重置后的临时密码，请先设置新密码以激活会话。`,
+  }
+}
+
+export function authenticateCrmLogin(params: {
+  identifier: string
+  password?: string
+  rememberMe: boolean
+  method?: '密码登录' | '测试快捷登录'
+}): LoginResultPayload {
+  const method = params.method || '密码登录'
+  const idInput = params.identifier.trim()
+  if (!idInput || (method === '密码登录' && !params.password)) {
+    return { ok: false, stage: 'error', message: '请输入账号及登录密码。' }
+  }
+
+  const acc = adminState.accounts.find(
+    (a) =>
+      a.email.toLowerCase() === idInput.toLowerCase() ||
+      a.staffCode.toLowerCase() === idInput.toLowerCase() ||
+      a.name === idInput
+  )
+
+  if (acc && acc.status !== 'active') {
+    writeSystemAuthAuditLog({
+      actorName: acc.name,
+      actorRole: acc.roleLabel,
+      riskLevel: 'sensitive',
+      targetLabel: `${acc.name} (${acc.staffCode})`,
+      summary: '登录拦截：已停用冻结账号尝试登录系统',
+    })
+    return {
+      ok: false,
+      stage: 'error',
+      message: `账号「${acc.name}」已被停用冻结，请联系平台管理员恢复启用。`,
+    }
+  }
+
+  if (acc) {
+    const prof = ensurePersonalProfile(acc.id)
+    if (prof.lockoutUntil && Date.now() <= prof.lockoutUntil) {
+      const remainMin = Math.max(1, Math.ceil((prof.lockoutUntil - Date.now()) / 60000))
+      writeSystemAuthAuditLog({
+        actorName: acc.name,
+        actorRole: acc.roleLabel,
+        riskLevel: 'sensitive',
+        targetLabel: `${acc.name} (${acc.staffCode})`,
+        summary: `登录拦截：账号处于防暴力破解安全锁定期（剩余约 ${remainMin} 分钟）`,
+      })
+      return {
+        ok: false,
+        stage: 'locked',
+        message: `密码连续输错次数过多，账号已安全锁定，请 ${remainMin} 分钟后再试或联系管理员重置密码。`,
+      }
+    }
+    if (prof.lockoutUntil && Date.now() > prof.lockoutUntil) {
+      prof.lockoutUntil = null
+      prof.failedLoginAttempts = 0
+    }
+  }
+
+  // 密码登录模式：严格校验密码，统一错误提示防账号枚举，并记录失败次数与审计日志
+  if (method === '密码登录') {
+    const prof = acc ? ensurePersonalProfile(acc.id) : null
+    if (!acc || !prof || params.password !== prof.passwordPlain) {
+      if (acc && prof) {
+        prof.failedLoginAttempts = (prof.failedLoginAttempts || 0) + 1
+        if (prof.failedLoginAttempts >= LOGIN_MAX_FAILED_ATTEMPTS) {
+          prof.lockoutUntil = Date.now() + LOGIN_LOCKOUT_DURATION_MS
+          prof.failedLoginAttempts = 0
+          writeSystemAuthAuditLog({
+            actorName: acc.name,
+            actorRole: acc.roleLabel,
+            riskLevel: 'critical',
+            targetLabel: `${acc.name} (${acc.staffCode})`,
+            summary: `连续 ${LOGIN_MAX_FAILED_ATTEMPTS} 次密码错误，触发 15 分钟防暴力破解锁定`,
+          })
+          return {
+            ok: false,
+            stage: 'locked',
+            message: '密码连续输错已达 5 次，账号已自动安全锁定 15 分钟，请联系管理员重置或稍后再试。',
+          }
+        }
+        writeSystemAuthAuditLog({
+          actorName: acc.name,
+          actorRole: acc.roleLabel,
+          riskLevel: 'sensitive',
+          targetLabel: `${acc.name} (${acc.staffCode})`,
+          summary: `登录失败：密码校验未通过（连续失败 ${prof.failedLoginAttempts}/${LOGIN_MAX_FAILED_ATTEMPTS} 次）`,
+        })
+      } else {
+        writeSystemAuthAuditLog({
+          actorName: '匿名访客',
+          actorRole: '未认证终端',
+          riskLevel: 'sensitive',
+          targetLabel: idInput,
+          summary: `登录失败：不存在的账号标识尝试登录（${idInput}）`,
+        })
+      }
+      return {
+        ok: false,
+        stage: 'error',
+        message: '账号或登录密码不正确，请核对后重试（连续输错 5 次将安全锁定 15 分钟）。',
+      }
+    }
+    prof.failedLoginAttempts = 0
+    prof.lockoutUntil = null
+  }
+
+  if (!acc) {
+    return {
+      ok: false,
+      stage: 'error',
+      message: '账号或登录密码不正确，请核对后重试。',
+    }
+  }
+
+  const prof = ensurePersonalProfile(acc.id)
+
+  // 若开启了 2FA 双因素保护，进入第二步动态验证码核验
+  if (prof.twoFactorEnabled) {
+    const useTotp = prof.twoFactorChannel === 'authenticator' && prof.totpBound
+    const channel: 'email' | 'authenticator' = useTotp ? 'authenticator' : 'email'
+    const expectedCode = useTotp
+      ? computeSimulatedTotpCode(prof.totpSecret)
+      : String(Math.floor(100000 + Math.random() * 900000))
+    const challengeId = `2fa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    const targetLabel = useTotp ? 'TOTP 手机身份验证器' : maskEmailAddress(acc.email)
+    pendingTwoFactorChallenges.set(challengeId, {
+      challengeId,
+      accountId: acc.id,
+      channel,
+      targetLabel,
+      expectedCode,
+      expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
+      attempts: 0,
+      rememberMe: params.rememberMe,
+      method,
+    })
+    return {
+      ok: false,
+      stage: 'require_2fa',
+      challengeId,
+      channel,
+      targetLabel,
+      demoCodeHint: expectedCode,
+      accountName: acc.name,
+      message: useTotp
+        ? '请输入手机身份验证器上的 6 位动态验证码'
+        : `动态验证码已发送至绑定企业邮箱 ${targetLabel}（5 分钟内有效）`,
+    }
+  }
+
+  // 若处于首次登录或管理员重置后的临时密码状态，强制先改密再签发会话
+  if (prof.mustChangePassword) {
+    return issuePasswordChangeToken(acc, params.rememberMe, method)
+  }
+
+  return finalizeLoginSession(acc, params.rememberMe, method)
+}
+
+export function verifyTwoFactorChallenge(params: {
+  challengeId: string
+  code: string
+}): LoginResultPayload {
+  const ch = pendingTwoFactorChallenges.get(params.challengeId)
+  if (!ch || Date.now() > ch.expiresAt) {
+    pendingTwoFactorChallenges.delete(params.challengeId)
+    return {
+      ok: false,
+      stage: 'error',
+      message: '二次验证会话已过期（有效期 5 分钟），请返回重新输入密码登录。',
+    }
+  }
+  const acc = adminState.accounts.find((a) => a.id === ch.accountId)
+  if (!acc || acc.status !== 'active') {
+    pendingTwoFactorChallenges.delete(params.challengeId)
+    return { ok: false, stage: 'error', message: '账号状态异常或已被停用，无法完成登录。' }
+  }
+  const prof = ensurePersonalProfile(acc.id)
+  const validCode =
+    ch.channel === 'authenticator'
+      ? params.code.trim() === computeSimulatedTotpCode(prof.totpSecret) ||
+        params.code.trim() === ch.expectedCode
+      : params.code.trim() === ch.expectedCode
+
+  if (!validCode) {
+    ch.attempts += 1
+    if (ch.attempts >= 5) {
+      pendingTwoFactorChallenges.delete(params.challengeId)
+      writeSystemAuthAuditLog({
+        actorName: acc.name,
+        actorRole: acc.roleLabel,
+        riskLevel: 'sensitive',
+        targetLabel: `${acc.name} (${acc.staffCode})`,
+        summary: '双因素验证连续 5 次输入错误，本次二次验证挑战已作废',
+      })
+      return {
+        ok: false,
+        stage: 'error',
+        message: '动态验证码错误次数过多，本次验证已失效，请返回重新登录。',
+      }
+    }
+    return {
+      ok: false,
+      stage: 'error',
+      message: '6 位动态验证码不正确，请核对后重试。',
+    }
+  }
+
+  pendingTwoFactorChallenges.delete(params.challengeId)
+  if (prof.mustChangePassword) {
+    return issuePasswordChangeToken(acc, ch.rememberMe, ch.method)
+  }
+  return finalizeLoginSession(acc, ch.rememberMe, ch.method)
+}
+
+export function completeMandatoryPasswordChange(params: {
+  resetToken: string
+  newPassword: string
+  confirmPassword: string
+}): LoginResultPayload {
+  const tk = pendingPasswordChangeTokens.get(params.resetToken)
+  if (!tk || Date.now() > tk.expiresAt) {
+    pendingPasswordChangeTokens.delete(params.resetToken)
+    return {
+      ok: false,
+      stage: 'error',
+      message: '强制改密令牌已过期，请返回登录页重新核验临时密码。',
+    }
+  }
+  const acc = adminState.accounts.find((a) => a.id === tk.accountId)
+  if (!acc || acc.status !== 'active') {
+    pendingPasswordChangeTokens.delete(params.resetToken)
+    return { ok: false, stage: 'error', message: '账号不存在或已停用。' }
+  }
+  const prof = ensurePersonalProfile(acc.id)
+  if (params.newPassword.trim().length < 6) {
+    return { ok: false, stage: 'error', message: '新密码长度不能少于 6 位字符。' }
+  }
+  if (params.newPassword === prof.passwordPlain) {
+    return { ok: false, stage: 'error', message: '新密码不能与临时密码相同，请设置新的专属口令。' }
+  }
+  if (params.newPassword !== params.confirmPassword) {
+    return { ok: false, stage: 'error', message: '两次输入的新密码不一致，请重新核对。' }
+  }
+
+  const now = formatNowTimestamp()
+  prof.passwordPlain = params.newPassword
+  prof.passwordUpdatedAt = now
+  prof.mustChangePassword = false
+  // 改密后强制清空其他全部旧设备会话
+  prof.sessions = []
+  prof.updatedAt = now
+  pendingPasswordChangeTokens.delete(params.resetToken)
+
+  writeSystemAuthAuditLog({
+    actorName: acc.name,
+    actorRole: acc.roleLabel,
+    riskLevel: 'sensitive',
+    targetLabel: `${acc.name} (${acc.staffCode})`,
+    summary: '首次登录完成强制修改临时密码，并自动清理历史登录会话',
+  })
+
+  return finalizeLoginSession(acc, tk.rememberMe, tk.method)
+}
+
+/** 停用、离职或删除账号时，立即吊销该账号全部会话并踢出当前登录态 */
+export function revokeAccountAllSessions(accountId: string) {
+  const prof = adminState.personalProfiles.find((p) => p.accountId === accountId)
+  if (prof) {
+    prof.sessions = []
+    prof.updatedAt = formatNowTimestamp()
+  }
+  if (crmAuthSession.isLoggedIn && crmAuthSession.loggedInAccountId === accountId) {
+    crmAuthSession.isLoggedIn = false
+    crmAuthSession.loggedInAccountId = ''
+    crmAuthSession.sessionId = ''
+    crmAuthSession.loginAt = ''
+    showGlobalPersonalSettingsModal.value = false
+    persistAuthSession()
   }
 }
 
 export function logoutCrmSession() {
   const store = useCrmStore()
   const now = formatNowTimestamp()
-  const user = store.currentUser.value
-  adminState.auditLogs.unshift({
-    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    occurredAt: now,
-    actorName: user.name,
-    actorRole: user.roleLabel,
-    moduleCode: '07 平台管理',
-    actionCategory: '部门与账号管理',
+  const activeAcc = crmAuthSession.loggedInAccountId
+    ? adminState.accounts.find((a) => a.id === crmAuthSession.loggedInAccountId)
+    : null
+  const actorName = activeAcc?.name || store.currentUser.value.name
+  const actorRole = activeAcc?.roleLabel || store.currentUser.value.roleLabel
+
+  // 退出时从活跃会话列表中移除当前浏览器终端会话，不再残留“在线”
+  if (crmAuthSession.loggedInAccountId) {
+    const prof = adminState.personalProfiles.find(
+      (p) => p.accountId === crmAuthSession.loggedInAccountId
+    )
+    if (prof) {
+      prof.sessions = prof.sessions.filter(
+        (s) => s.id !== crmAuthSession.sessionId && !s.isCurrent
+      )
+    }
+  }
+
+  writeSystemAuthAuditLog({
+    actorName,
+    actorRole,
     riskLevel: 'normal',
-    targetLabel: user.name,
-    summary: '主动退出当前 CRM 平台登录会话',
-    ipAddress: '192.168.10.18',
+    targetLabel: actorName,
+    summary: '主动退出当前 CRM 平台登录会话并清理本机在线终端记录',
   })
+
   crmAuthSession.isLoggedIn = false
   crmAuthSession.loggedInAccountId = ''
+  crmAuthSession.sessionId = ''
   crmAuthSession.loginAt = ''
   showGlobalPersonalSettingsModal.value = false
   persistAuthSession()
@@ -1542,7 +1962,11 @@ export function useAdminState() {
     prof.passwordPlain = nextPassword
     prof.passwordUpdatedAt = formatNowTimestamp()
     prof.mustChangePassword = mustChange
+    prof.failedLoginAttempts = 0
+    prof.lockoutUntil = null
     prof.updatedAt = prof.passwordUpdatedAt
+    // 管理员重置密码后，立即吊销该账号全部已在线会话，要求用新临时密码登录并强制改密
+    revokeAccountAllSessions(accountId)
   }
 
   return {

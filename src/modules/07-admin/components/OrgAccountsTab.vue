@@ -20,7 +20,7 @@ import type { UserRole } from '../../../shared/types'
 import { CrmEmptyState, CrmStatCard } from '../../../shared/ui'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import type { AdminAccountItem, DepartmentGroup } from '../adminTypes'
-import { useAdminState } from '../useAdminState'
+import { revokeAccountAllSessions, useAdminState } from '../useAdminState'
 import { useModalEsc } from '../useModalEsc'
 
 const props = defineProps<{
@@ -415,6 +415,16 @@ function handleSaveAccount() {
       adminState.permissions.push(buildPermissionProfileForAccount(target))
     }
 
+    if (store.currentUser.value.id === target.id) {
+      store.currentUser.value = {
+        id: target.id,
+        name: target.name,
+        department: target.department,
+        role: target.role,
+        roleLabel: target.roleLabel,
+      }
+    }
+
     appendAuditLog({
       actionCategory: '部门与账号管理',
       riskLevel: 'sensitive',
@@ -529,7 +539,10 @@ function confirmHandover() {
     task.ownerName = to.name
   }
   const before = from.status
-  if (leaving) from.status = 'disabled'
+  if (leaving) {
+    from.status = 'disabled'
+    revokeAccountAllSessions(from.id)
+  }
   appendAuditLog({
     actionCategory: '数据导入导出与指派', riskLevel: 'sensitive', targetLabel: title,
     summary, beforeSnapshot: `${from.staffCode} · ${before}`,
@@ -554,6 +567,9 @@ function toggleAccountStatus(acc: AdminAccountItem) {
   if (acc.status === 'active' && hasAssignments(acc)) return openHandover(acc, true)
   const prev = acc.status
   acc.status = acc.status === 'active' ? 'disabled' : 'active'
+  if (acc.status === 'disabled') {
+    revokeAccountAllSessions(acc.id)
+  }
   appendAuditLog({
     actionCategory: '部门与账号管理',
     riskLevel: 'sensitive',
@@ -575,6 +591,7 @@ function deleteCustomAccount(acc: AdminAccountItem) {
     return
   }
   if (hasAssignments(acc)) return openHandover(acc, true)
+  revokeAccountAllSessions(acc.id)
   adminState.accounts = adminState.accounts.filter((a) => a.id !== acc.id)
   adminState.permissions = adminState.permissions.filter((p) => p.accountId !== acc.id)
   adminState.personalProfiles = adminState.personalProfiles.filter((p) => p.accountId !== acc.id)

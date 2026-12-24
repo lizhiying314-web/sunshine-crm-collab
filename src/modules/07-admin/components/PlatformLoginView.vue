@@ -2,25 +2,31 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   ChevronDown,
   Eye,
   EyeOff,
+  KeyRound,
   LogOut,
   Maximize2,
   Minimize2,
   RefreshCw,
+  ShieldCheck,
 } from 'lucide-vue-next'
 import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import type { AdminAccountItem, AvatarThemeKey } from '../adminTypes'
 import {
+  DEFAULT_DEMO_PASSWORD,
+  type LoginResultPayload,
   authenticateCrmLogin,
+  completeMandatoryPasswordChange,
   crmAuthSession,
-  ensurePersonalProfile,
   getAccountAvatarDisplay,
   logoutCrmSession,
   useAdminState,
+  verifyTwoFactorChallenge,
 } from '../useAdminState'
 import { useModalEsc } from '../useModalEsc'
 
@@ -38,6 +44,9 @@ const { adminState } = useAdminState()
 
 const logoUrl = `${import.meta.env.BASE_URL}sunshine-logo.png`
 
+type LoginStep = 'credentials' | '2fa' | 'force_pwd'
+const loginStep = ref<LoginStep>('credentials')
+
 const identifier = ref('')
 const password = ref('')
 const verifyInput = ref('')
@@ -50,10 +59,30 @@ const errorMsg = ref('')
 const successMsg = ref('')
 const previewFullscreen = ref(false)
 
+// 第二步：2FA 双因素挑战状态
+const pending2fa = ref<{
+  challengeId: string
+  channel: 'email' | 'authenticator'
+  targetLabel: string
+  demoCodeHint: string
+  accountName: string
+} | null>(null)
+const twoFactorInput = ref('')
+
+// 第三步：首次登录 / 重置密码后强制改密状态
+const pendingReset = ref<{
+  resetToken: string
+  accountName: string
+} | null>(null)
+const forceNewPwd = ref('')
+const forceConfirmPwd = ref('')
+
 const isFullOverlay = computed(() => Boolean(props.fullscreen || previewFullscreen.value))
 
-const currentAccount = computed(() =>
-  adminState.accounts.find((a) => a.id === store.currentUser.value.id)
+const authenticatedAccount = computed(() =>
+  crmAuthSession.isLoggedIn && crmAuthSession.loggedInAccountId
+    ? adminState.accounts.find((a) => a.id === crmAuthSession.loggedInAccountId) || null
+    : null
 )
 
 const avatarThemeColors: Record<AvatarThemeKey, { bg: string; fg: string }> = {
@@ -85,39 +114,98 @@ function generateVerifyCode() {
 
 onMounted(() => {
   generateVerifyCode()
-  if (currentAccount.value) {
-    identifier.value = currentAccount.value.email
+  const initAcc =
+    authenticatedAccount.value ||
+    adminState.accounts.find((a) => a.id === store.currentUser.value.id)
+  if (initAcc) {
+    identifier.value = initAcc.email
   }
 })
 
+function backToCredentialsStep() {
+  loginStep.value = 'credentials'
+  pending2fa.value = null
+  pendingReset.value = null
+  twoFactorInput.value = ''
+  forceNewPwd.value = ''
+  forceConfirmPwd.value = ''
+  errorMsg.value = ''
+  generateVerifyCode()
+  verifyInput.value = ''
+}
+
+// 快捷填充仅填账号与图形验证码，绝不将真实密码明文回填到输入框
 function fillDemoAccount(acc: AdminAccountItem) {
   errorMsg.value = ''
   successMsg.value = ''
-  const prof = ensurePersonalProfile(acc.id)
+  loginStep.value = 'credentials'
   identifier.value = acc.email
-  password.value = prof.passwordPlain
+  password.value = ''
   verifyInput.value = verifyCode.value
 }
 
+function handleLoginOutcome(res: LoginResultPayload) {
+  if (res.ok) {
+    errorMsg.value = ''
+    successMsg.value = res.message
+    loginStep.value = 'credentials'
+    pending2fa.value = null
+    pendingReset.value = null
+    password.value = ''
+    twoFactorInput.value = ''
+    forceNewPwd.value = ''
+    forceConfirmPwd.value = ''
+    previewFullscreen.value = false
+    notifyToast(res.message, 'success')
+    emit('logged-in', res.account)
+    return
+  }
+
+  if (res.stage === 'require_2fa') {
+    errorMsg.value = ''
+    successMsg.value = ''
+    pending2fa.value = {
+      challengeId: res.challengeId,
+      channel: res.channel,
+      targetLabel: res.targetLabel,
+      demoCodeHint: res.demoCodeHint,
+      accountName: res.accountName,
+    }
+    twoFactorInput.value = ''
+    loginStep.value = '2fa'
+    return
+  }
+
+  if (res.stage === 'require_password_change') {
+    errorMsg.value = ''
+    successMsg.value = ''
+    pendingReset.value = {
+      resetToken: res.resetToken,
+      accountName: res.accountName,
+    }
+    forceNewPwd.value = ''
+    forceConfirmPwd.value = ''
+    loginStep.value = 'force_pwd'
+    return
+  }
+
+  errorMsg.value = res.message
+  if (loginStep.value === 'credentials') {
+    generateVerifyCode()
+    verifyInput.value = ''
+  }
+}
+
 function quickLoginDemoAccount(acc: AdminAccountItem) {
-  fillDemoAccount(acc)
+  errorMsg.value = ''
+  successMsg.value = ''
+  identifier.value = acc.email
   const res = authenticateCrmLogin({
     identifier: acc.email,
-    password: ensurePersonalProfile(acc.id).passwordPlain,
     rememberMe: rememberMe.value,
     method: '测试快捷登录',
   })
-  if (!res.ok) {
-    errorMsg.value = res.message
-    generateVerifyCode()
-    verifyInput.value = ''
-    return
-  }
-  errorMsg.value = ''
-  successMsg.value = res.message
-  previewFullscreen.value = false
-  notifyToast(res.message, 'success')
-  if (res.account) emit('logged-in', res.account)
+  handleLoginOutcome(res)
 }
 
 function handleLoginSubmit() {
@@ -144,26 +232,36 @@ function handleLoginSubmit() {
     rememberMe: rememberMe.value,
     method: '密码登录',
   })
-  if (!res.ok) {
-    errorMsg.value = res.message
-    generateVerifyCode()
-    verifyInput.value = ''
+  handleLoginOutcome(res)
+}
+
+function handleVerify2faSubmit() {
+  if (!pending2fa.value) return
+  if (!/^\d{6}$/.test(twoFactorInput.value.trim())) {
+    errorMsg.value = '请输入 6 位数字动态验证码'
     return
   }
+  const res = verifyTwoFactorChallenge({
+    challengeId: pending2fa.value.challengeId,
+    code: twoFactorInput.value.trim(),
+  })
+  handleLoginOutcome(res)
+}
 
-  successMsg.value = res.message
-  previewFullscreen.value = false
-  notifyToast(res.message, 'success')
-  if (res.account) emit('logged-in', res.account)
+function handleForcePasswordSubmit() {
+  if (!pendingReset.value) return
+  const res = completeMandatoryPasswordChange({
+    resetToken: pendingReset.value.resetToken,
+    newPassword: forceNewPwd.value,
+    confirmPassword: forceConfirmPwd.value,
+  })
+  handleLoginOutcome(res)
 }
 
 function handleLogoutToLogin() {
   logoutCrmSession()
-  password.value = ''
-  verifyInput.value = ''
+  backToCredentialsStep()
   successMsg.value = ''
-  errorMsg.value = ''
-  generateVerifyCode()
 }
 
 useModalEsc([
@@ -179,10 +277,14 @@ useModalEsc([
 
 <template>
   <div class="login-canvas" :class="{ 'is-fullscreen': isFullOverlay }">
-    <!-- 右上角极简悬浮工具（不抢视觉焦点） -->
+    <!-- 右上角极简悬浮工具 -->
     <div v-if="!props.fullscreen" class="canvas-corner-tools">
       <span class="current-pill">
-        当前：<strong>{{ store.currentUser.value.name }}</strong>
+        {{
+          authenticatedAccount
+            ? `已登录：${authenticatedAccount.name}`
+            : `未登录（沙盒视角：${store.currentUser.value.name}）`
+        }}
       </span>
       <button
         v-if="crmAuthSession.isLoggedIn && !isFullOverlay"
@@ -191,7 +293,7 @@ useModalEsc([
         @click="handleLogoutToLogin"
       >
         <LogOut :size="13" />
-        退出会话
+        退出登录
       </button>
       <button
         type="button"
@@ -210,8 +312,31 @@ useModalEsc([
         <!-- 品牌头 -->
         <header class="login-header">
           <img :src="logoUrl" alt="SUNSHINE" class="login-logo" />
-          <h1>欢迎登录 SUNSHINE CRM</h1>
-          <p>正阳信息 · 国际再生资源 B2B 客户关系管理平台</p>
+          <template v-if="loginStep === 'credentials'">
+            <h1>欢迎登录 SUNSHINE CRM</h1>
+            <p>正阳信息 · 国际再生资源 B2B 客户关系管理平台</p>
+          </template>
+          <template v-else-if="loginStep === '2fa' && pending2fa">
+            <h1>
+              <ShieldCheck :size="20" class="step-inline-icon" />
+              双因素安全验证
+            </h1>
+            <p>
+              {{ pending2fa.accountName }} ·
+              {{
+                pending2fa.channel === 'authenticator'
+                  ? '请输入手机身份验证器上的 6 位动态码'
+                  : `验证码已发往 ${pending2fa.targetLabel}（5分钟内有效）`
+              }}
+            </p>
+          </template>
+          <template v-else-if="loginStep === 'force_pwd' && pendingReset">
+            <h1>
+              <KeyRound :size="20" class="step-inline-icon" />
+              首次登录请修改临时密码
+            </h1>
+            <p>{{ pendingReset.accountName }} · 为保障账号安全，请设置新的个人专属密码后进入系统</p>
+          </template>
         </header>
 
         <!-- 状态反馈 -->
@@ -225,8 +350,12 @@ useModalEsc([
           <span>{{ successMsg }}</span>
         </div>
 
-        <!-- 核心表单 -->
-        <form class="login-form" @submit.prevent="handleLoginSubmit">
+        <!-- ==================== 步骤 1：账号 + 密码 + 验证码 ==================== -->
+        <form
+          v-if="loginStep === 'credentials'"
+          class="login-form"
+          @submit.prevent="handleLoginSubmit"
+        >
           <label class="form-item">
             <span>账号</span>
             <input
@@ -270,7 +399,7 @@ useModalEsc([
           </label>
 
           <div v-if="showForgotTip" class="forgot-inline">
-            请联系系统管理员（刘刚）在「平台管理 → 账号管理」中重置登录密码。
+            请联系系统管理员（刘刚）在「平台管理 → 账号管理」中重置临时密码，重置后首次登录须修改密码。
           </div>
 
           <div class="form-item">
@@ -305,55 +434,131 @@ useModalEsc([
           </button>
         </form>
 
-        <!-- 底部收敛式测试环境快捷填充（默认收起，保持主界面极简纯粹） -->
-        <div class="quick-demo-drawer">
+        <!-- ==================== 步骤 2：2FA 双因素动态验证码核验 ==================== -->
+        <form
+          v-else-if="loginStep === '2fa' && pending2fa"
+          class="login-form"
+          @submit.prevent="handleVerify2faSubmit"
+        >
+          <label class="form-item">
+            <span>6 位动态安全码</span>
+            <input
+              v-model="twoFactorInput"
+              type="text"
+              maxlength="6"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              class="login-input tabular-nums otp-code-input"
+              placeholder="请输入 6 位数字验证码"
+            />
+          </label>
+
+          <div class="sim-2fa-hint tabular-nums">
+            测试环境模拟动态码：<strong>{{ pending2fa.demoCodeHint }}</strong>
+          </div>
+
+          <button type="submit" class="login-primary-btn">
+            验证并完成登录
+          </button>
+
+          <button type="button" class="back-step-btn" @click="backToCredentialsStep">
+            <ArrowLeft :size="14" />
+            返回账号密码登录
+          </button>
+        </form>
+
+        <!-- ==================== 步骤 3：首次登录 / 重置后强制修改密码 ==================== -->
+        <form
+          v-else-if="loginStep === 'force_pwd' && pendingReset"
+          class="login-form"
+          @submit.prevent="handleForcePasswordSubmit"
+        >
+          <label class="form-item">
+            <span>设置新登录密码（至少 6 位，不可与临时密码相同）</span>
+            <input
+              v-model="forceNewPwd"
+              type="password"
+              autocomplete="new-password"
+              class="login-input"
+              placeholder="请输入新的个人专属密码"
+            />
+          </label>
+
+          <label class="form-item">
+            <span>确认新登录密码</span>
+            <input
+              v-model="forceConfirmPwd"
+              type="password"
+              autocomplete="new-password"
+              class="login-input"
+              placeholder="请再次输入新密码"
+            />
+          </label>
+
+          <button type="submit" class="login-primary-btn">
+            保存新密码并进入系统
+          </button>
+
+          <button type="button" class="back-step-btn" @click="backToCredentialsStep">
+            <ArrowLeft :size="14" />
+            返回重新登录
+          </button>
+        </form>
+
+        <!-- 底部收敛式测试环境快捷入口（仅在步骤 1 显示，默认收起） -->
+        <div v-if="loginStep === 'credentials'" class="quick-demo-drawer">
           <button
             type="button"
             class="quick-demo-toggle"
             :class="{ open: showDemoQuick }"
             @click="showDemoQuick = !showDemoQuick"
           >
-            <span>测试环境团队账号快捷登录</span>
+            <span>测试环境团队账号快捷入口（仅供本地联调）</span>
             <ChevronDown :size="14" class="qd-chevron" />
           </button>
 
-          <div v-if="showDemoQuick" class="demo-account-grid">
-            <div
-              v-for="acc in adminState.accounts"
-              :key="acc.id"
-              class="demo-acc-card"
-              :class="{
-                active: store.currentUser.value.id === acc.id,
-                disabled: acc.status !== 'active',
-              }"
-            >
-              <button
-                type="button"
-                class="demo-fill-main"
-                :title="`填充 ${acc.name} (${acc.email})`"
-                @click="fillDemoAccount(acc)"
+          <div v-if="showDemoQuick" class="demo-drawer-body">
+            <p class="demo-hint-line tabular-nums">
+              点击姓名仅填充邮箱（默认初始口令 <code>{{ DEFAULT_DEMO_PASSWORD }}</code>，不回填真实密码）；点右侧箭头直接联调切入。
+            </p>
+            <div class="demo-account-grid">
+              <div
+                v-for="acc in adminState.accounts"
+                :key="acc.id"
+                class="demo-acc-card"
+                :class="{
+                  active: authenticatedAccount?.id === acc.id,
+                  disabled: acc.status !== 'active',
+                }"
               >
-                <span class="demo-avatar" :style="getAvatarStyle(acc.id)">
-                  <img
-                    v-if="getAccountAvatarDisplay(acc.id).avatarDataUrl"
-                    :src="getAccountAvatarDisplay(acc.id).avatarDataUrl"
-                    :alt="acc.name"
-                  />
-                  <template v-else>{{ getAccountAvatarDisplay(acc.id).avatarText }}</template>
-                </span>
-                <span class="demo-meta">
-                  <strong>{{ acc.name }}</strong>
-                  <small>{{ acc.status === 'active' ? acc.roleLabel : '已停用' }}</small>
-                </span>
-              </button>
-              <button
-                type="button"
-                class="demo-direct-btn"
-                :title="`直接以 ${acc.name} 登录`"
-                @click="quickLoginDemoAccount(acc)"
-              >
-                <ArrowRight :size="13" />
-              </button>
+                <button
+                  type="button"
+                  class="demo-fill-main"
+                  :title="`填充 ${acc.name} (${acc.email}) 邮箱账号`"
+                  @click="fillDemoAccount(acc)"
+                >
+                  <span class="demo-avatar" :style="getAvatarStyle(acc.id)">
+                    <img
+                      v-if="getAccountAvatarDisplay(acc.id).avatarDataUrl"
+                      :src="getAccountAvatarDisplay(acc.id).avatarDataUrl"
+                      :alt="acc.name"
+                    />
+                    <template v-else>{{ getAccountAvatarDisplay(acc.id).avatarText }}</template>
+                  </span>
+                  <span class="demo-meta">
+                    <strong>{{ acc.name }}</strong>
+                    <small>{{ acc.status === 'active' ? acc.roleLabel : '已停用' }}</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="demo-direct-btn"
+                  :title="`测试环境联调登录 ${acc.name}`"
+                  @click="quickLoginDemoAccount(acc)"
+                >
+                  <ArrowRight :size="13" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -414,11 +619,6 @@ useModalEsc([
   border: 1px solid var(--crm-border);
 }
 
-.current-pill strong {
-  color: var(--crm-ink);
-  font-weight: 600;
-}
-
 .ghost-tool-btn {
   display: inline-flex;
   align-items: center;
@@ -477,21 +677,29 @@ useModalEsc([
 }
 
 .login-header h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-size: 21px;
   font-weight: 650;
   color: var(--crm-ink);
   letter-spacing: -0.01em;
 }
 
+.step-inline-icon {
+  color: var(--crm-brand);
+}
+
 .login-header p {
   margin-top: 6px;
   font-size: 13px;
   color: var(--crm-text-muted);
+  line-height: 1.55;
 }
 
 .login-notice {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
   border-radius: 10px;
@@ -566,6 +774,39 @@ useModalEsc([
   outline: none;
   border-color: var(--crm-brand);
   box-shadow: var(--crm-focus-ring);
+}
+
+.otp-code-input {
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.35em;
+}
+
+.sim-2fa-hint {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--crm-teal-soft);
+  color: var(--crm-teal);
+  font-size: 12px;
+  text-align: center;
+}
+
+.back-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  font-size: 12.5px;
+  color: var(--crm-text-muted);
+  cursor: pointer;
+}
+
+.back-step-btn:hover {
+  color: var(--crm-ink);
 }
 
 .pwd-box {
@@ -712,6 +953,28 @@ useModalEsc([
 
 .quick-demo-toggle.open .qd-chevron {
   transform: rotate(180deg);
+}
+
+.demo-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.demo-hint-line {
+  font-size: 11px;
+  color: var(--crm-text-muted);
+  line-height: 1.5;
+  text-align: center;
+}
+
+.demo-hint-line code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--crm-bg-subtle);
+  border: 1px solid var(--crm-border);
+  color: var(--crm-ink);
+  font-family: var(--crm-font-mono);
 }
 
 .demo-account-grid {

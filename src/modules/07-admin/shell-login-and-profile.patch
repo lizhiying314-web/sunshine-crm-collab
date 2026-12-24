@@ -1,13 +1,16 @@
 diff --git a/src/App.vue b/src/App.vue
-index 2d8e26f..db464ad 100644
+index 2d8e26f..a9382e4 100644
 --- a/src/App.vue
 +++ b/src/App.vue
-@@ -1,7 +1,12 @@
+@@ -1,7 +1,15 @@
  <script setup lang="ts">
 -import { onMounted, onUnmounted } from 'vue'
 +import { defineAsyncComponent, onMounted, onUnmounted } from 'vue'
  import AppShell from './core/AppShell.vue'
-+import { crmAuthSession } from './modules/07-admin/useAdminState'
++import {
++  crmAuthSession,
++  restoreAuthenticatedUserOnBoot,
++} from './modules/07-admin/useAdminState'
  import { useCrmStore } from './shared/crmSharedStore'
 +
 +const PlatformLoginView = defineAsyncComponent(
@@ -16,7 +19,15 @@ index 2d8e26f..db464ad 100644
  import { CRM_MODULES } from './core/moduleRegistry'
  import type { ModuleId } from './shared/types'
  
-@@ -43,5 +48,6 @@ onUnmounted(() => {
+@@ -33,6 +41,7 @@ function syncStateFromUrlHash() {
+ }
+ 
+ onMounted(() => {
++  restoreAuthenticatedUserOnBoot()
+   syncStateFromUrlHash()
+   window.addEventListener('hashchange', syncStateFromUrlHash)
+ })
+@@ -43,5 +52,6 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -25,7 +36,7 @@ index 2d8e26f..db464ad 100644
 +  <AppShell v-else />
  </template>
 diff --git a/src/core/AppShell.vue b/src/core/AppShell.vue
-index 77b6b14..2f8d214 100644
+index 77b6b14..d6c6972 100644
 --- a/src/core/AppShell.vue
 +++ b/src/core/AppShell.vue
 @@ -1,6 +1,6 @@
@@ -45,12 +56,13 @@ index 77b6b14..2f8d214 100644
  } from 'lucide-vue-next'
  import { CRM_MODULES, getModuleById } from './moduleRegistry'
  import { notifyToast, useCrmStore } from '../shared/crmSharedStore'
-@@ -20,6 +22,16 @@ import type { ModuleId } from '../shared/types'
+@@ -20,6 +22,17 @@ import type { ModuleId } from '../shared/types'
  import TeamProgressDrawer from './TeamProgressDrawer.vue'
  import ModuleErrorBoundary from './ModuleErrorBoundary.vue'
  import CompanyDetailDrawer from '../modules/06-customers/CompanyDetailDrawer.vue'
 +import {
 +  canAccountViewModule,
++  crmAuthSession,
 +  getAccountAvatarDisplay,
 +  logoutCrmSession,
 +  showGlobalPersonalSettingsModal,
@@ -62,7 +74,7 @@ index 77b6b14..2f8d214 100644
  
  const moduleIcons = {
    '01-workbench': PanelsTopLeft, '02-dashboard': ChartNoAxesCombined, '03-email': Mail,
-@@ -31,9 +43,30 @@ const store = useCrmStore()
+@@ -31,9 +44,30 @@ const store = useCrmStore()
  const showTeamDrawer = ref(false)
  const showSearchDropdown = ref(false)
  const showAlertsPopover = ref(false)
@@ -93,7 +105,7 @@ index 77b6b14..2f8d214 100644
  interface SearchNavOption {
    key: string
    group: string
-@@ -45,8 +78,8 @@ interface SearchNavOption {
+@@ -45,8 +79,8 @@ interface SearchNavOption {
  
  const matchedModules = computed(() => {
    const q = store.globalSearchQuery.value.trim().toLowerCase()
@@ -104,7 +116,7 @@ index 77b6b14..2f8d214 100644
      const ownerName = moduleOwner(m.meta.id).name.toLowerCase()
      return (
        m.meta.name.toLowerCase().includes(q) ||
-@@ -79,7 +112,7 @@ const flatSearchOptions = computed<SearchNavOption[]>(() => {
+@@ -79,7 +113,7 @@ const flatSearchOptions = computed<SearchNavOption[]>(() => {
        actionLabel: '立即前往',
        run: () => store.navigateToModule('06-customers', undefined, 'my_segments'),
      })
@@ -113,7 +125,7 @@ index 77b6b14..2f8d214 100644
        const owner = moduleOwner(m.meta.id)
        list.push({
          key: `mod-${m.meta.id}`,
-@@ -399,30 +432,64 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+@@ -399,30 +433,64 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
            <strong class="collab-count" title="7 人协作进展 · 底座已就绪">{{ completedModulesCount }} / 7</strong>
          </button>
  
@@ -168,7 +180,7 @@ index 77b6b14..2f8d214 100644
 +              <span>个人账号设置（头像 / 邮箱 / 社媒 / 改密）</span>
 +            </button>
 +
-+            <div class="acc-dd-switch">
++            <div v-if="!crmAuthSession.isLoggedIn" class="acc-dd-switch">
 +              <span class="acc-dd-label">测试环境快捷切换视角：</span>
 +              <select
 +                :value="store.currentUser.value.id"
@@ -201,7 +213,7 @@ index 77b6b14..2f8d214 100644
          </div>
        </div>
      </header>
-@@ -431,9 +498,9 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+@@ -431,9 +499,9 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
        <!-- 左侧 7 大一级模块导航（标明 7 位负责人与完成状态） -->
        <aside class="shell-sidebar">
          <nav class="sidebar-nav">
@@ -214,7 +226,7 @@ index 77b6b14..2f8d214 100644
              </div>
              <button
                :aria-current="store.activeModuleId.value === mod.meta.id ? 'page' : undefined"
-@@ -483,6 +550,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+@@ -483,6 +551,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
        <!-- 主工作区：包裹模块级容错隔离舱，防止单人 AI 模块报错连累全站 -->
        <main class="shell-main">
          <ModuleErrorBoundary
@@ -222,7 +234,7 @@ index 77b6b14..2f8d214 100644
            :module-id="currentModule.meta.id"
            :module-name="`${currentModule.meta.code} ${currentModule.meta.name}`"
            :owner-name="moduleOwner(currentModule.meta.id).name"
-@@ -491,6 +559,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+@@ -491,6 +560,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
          >
            <component :is="currentModule.component" />
          </ModuleErrorBoundary>
@@ -230,7 +242,7 @@ index 77b6b14..2f8d214 100644
        </main>
      </div>
  
-@@ -504,6 +573,17 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+@@ -504,6 +574,17 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
      <!-- 7 人团队协作进度与 GitHub 同步指南抽屉 -->
      <TeamProgressDrawer v-if="showTeamDrawer" @close="showTeamDrawer = false" />
  
@@ -248,7 +260,7 @@ index 77b6b14..2f8d214 100644
      <!-- 全局轻提示 Toast -->
      <transition name="toast-fade">
        <div v-if="store.toastMessage.value" class="global-toast" :class="store.toastMessage.value.type">
-@@ -873,7 +953,21 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+@@ -873,7 +954,21 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
    background: #FBEADC;
    font-size: 15px;
    font-weight: 600;

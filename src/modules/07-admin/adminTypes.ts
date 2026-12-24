@@ -73,6 +73,10 @@ export interface PersonalAccountProfile {
   mustChangePassword: boolean
   twoFactorEnabled: boolean
   twoFactorChannel: 'email' | 'authenticator'
+  totpSecret: string
+  totpBound: boolean
+  failedLoginAttempts: number
+  lockoutUntil: number | null
   sessions: LoginDeviceSession[]
   updatedAt: string
 }
