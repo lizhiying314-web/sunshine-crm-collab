@@ -21,16 +21,19 @@ async function copyQuickCommand(cmd: string, label: string) {
 
 function buildColleaguePrompt(mod: RegisteredCrmModule): string {
   return `你好！我们 7 个人正在协作开发 SUNSHINE CRM 平台。
-我负责的是【${mod.meta.code} ${mod.meta.name}】（负责人：${moduleOwner(mod.meta.id).name}）。
+• GitHub 协作仓库地址：https://github.com/lizhiying314-web/sunshine-crm-collab.git
+• 线上实时测试网站：https://lizhiying314-web.github.io/sunshine-crm-collab/
+• 我负责的是：【${mod.meta.code} ${mod.meta.name}】（负责人：${moduleOwner(mod.meta.id).name}）
 
-请按以下步骤帮我完整开发我的模块：
+请按以下步骤帮我自动拉取并完整开发我的模块：
+0. 如果我当前打开的本地目录里还没有代码（没有 AGENTS.md 和 package.json），请先直接帮我运行 \`git clone https://github.com/lizhiying314-web/sunshine-crm-collab.git\` 拉取项目并执行 \`npm install\`（若已有代码则运行 \`npm run sync:pull\`）；
 1. 先阅读项目根目录的 AGENTS.md、.agents/skills/sunshine-crm-module-builder/SKILL.md 以及 docs/MODULE_LOGIC_SPECS.md 中关于「${mod.meta.code} ${mod.meta.name}」的业务逻辑与会议手写修订要求；
 2. 严格遵守文件隔离红线：只允许新增或修改我专属目录 \`${mod.folderPath}\` 下的文件，绝对不要改动其他 6 位同事的目录或底层共享框架；
 3. 直接调用 \`src/shared/crmSharedStore.ts\` 中的 \`useCrmStore()\`、\`shouldMaskCompanyForUser\` 以及 \`src/shared/ui\` 标准组件（\`CrmPageHeader / CrmStatCard / CrmEmptyState\`），复用 \`src/styles/base.css\` 的统一企业级样式；
 4. 完整实现以下二级功能与业务规则：
 ${mod.meta.subFeatures.map((f) => `   - ${f.title}（${f.subtitle}）：${f.rules.join('；')}`).join('\n')}
 ${mod.meta.handwrittenNotes.length ? `5. 特别落实会议手写批注：${mod.meta.handwrittenNotes.join('；')}` : ''}
-完成后，请将 \`${mod.folderPath}module.meta.ts\` 中的 status 更新为 'completed'、progressPercent 更新为 100，并运行 \`npm run build\` 确保零报错！`
+6. 完成后，请将 \`${mod.folderPath}module.meta.ts\` 中的 status 更新为 'completed'、progressPercent 更新为 100，运行 \`npm run build\` 零报错后执行 \`npm run sync:push\` 同步上线（若本机尚未授权 GitHub 推送凭证，请引导我完成浏览器登录授权）。`
 }
 
 async function copyPrompt(mod: RegisteredCrmModule) {

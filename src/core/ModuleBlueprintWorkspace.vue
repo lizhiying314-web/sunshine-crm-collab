@@ -26,18 +26,24 @@ const owner = computed(() => moduleOwner(props.meta.id))
 
 const aiPromptText = computed(() => {
   return `我正在参与 7 人团队的 SUNSHINE CRM 平台开发。
-我负责的模块是：【${props.meta.code} ${props.meta.name}】（负责人：${owner.value.name} · ${owner.value.roleLabel}）。
+• GitHub 协作仓库地址：https://github.com/lizhiying314-web/sunshine-crm-collab.git
+• 线上实时测试网站：https://lizhiying314-web.github.io/sunshine-crm-collab/
+• 我负责的模块：【${props.meta.code} ${props.meta.name}】（负责人：${owner.value.name} · ${owner.value.roleLabel}）
 
-请严格按照以下规范帮我生成并接入完整的可交互页面：
-1. 先阅读根目录的 \`AGENTS.md\`、\`.agents/skills/sunshine-crm-module-builder/SKILL.md\` 和 \`docs/MODULE_LOGIC_SPECS.md\`；
-2. 【零冲突红线】：只修改我专属文件夹 \`${props.folderPath}\` 内的文件（把当前占位组件替换为完整业务界面，也可在本目录下拆分子组件），不要修改其他人的模块目录；
+请按以下完整流程帮我自动拉取、开发并同步我的模块：
+0. 【自动检查与拉取仓库（若当前目录为空请自动克隆）】：
+   - 如果我当前打开的本地文件夹里还没有本项目（没有 \`AGENTS.md\` 和 \`package.json\`），请先直接帮我运行 \`git clone https://github.com/lizhiying314-web/sunshine-crm-collab.git\` 拉取仓库并进入该项目目录执行 \`npm install\`；如果已有仓库，请先执行 \`npm run sync:pull\` 同步最新代码。
+1. 阅读根目录的 \`AGENTS.md\`、\`.agents/skills/sunshine-crm-module-builder/SKILL.md\` 和 \`docs/MODULE_LOGIC_SPECS.md\`；
+2. 【零冲突红线】：只修改我专属文件夹 \`${props.folderPath}\` 内的文件（把当前占位组件替换为完整业务界面，也可在本目录下拆分子组件），不要修改其他 6 位同事的模块目录；
 3. 【标准组件与跨模块数据打通】：
    - 直接复用共享标准组件：\`import { CrmPageHeader, CrmStatCard, CrmEmptyState } from '../../shared/ui'\` 及 \`src/styles/base.css\` 原子样式；
    - 通过 \`import { useCrmStore, shouldMaskCompanyForUser } from '../../shared/crmSharedStore'\` 读写全局共享任务、客群、线索、公司档案与角色权限（点击公司调用 \`store.openCompanyDrawer(companyId)\` 滑出 360 档案；跨模块写操作调用 \`store.pushBusEvent(...)\` 记录联动脉冲）；
 4. 【必须落地的二级功能与业务规则】：
 ${props.meta.subFeatures.map((s, idx) => `   ${idx + 1}) ${s.title}（${s.subtitle}）：${s.rules.join('；')}`).join('\n')}
 ${props.meta.handwrittenNotes.length ? `5. 【会议手写最新拍板修订】：\n   - ${props.meta.handwrittenNotes.join('\n   - ')}` : ''}
-6. 开发完成后，把 \`${props.folderPath}module.meta.ts\` 中的 \`status\` 改为 \`'completed'\`、\`progressPercent\` 改为 \`100\`，执行 \`npm run build\` 验证零报错后运行 \`npm run sync:push\` 同步至线上测试网。`
+6. 【验收与一键推送上线】：
+   - 把 \`${props.folderPath}module.meta.ts\` 中的 \`status\` 改为 \`'completed'\`、\`progressPercent\` 改为 \`100\`；
+   - 执行 \`npm run build\` 验证零报错后，运行 \`npm run sync:push\` 推送到 GitHub（若我本机尚未登录 GitHub 凭证，请帮我检查并引导通过 \`gh auth login\` 或系统 Git 浏览器授权登录，确保我已先点击 https://github.com/lizhiying314-web/sunshine-crm-collab/invitations 接受了协作邀请）。`
 })
 
 async function copyCloneCmd() {
