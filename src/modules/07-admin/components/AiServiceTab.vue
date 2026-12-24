@@ -19,6 +19,10 @@ import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/cr
 import type { LlmModelConfig, LlmProviderType } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
 
+const props = defineProps<{
+  mode?: 'models_and_boundary' | 'prompts'
+}>()
+
 const store = useCrmStore()
 const { adminState, appendAuditLog } = useAdminState()
 
@@ -283,7 +287,7 @@ function saveAiServiceAll() {
 <template>
   <div class="ai-tab-wrap">
     <!-- 区块 1：多语言大模型网关接入（DeepSeek / ChatGPT / Gemini / 自定义） -->
-    <section class="crm-card ai-card">
+    <section v-if="!props.mode || props.mode === 'models_and_boundary'" class="crm-card ai-card">
       <div class="sec-head">
         <div>
           <h3>
@@ -385,7 +389,7 @@ function saveAiServiceAll() {
     </section>
 
     <!-- 区块 2：允许读取的脱敏字段范围与隐私拦截红线 -->
-    <section class="crm-card ai-card">
+    <section v-if="!props.mode || props.mode === 'models_and_boundary'" class="crm-card ai-card">
       <div class="sec-head" style="margin-bottom: 12px">
         <div>
           <h3>
@@ -430,8 +434,9 @@ function saveAiServiceAll() {
     </section>
 
     <!-- 区块 3：企业背调、S/A/B/C 信用预评、双语跟进建议 提示词模板与试运行 -->
-    <section class="crm-card ai-card">
-      <div class="scenario-tabs">
+    <section v-if="!props.mode || props.mode === 'prompts'" class="crm-card ai-card">
+      <div class="prompt-card-top">
+        <div class="scenario-tabs">
         <button
           v-for="tpl in adminState.aiTemplates"
           :key="tpl.key"
@@ -445,6 +450,11 @@ function saveAiServiceAll() {
           <span class="crm-badge" :class="tpl.enabled ? 'crm-badge-teal' : 'crm-badge-neutral'">
             {{ tpl.enabled ? '开启' : '停用' }}
           </span>
+        </button>
+        </div>
+        <button class="crm-btn crm-btn-primary" @click="saveAiServiceAll">
+          <Save :size="15" />
+          保存提示词与权限
         </button>
       </div>
 
@@ -838,12 +848,20 @@ function saveAiServiceAll() {
   cursor: pointer;
 }
 
+.prompt-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--crm-divider);
+}
+
 .scenario-tabs {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--crm-divider);
 }
 
 .sc-tab-btn {

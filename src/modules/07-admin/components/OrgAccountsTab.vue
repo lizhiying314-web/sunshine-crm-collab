@@ -22,12 +22,22 @@ import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import type { AdminAccountItem, DepartmentGroup } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
 
+const props = defineProps<{
+  mode?: 'accounts' | 'departments'
+}>()
+
 const store = useCrmStore()
 const { adminState, appendAuditLog, buildPermissionProfileForAccount, isCurrentUserAdmin } =
   useAdminState()
 
-// 二级分区：账号管理 / 部门管理
-const subView = ref<'accounts' | 'departments'>('accounts')
+// 支持由中间二级类目菜单直接驱动展示「部门管理」或「账号管理」
+const internalSubView = ref<'accounts' | 'departments'>('accounts')
+const subView = computed({
+  get: () => props.mode || internalSubView.value,
+  set: (v) => {
+    internalSubView.value = v
+  },
+})
 
 // ================= 部门统计与部门管理 =================
 const deptKeyword = ref('')
@@ -445,8 +455,8 @@ function canSwitchSandboxStaff(staffId: string): boolean {
 
 <template>
   <div class="org-tab-wrap">
-    <!-- 顶部二级切换：账号管理 / 部门管理 -->
-    <div class="sub-switcher crm-card">
+    <!-- 顶部二级切换（仅在未由外部二级菜单指定 mode 时显示） -->
+    <div v-if="!props.mode" class="sub-switcher crm-card">
       <button
         type="button"
         class="sub-switch-btn"
@@ -487,10 +497,6 @@ function canSwitchSandboxStaff(staffId: string): boolean {
           </p>
         </div>
         <div class="head-cta">
-          <button class="crm-btn crm-btn-outline" @click="subView = 'departments'">
-            <Building2 :size="15" />
-            去维护部门组别
-          </button>
           <button class="crm-btn crm-btn-primary" @click="openCreateAccountModal">
             <UserPlus :size="15" />
             新增员工账号

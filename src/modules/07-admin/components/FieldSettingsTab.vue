@@ -25,10 +25,20 @@ import type {
 } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
 
+const props = defineProps<{
+  entity?: FieldTargetEntity
+}>()
+
 const store = useCrmStore()
 const { adminState, appendAuditLog } = useAdminState()
 
-const activeEntity = ref<FieldTargetEntity>('company')
+const internalEntity = ref<FieldTargetEntity>('company')
+const activeEntity = computed<FieldTargetEntity>({
+  get: () => props.entity || internalEntity.value,
+  set: (v) => {
+    internalEntity.value = v
+  },
+})
 const sourceFilter = ref<'all' | 'preset' | 'custom'>('all')
 const visibilityFilter = ref<'all' | 'shown' | 'hidden'>('all')
 const keyword = ref('')
@@ -294,7 +304,7 @@ function saveFieldModal() {
     <!-- 左侧主区：字段列表管理 -->
     <section class="crm-card fields-main-card">
       <div class="fm-top">
-        <div class="entity-switcher">
+        <div v-if="!props.entity" class="entity-switcher">
           <button
             type="button"
             class="ent-btn"
@@ -319,6 +329,11 @@ function saveFieldModal() {
               {{ adminState.fields.filter((f) => f.entity === 'lead').length }}
             </strong>
           </button>
+        </div>
+        <div v-else class="entity-fixed-heading">
+          <strong>
+            {{ activeEntity === 'company' ? '06 公司客户字段管理（企业主档预设 + 自定义字段）' : '05 线索库字段管理（个人主档预设 + 自定义字段）' }}
+          </strong>
         </div>
 
         <button class="crm-btn crm-btn-primary" @click="openCreateFieldModal">
@@ -643,6 +658,11 @@ function saveFieldModal() {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.entity-fixed-heading strong {
+  font-size: 15px;
+  color: var(--crm-ink);
 }
 
 .entity-switcher {

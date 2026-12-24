@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import {
-  BadgeCheck,
   Bot,
+  ChevronDown,
+  ChevronsLeft,
+  ChevronsRight,
   Crown,
-  FileClock,
   Info,
+  Link2,
   RotateCcw,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
-  TableProperties,
-  Users,
+  X,
 } from 'lucide-vue-next'
-import { CrmPageHeader, CrmStatCard } from '../../shared/ui'
+import { CrmEmptyState } from '../../shared/ui'
 import { useCrmStore } from '../../shared/crmSharedStore'
 import { moduleMeta } from './module.meta'
 import { useAdminState } from './useAdminState'
@@ -28,327 +30,783 @@ import OperationLogsTab from './components/OperationLogsTab.vue'
 const store = useCrmStore()
 const { adminState, isCurrentUserAdmin, resetAdminConfigToDefault } = useAdminState()
 
-type AdminTabKey =
-  | 'org'
-  | 'permissions'
-  | 'ai'
-  | 'fields'
-  | 'rules'
-  | 'audit_sync'
-  | 'logs'
+export type SecondaryMenuKey =
+  | 'dept_manage'
+  | 'account_manage'
+  | 'perm_manage'
+  | 'ai_models'
+  | 'ai_prompts'
+  | 'fields_company'
+  | 'fields_lead'
+  | 'recycle_rules'
+  | 'blacklist_manage'
+  | 'platform_audit'
+  | 'platform_sync'
+  | 'operation_logs'
 
-const activeTab = ref<AdminTabKey>('org')
+interface SecondaryMenuItem {
+  key: SecondaryMenuKey
+  label: string
+  desc: string
+  keywords: string
+  badge?: string
+}
+
+interface MenuCategoryGroup {
+  id: string
+  title: string
+  icon: typeof ShieldCheck
+  items: SecondaryMenuItem[]
+}
+
+const activeMenuKey = ref<SecondaryMenuKey>('account_manage')
+const menuSearch = ref('')
+const secondColCollapsed = ref(false)
 const showMeetingNotes = ref(false)
 
-const navTabs = computed(() => [
+// 记录各分类分组的展开/收缩状态（默认展开，点击可随时收缩/展开）
+const expandedGroups = reactive<Record<string, boolean>>({
+  'grp-org': true,
+  'grp-ai': true,
+  'grp-rules': true,
+  'grp-sync': true,
+})
+
+function toggleGroup(groupId: string) {
+  expandedGroups[groupId] = !expandedGroups[groupId]
+}
+
+// 进入 07 平台管理时，自动将最左侧全局一级类目导航收缩为紧凑窄栏（形成标准三栏结构），离开模块时若由本页自动收缩则平滑还原
+let autoCollapsedPrimarySidebar = false
+
+onMounted(() => {
+  const shellRoot = document.querySelector('.shell-root')
+  const foldBtn = document.querySelector('.shell-topbar .fold') as HTMLButtonElement | null
+  if (shellRoot && foldBtn && !shellRoot.classList.contains('collapsed') && window.innerWidth > 1120) {
+    foldBtn.click()
+    autoCollapsedPrimarySidebar = true
+  }
+})
+
+onUnmounted(() => {
+  if (autoCollapsedPrimarySidebar) {
+    const shellRoot = document.querySelector('.shell-root')
+    const foldBtn = document.querySelector('.shell-topbar .fold') as HTMLButtonElement | null
+    if (shellRoot && foldBtn && shellRoot.classList.contains('collapsed') && window.innerWidth > 1120) {
+      foldBtn.click()
+    }
+  }
+})
+
+const menuGroups = computed<MenuCategoryGroup[]>(() => [
   {
-    key: 'org' as AdminTabKey,
-    label: '账号管理',
-    icon: Users,
-    badge: `${adminState.accounts.filter((a) => a.status === 'active').length}`,
-  },
-  {
-    key: 'permissions' as AdminTabKey,
-    label: '权限管理',
+    id: 'grp-org',
+    title: '组织与权限',
     icon: ShieldCheck,
-    badge: '7模块',
+    items: [
+      {
+        key: 'dept_manage',
+        label: '部门管理',
+        desc: '管理一级部门、下属业务组别、部门负责人与职责架构',
+        keywords: '部门 业务组 组织 组长 架构',
+        badge: `${adminState.departments.length}`,
+      },
+      {
+        key: 'account_manage',
+        label: '账号管理',
+        desc: '管理员工登录账号、岗位角色分配、密码重置与账号启停',
+        keywords: '账号 员工 岗位 启停 密码',
+        badge: `${adminState.accounts.filter((a) => a.status === 'active').length}`,
+      },
+      {
+        key: 'perm_manage',
+        label: '权限管理',
+        desc: '按单个账号设置数据可见范围、公海脱敏及 01~07 各模块读写指派权限',
+        keywords: '权限 可见范围 导入 导出 删除 指派 管理员 脱敏',
+      },
+    ],
   },
   {
-    key: 'ai' as AdminTabKey,
-    label: 'AI 服务配置',
+    id: 'grp-ai',
+    title: 'AI 服务配置',
     icon: Bot,
-    badge: `${adminState.llmModels.filter((m) => m.enabled).length}模型`,
+    items: [
+      {
+        key: 'ai_models',
+        label: '大模型网关接入',
+        desc: '接入 DeepSeek、ChatGPT、Gemini 等多模型网关与外部读取脱敏字段边界',
+        keywords: 'ai 模型 deepseek chatgpt gemini 脱敏 密钥',
+        badge: `${adminState.llmModels.filter((m) => m.enabled).length}`,
+      },
+      {
+        key: 'ai_prompts',
+        label: '提示词与场景权限',
+        desc: '分别管理企业背调、S/A/B/C 信用预评与双语跟进话术模板及适用岗位开关',
+        keywords: '提示词 prompt 背调 信用评级 跟进话术 岗位',
+      },
+    ],
   },
   {
-    key: 'fields' as AdminTabKey,
-    label: '字段设置',
-    icon: TableProperties,
-    badge: `${adminState.fields.length}`,
-  },
-  {
-    key: 'rules' as AdminTabKey,
-    label: '客户规则与黑名单',
+    id: 'grp-rules',
+    title: '字段与客户规则',
     icon: SlidersHorizontal,
-    badge: `${store.state.companies.filter((c) => c.isBlacklisted).length}禁联`,
+    items: [
+      {
+        key: 'fields_company',
+        label: '公司客户字段',
+        desc: '维护 06 公司客户预设字段、自定义扩展字段、展示隐藏及首次来源/展会标准字典',
+        keywords: '公司 客户 字段 自定义 预设 隐藏 必填 展会 来源 字典',
+        badge: `${adminState.fields.filter((f) => f.entity === 'company').length}`,
+      },
+      {
+        key: 'fields_lead',
+        label: '线索库字段',
+        desc: '维护 05 线索库个人主档预设字段、自定义字段、展示隐藏、删除与表单预览',
+        keywords: '线索 字段 自定义 预设 隐藏 删除',
+        badge: `${adminState.fields.filter((f) => f.entity === 'lead').length}`,
+      },
+      {
+        key: 'recycle_rules',
+        label: '客户与线索回收规则',
+        desc: '自定义超期未联系移除规则：线索移除回总线索库、客户移除回公海及豁免保护',
+        keywords: '客户规则 回收 移除 公海 总线索库 豁免 早会',
+      },
+      {
+        key: 'blacklist_manage',
+        label: '黑名单设置',
+        desc: '独立放置整企黑名单禁联风控策略、禁联域名词库及管理员授权解除限制',
+        keywords: '黑名单 禁联 拉黑 解封 欺诈 域名',
+        badge: `${store.state.companies.filter((c) => c.isBlacklisted).length}`,
+      },
+    ],
   },
   {
-    key: 'audit_sync' as AdminTabKey,
-    label: '审核入口与数据同步',
-    icon: BadgeCheck,
-    badge: `${store.state.companies.filter((c) => c.syncStatus === 'anomaly').length}异常`,
-  },
-  {
-    key: 'logs' as AdminTabKey,
-    label: '平台操作日志',
-    icon: FileClock,
-    badge: `${adminState.auditLogs.length + store.busActivityLog.value.length}`,
+    id: 'grp-sync',
+    title: '外部对接与日志',
+    icon: Link2,
+    items: [
+      {
+        key: 'platform_audit',
+        label: '现有平台审核入口',
+        desc: '同步企业认证三态（提醒补件/客户重交/审核通过）与店铺状态，一键跳转现有审核后台',
+        keywords: '审核 认证 店铺 补件 跳转 后台',
+      },
+      {
+        key: 'platform_sync',
+        label: '平台数据同步监控',
+        desc: '平台账号+企业编号+事件ID幂等去重校验，排查 syncStatus=anomaly 同步异常工单',
+        keywords: '数据同步 幂等 异常 anomaly 冲突',
+        badge: store.state.companies.some((c) => c.syncStatus === 'anomaly') ? '异常' : undefined,
+      },
+      {
+        key: 'operation_logs',
+        label: '平台操作日志',
+        desc: '全平台权限修改、导入导出、指派、规则与黑名单敏感操作审计留痕及报表导出',
+        keywords: '日志 审计 操作记录 留痕 导出',
+      },
+    ],
   },
 ])
 
-const kpiMetrics = computed(() => {
-  const activeAcc = adminState.accounts.filter((a) => a.status === 'active').length
-  const totalAcc = adminState.accounts.length
-  const enabledLlms = adminState.llmModels.filter((m) => m.enabled)
-  const customFieldsCount = adminState.fields.filter((f) => !f.isPreset).length
-  const blacklistedCount = store.state.companies.filter((c) => c.isBlacklisted).length
-  const anomalyCount = store.state.companies.filter((c) => c.syncStatus === 'anomaly').length
-  const pendingAuditCount = store.state.companies.filter(
-    (c) =>
-      !c.isBlacklisted &&
-      (c.verificationStatus === 'rejected_notified' ||
-        c.verificationStatus === 'resubmitted_pending' ||
-        c.storeStatus === 'pending_audit')
-  ).length
+const filteredMenuGroups = computed(() => {
+  const q = menuSearch.value.trim().toLowerCase()
+  if (!q) return menuGroups.value
+  return menuGroups.value
+    .map((grp) => ({
+      ...grp,
+      items: grp.items.filter(
+        (it) =>
+          it.label.toLowerCase().includes(q) ||
+          it.desc.toLowerCase().includes(q) ||
+          it.keywords.toLowerCase().includes(q) ||
+          grp.title.toLowerCase().includes(q)
+      ),
+    }))
+    .filter((grp) => grp.items.length > 0)
+})
 
+const currentActiveMeta = computed(() => {
+  for (const grp of menuGroups.value) {
+    const found = grp.items.find((i) => i.key === activeMenuKey.value)
+    if (found) {
+      return {
+        groupTitle: grp.title,
+        ...found,
+      }
+    }
+  }
   return {
-    activeAcc,
-    totalAcc,
-    enabledLlmCount: enabledLlms.length,
-    enabledLlmNames: enabledLlms.map((m) => m.provider.toUpperCase()).join(' / '),
-    totalFieldsCount: adminState.fields.length,
-    customFieldsCount,
-    blacklistedCount,
-    anomalyCount,
-    pendingAuditCount,
-    totalLogCount: adminState.auditLogs.length + store.busActivityLog.value.length,
+    groupTitle: '组织与权限',
+    key: 'account_manage' as SecondaryMenuKey,
+    label: '账号管理',
+    desc: '管理员工登录账号、岗位角色分配与启停',
   }
 })
 </script>
 
 <template>
-  <div class="admin-module-page">
-    <!-- 标准共享头部组件 CrmPageHeader -->
-    <CrmPageHeader
-      code="07"
-      title="平台管理"
-      subtitle="管理部门架构与员工账号启停、按账号定制 01~07 模块细粒度权限、配置 DeepSeek/ChatGPT/Gemini 多模型与脱敏边界、维护线索/客户字段字典、超期移除规则及黑名单独立风控与全局审计日志。"
-    >
-      <template #badges>
-        <span class="crm-badge crm-badge-brand">负责人：刘刚 · 总经理</span>
-        <span
-          class="crm-badge"
-          :class="isCurrentUserAdmin() ? 'crm-badge-teal' : 'crm-badge-warning'"
+  <div class="admin-three-col-workspace">
+    <!-- ==================== 中间栏（第二栏）：二级类目垂直菜单树 ==================== -->
+    <aside class="admin-second-sidebar" :class="{ collapsed: secondColCollapsed }">
+      <div class="sec-sidebar-top">
+        <strong v-if="!secondColCollapsed" class="sec-sidebar-title">平台管理</strong>
+        <button
+          type="button"
+          class="collapse-sec-btn"
+          :title="secondColCollapsed ? '展开二级菜单栏' : '收起二级菜单栏'"
+          @click="secondColCollapsed = !secondColCollapsed"
         >
-          <Crown v-if="isCurrentUserAdmin()" :size="12" />
-          当前视角：{{ store.currentUser.value.name }}（{{
-            isCurrentUserAdmin() ? '系统最高权限' : `${store.currentUser.value.roleLabel} · 部分高敏操作受限`
-          }}）
-        </span>
-      </template>
+          <ChevronsRight v-if="secondColCollapsed" :size="16" />
+          <ChevronsLeft v-else :size="16" />
+        </button>
+      </div>
 
-      <template #actions>
+      <!-- 页内菜单搜索框（对齐参考图「请搜索该页菜单」） -->
+      <div v-if="!secondColCollapsed" class="sec-menu-search">
+        <input
+          v-model="menuSearch"
+          type="text"
+          placeholder="请搜索该页菜单"
+          aria-label="搜索平台管理二级菜单"
+        />
         <button
-          v-if="store.currentUser.value.id !== 'staff-liu'"
-          class="crm-btn crm-btn-soft"
-          @click="store.switchCurrentUser('staff-liu')"
+          v-if="menuSearch"
+          type="button"
+          class="clear-menu-search"
+          @click="menuSearch = ''"
         >
-          <Crown :size="14" />
-          切换刘刚（总经理）最高权限视角
+          <X :size="13" />
         </button>
-        <button
-          class="crm-btn crm-btn-outline"
-          @click="showMeetingNotes = !showMeetingNotes"
-        >
-          <Info :size="14" />
-          {{ showMeetingNotes ? '收起会议手写拍板' : '会议手写拍板核对' }}
-        </button>
-        <button
-          class="crm-btn crm-btn-outline"
-          title="恢复 07 平台管理默认配置数据"
-          @click="resetAdminConfigToDefault"
-        >
-          <RotateCcw :size="14" />
-          重置配置基线
-        </button>
-      </template>
-    </CrmPageHeader>
+        <Search v-else :size="14" class="menu-search-icon" />
+      </div>
 
-    <!-- 可展开：线下会议手写批注落地核对面板 -->
-    <section v-if="showMeetingNotes" class="crm-card handwritten-banner">
-      <div class="hb-title">📌 线下分工会议手写最新拍板落地清单（07 平台管理 · 刘刚）</div>
-      <ul>
-        <li v-for="(note, idx) in moduleMeta.handwrittenNotes" :key="idx">
-          {{ note }}
-        </li>
-      </ul>
+      <!-- 分组可折叠的二级类目列表 -->
+      <nav v-if="!secondColCollapsed" class="sec-menu-tree" aria-label="平台管理二级类目">
+        <template v-if="filteredMenuGroups.length">
+          <div v-for="grp in filteredMenuGroups" :key="grp.id" class="menu-cat-block">
+            <button
+              type="button"
+              class="menu-cat-header"
+              :aria-expanded="Boolean(expandedGroups[grp.id] || menuSearch.trim())"
+              @click="toggleGroup(grp.id)"
+            >
+              <component :is="grp.icon" :size="14" class="cat-icon" />
+              <span>{{ grp.title }}</span>
+              <ChevronDown
+                :size="14"
+                class="cat-arrow"
+                :class="{ folded: !expandedGroups[grp.id] && !menuSearch.trim() }"
+              />
+            </button>
+
+            <div
+              v-show="expandedGroups[grp.id] || Boolean(menuSearch.trim())"
+              class="menu-sub-list"
+            >
+              <button
+                v-for="item in grp.items"
+                :key="item.key"
+                type="button"
+                class="menu-sub-item"
+                :class="{ active: activeMenuKey === item.key }"
+                @click="activeMenuKey = item.key"
+              >
+                <span class="sub-item-label">{{ item.label }}</span>
+                <em
+                  v-if="item.badge"
+                  class="sub-item-badge tabular-nums"
+                  :class="{ danger: item.key === 'blacklist_manage' || item.badge === '异常' }"
+                >
+                  {{ item.badge }}
+                </em>
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <div v-else class="menu-empty-hint">
+          未匹配到相关菜单项
+        </div>
+      </nav>
+
+      <!-- 二级栏收缩态：紧凑分组图标快捷条 -->
+      <nav v-else class="sec-collapsed-icons">
+        <button
+          v-for="grp in menuGroups"
+          :key="grp.id"
+          type="button"
+          class="collapsed-grp-btn"
+          :class="{ active: grp.items.some((i) => i.key === activeMenuKey) }"
+          :title="`${grp.title}（点击展开菜单）`"
+          @click="
+            secondColCollapsed = false;
+            expandedGroups[grp.id] = true;
+            activeMenuKey = grp.items[0].key
+          "
+        >
+          <component :is="grp.icon" :size="17" />
+        </button>
+      </nav>
+    </aside>
+
+    <!-- ==================== 右侧栏（第三栏）：当前二级类目的专属内容区 ==================== -->
+    <section class="admin-third-content">
+      <div class="content-sheet crm-card">
+        <!-- 右侧内容面板顶栏（对齐参考图：清晰二级类目标题 + 底部分割线 + 右侧轻量工具按钮） -->
+        <header class="sheet-header">
+          <div class="sh-left">
+            <div class="sh-title-line">
+              <h2>{{ currentActiveMeta.label }}</h2>
+              <span class="sh-breadcrumb">{{ currentActiveMeta.groupTitle }}</span>
+            </div>
+            <p class="sh-desc">{{ currentActiveMeta.desc }}</p>
+          </div>
+
+          <div class="sh-right">
+            <span
+              class="crm-badge"
+              :class="isCurrentUserAdmin() ? 'crm-badge-teal' : 'crm-badge-warning'"
+            >
+              <Crown v-if="isCurrentUserAdmin()" :size="12" />
+              视角：{{ store.currentUser.value.name }}（{{
+                isCurrentUserAdmin() ? '最高权限' : store.currentUser.value.roleLabel
+              }}）
+            </span>
+
+            <button
+              v-if="store.currentUser.value.id !== 'staff-liu'"
+              class="crm-btn crm-btn-soft crm-btn-sm"
+              @click="store.switchCurrentUser('staff-liu')"
+            >
+              <Crown :size="13" />
+              切回刘刚最高权限
+            </button>
+
+            <button
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="showMeetingNotes = !showMeetingNotes"
+            >
+              <Info :size="13" />
+              {{ showMeetingNotes ? '收起会议拍板' : '会议手写拍板' }}
+            </button>
+
+            <button
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              title="将 07 平台管理恢复为初始演示配置"
+              @click="resetAdminConfigToDefault"
+            >
+              <RotateCcw :size="13" />
+              重置配置
+            </button>
+          </div>
+        </header>
+
+        <!-- 可按需展开的会议手写批注核对条 -->
+        <div v-if="showMeetingNotes" class="handwritten-strip">
+          <strong>📌 线下会议手写最新拍板落地核对（负责人：刘刚 · 总经理）：</strong>
+          <ul>
+            <li v-for="(note, idx) in moduleMeta.handwrittenNotes" :key="idx">
+              {{ note }}
+            </li>
+          </ul>
+        </div>
+
+        <!-- 每个二级类目对应的独立业务工作台内容 -->
+        <div class="sheet-body">
+          <OrgAccountsTab v-if="activeMenuKey === 'dept_manage'" mode="departments" />
+          <OrgAccountsTab v-else-if="activeMenuKey === 'account_manage'" mode="accounts" />
+          <PermissionsTab v-else-if="activeMenuKey === 'perm_manage'" />
+          <AiServiceTab v-else-if="activeMenuKey === 'ai_models'" mode="models_and_boundary" />
+          <AiServiceTab v-else-if="activeMenuKey === 'ai_prompts'" mode="prompts" />
+          <FieldSettingsTab v-else-if="activeMenuKey === 'fields_company'" entity="company" />
+          <FieldSettingsTab v-else-if="activeMenuKey === 'fields_lead'" entity="lead" />
+          <CustomerRulesTab v-else-if="activeMenuKey === 'recycle_rules'" mode="recycle_rules" />
+          <CustomerRulesTab v-else-if="activeMenuKey === 'blacklist_manage'" mode="blacklist_center" />
+          <AuditSyncTab v-else-if="activeMenuKey === 'platform_audit'" mode="audit_entry" />
+          <AuditSyncTab v-else-if="activeMenuKey === 'platform_sync'" mode="data_sync" />
+          <OperationLogsTab v-else-if="activeMenuKey === 'operation_logs'" />
+          <CrmEmptyState v-else title="请选择左侧二级菜单项" />
+        </div>
+      </div>
     </section>
-
-    <!-- 标准共享指标卡组件 CrmStatCard（点击直达对应子页签） -->
-    <section class="admin-kpi-grid">
-      <CrmStatCard
-        label="在编启用账号 / 部门组别"
-        :value="`${kpiMetrics.activeAcc} / ${kpiMetrics.totalAcc}`"
-        unit="人"
-        :hint="`${adminState.departments.length} 个部门业务组 · 支持部门管理与员工账号启停维护`"
-        tone="default"
-        clickable
-        :active="activeTab === 'org' || activeTab === 'permissions'"
-        @click="activeTab = 'org'"
-      />
-
-      <CrmStatCard
-        label="已启用 AI 大模型网关"
-        :value="kpiMetrics.enabledLlmCount"
-        unit="个模型"
-        :hint="`在线：${kpiMetrics.enabledLlmNames || '暂无'} · 外部传输脱敏红线已开启`"
-        tone="brand"
-        clickable
-        :active="activeTab === 'ai'"
-        @click="activeTab = 'ai'"
-      />
-
-      <CrmStatCard
-        label="主档字段字典 / 黑名单风控"
-        :value="`${kpiMetrics.totalFieldsCount} 项`"
-        :unit="`含自定义 ${kpiMetrics.customFieldsCount} 项`"
-        :hint="`整企黑名单独立管控 ${kpiMetrics.blacklistedCount} 家 · 线索回总库/客户回公海`"
-        tone="danger"
-        clickable
-        :active="activeTab === 'fields' || activeTab === 'rules'"
-        @click="activeTab = 'rules'"
-      />
-
-      <CrmStatCard
-        label="现有平台审核联动 & 审计日志"
-        :value="kpiMetrics.totalLogCount"
-        unit="条审计记录"
-        :hint="`待补件/待审企业 ${kpiMetrics.pendingAuditCount} 家 · 同步异常保护 ${kpiMetrics.anomalyCount} 家`"
-        tone="teal"
-        clickable
-        :active="activeTab === 'audit_sync' || activeTab === 'logs'"
-        @click="activeTab = 'logs'"
-      />
-    </section>
-
-    <!-- 二级功能模块切换导航 -->
-    <nav class="crm-card admin-subnav" aria-label="平台管理二级导航">
-      <button
-        v-for="tab in navTabs"
-        :key="tab.key"
-        type="button"
-        class="subnav-tab"
-        :class="{ active: activeTab === tab.key }"
-        @click="activeTab = tab.key"
-      >
-        <component :is="tab.icon" :size="15" />
-        <span>{{ tab.label }}</span>
-        <em class="tab-count tabular-nums">{{ tab.badge }}</em>
-      </button>
-    </nav>
-
-    <!-- 二级工作区主体 -->
-    <main class="admin-tab-stage">
-      <OrgAccountsTab v-if="activeTab === 'org'" />
-      <PermissionsTab v-else-if="activeTab === 'permissions'" />
-      <AiServiceTab v-else-if="activeTab === 'ai'" />
-      <FieldSettingsTab v-else-if="activeTab === 'fields'" />
-      <CustomerRulesTab v-else-if="activeTab === 'rules'" />
-      <AuditSyncTab v-else-if="activeTab === 'audit_sync'" />
-      <OperationLogsTab v-else-if="activeTab === 'logs'" />
-    </main>
   </div>
 </template>
 
 <style scoped>
-.admin-module-page {
+/* 抵消外层 shell-main 默认内边距，使中间二级菜单栏与最左侧一级模块栏无缝紧贴形成标准三栏 */
+.admin-three-col-workspace {
+  margin: -22px calc(-1 * var(--crm-gutter)) -32px;
+  min-height: calc(100vh - var(--crm-topbar-h));
   display: flex;
-  flex-direction: column;
-  gap: 16px;
+  align-items: stretch;
   min-width: 0;
+  background: var(--crm-bg-canvas);
 }
 
-.handwritten-banner {
-  padding: 14px 18px;
-  background: #fffaf3;
-  border-color: var(--crm-brand-border);
-}
-
-.hb-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--crm-brand-active);
-  margin-bottom: 8px;
-}
-
-.handwritten-banner ul {
-  margin: 0;
-  padding-left: 18px;
+/* ==================== 第二栏：二级类目垂直树 ==================== */
+.admin-second-sidebar {
+  width: 218px;
+  flex-shrink: 0;
+  background: #ffffff;
+  border-right: 1px solid var(--crm-border);
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
-  color: var(--crm-text);
-  line-height: 1.6;
+  position: sticky;
+  top: var(--crm-topbar-h);
+  height: calc(100vh - var(--crm-topbar-h));
+  overflow-y: auto;
+  transition: width 0.18s ease;
 }
 
-.admin-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+.admin-second-sidebar.collapsed {
+  width: 50px;
 }
 
-.admin-subnav {
-  padding: 6px;
+.sec-sidebar-top {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 16px 14px 10px 18px;
+  min-height: 52px;
 }
 
-.subnav-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 38px;
-  padding: 0 13px;
-  border-radius: 9px;
-  border: 1px solid transparent;
+.admin-second-sidebar.collapsed .sec-sidebar-top {
+  justify-content: center;
+  padding: 14px 6px;
+}
+
+.sec-sidebar-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--crm-ink);
+  letter-spacing: 0.01em;
+}
+
+.collapse-sec-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 0;
   background: transparent;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--crm-text-secondary);
-  transition: all 0.15s;
+  color: var(--crm-text-muted);
+  display: grid;
+  place-items: center;
+  transition: background-color 0.15s, color 0.15s;
 }
 
-.subnav-tab:hover {
+.collapse-sec-btn:hover {
+  background: var(--crm-bg-hover);
+  color: var(--crm-ink);
+}
+
+.sec-menu-search {
+  position: relative;
+  margin: 2px 14px 12px;
+}
+
+.sec-menu-search input {
+  width: 100%;
+  height: 32px;
+  padding: 0 28px 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--crm-border-strong);
+  background: var(--crm-bg-subtle);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.sec-menu-search input:focus {
+  background: #fff;
+  border-color: var(--crm-brand);
+}
+
+.menu-search-icon,
+.clear-menu-search {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--crm-text-subtle);
+}
+
+.clear-menu-search {
+  border: 0;
+  background: none;
+  padding: 2px;
+  display: grid;
+  place-items: center;
+}
+
+.sec-menu-tree {
+  flex: 1;
+  padding: 0 10px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.menu-cat-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-cat-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--crm-text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.menu-cat-header:hover {
   background: var(--crm-bg-subtle);
   color: var(--crm-ink);
 }
 
-.subnav-tab.active {
+.cat-icon {
+  color: var(--crm-text-muted);
+  flex-shrink: 0;
+}
+
+.cat-arrow {
+  margin-left: auto;
+  color: var(--crm-text-subtle);
+  transition: transform 0.18s ease;
+}
+
+.cat-arrow.folded {
+  transform: rotate(-90deg);
+}
+
+.menu-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-sub-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px 0 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--crm-text);
+  font-size: 13px;
+  text-align: left;
+  transition: background-color 0.14s, color 0.14s;
+}
+
+.menu-sub-item:hover {
+  background: var(--crm-bg-subtle);
+  color: var(--crm-ink);
+}
+
+.menu-sub-item.active {
   background: var(--crm-brand-soft);
-  border-color: var(--crm-brand-border);
   color: var(--crm-brand-active);
   font-weight: 600;
 }
 
-.tab-count {
+.sub-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub-item-badge {
   font-style: normal;
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 99px;
   background: var(--crm-bg-hover);
+  color: var(--crm-text-muted);
+}
+
+.menu-sub-item.active .sub-item-badge {
+  background: #fde4cf;
+  color: var(--crm-brand-active);
+}
+
+.sub-item-badge.danger {
+  background: var(--crm-danger-soft);
+  color: var(--crm-danger);
+}
+
+.menu-empty-hint {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.sec-collapsed-icons {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.collapsed-grp-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
   color: var(--crm-text-secondary);
+  display: grid;
+  place-items: center;
 }
 
-.subnav-tab.active .tab-count {
-  background: var(--crm-brand);
-  color: #fff;
+.collapsed-grp-btn:hover {
+  background: var(--crm-bg-hover);
 }
 
-.admin-tab-stage {
+.collapsed-grp-btn.active {
+  background: var(--crm-brand-soft);
+  color: var(--crm-brand);
+}
+
+/* ==================== 第三栏：右侧二级类目内容工作台 ==================== */
+.admin-third-content {
+  flex: 1;
+  min-width: 0;
+  padding: 18px 22px 28px;
+  display: flex;
+  flex-direction: column;
+}
+
+.content-sheet {
+  flex: 1;
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
-@media (max-width: 1180px) {
-  .admin-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 18px 24px 15px;
+  border-bottom: 1px solid var(--crm-divider);
+}
+
+.sh-title-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sh-title-line h2 {
+  font-size: 16.5px;
+  font-weight: 650;
+  color: var(--crm-ink);
+}
+
+.sh-breadcrumb {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--crm-bg-subtle);
+  border: 1px solid var(--crm-border);
+  color: var(--crm-text-muted);
+}
+
+.sh-desc {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--crm-text-muted);
+}
+
+.sh-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.handwritten-strip {
+  margin: 14px 24px 0;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: #fffaf3;
+  border: 1px solid var(--crm-brand-border);
+  font-size: 12.5px;
+  color: var(--crm-text);
+}
+
+.handwritten-strip strong {
+  color: var(--crm-brand-active);
+}
+
+.handwritten-strip ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.55;
+}
+
+.sheet-body {
+  padding: 18px 24px 24px;
+  min-width: 0;
+}
+
+/* 让右侧单页卡片自然融入白色主面板，消除双层重边框 */
+.sheet-body :deep(.section-card),
+.sheet-body :deep(.logs-card),
+.sheet-body :deep(.fields-main-card) {
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+@media (min-width: 1191px) and (max-height: 820px) {
+  .admin-three-col-workspace {
+    margin-block: -18px -20px;
   }
 }
 
-@media (max-width: 680px) {
-  .admin-kpi-grid {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 760px) {
+  .admin-three-col-workspace {
+    margin: -12px;
+    flex-direction: column;
+  }
+  .admin-second-sidebar,
+  .admin-second-sidebar.collapsed {
+    position: static;
+    width: 100%;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--crm-border);
+  }
+  .admin-third-content {
+    padding: 12px;
+  }
+  .sheet-header,
+  .sheet-body {
+    padding-inline: 14px;
   }
 }
 </style>

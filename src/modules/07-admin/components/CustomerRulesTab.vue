@@ -17,11 +17,21 @@ import type { CompanyAccount, SharedLeadSummary } from '../../../shared/types'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import { useAdminState } from '../useAdminState'
 
+const props = defineProps<{
+  mode?: 'recycle_rules' | 'blacklist_center'
+}>()
+
 const store = useCrmStore()
 const { adminState, appendAuditLog, isCurrentUserAdmin } = useAdminState()
 
-// 单独放置黑名单设置：在客户规则模块内划分独立清晰的双分区切换（也支持外部直达黑名单区）
-const subZone = ref<'recycle_rules' | 'blacklist_center'>('recycle_rules')
+// 支持由中间二级菜单分别独立打开「客户与线索回收规则」与「黑名单设置」
+const internalZone = ref<'recycle_rules' | 'blacklist_center'>('recycle_rules')
+const subZone = computed({
+  get: () => props.mode || internalZone.value,
+  set: (v) => {
+    internalZone.value = v
+  },
+})
 
 function daysSinceDateStr(dateStr: string | null): number | null {
   if (!dateStr) return null
@@ -360,8 +370,8 @@ function confirmLiftBlacklist() {
 
 <template>
   <div class="rules-tab-wrap">
-    <!-- 顶部双专区独立切换栏（落实“另外新增黑名单设置，单独放置”） -->
-    <div class="zone-switcher crm-card">
+    <!-- 顶部双专区独立切换栏（仅在未由中间二级菜单直接指定 mode 时展示） -->
+    <div v-if="!props.mode" class="zone-switcher crm-card">
       <button
         type="button"
         class="zone-btn"

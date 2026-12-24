@@ -14,6 +14,10 @@ import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/cr
 import type { PlatformSyncTicket } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
 
+const props = defineProps<{
+  mode?: 'audit_entry' | 'data_sync'
+}>()
+
 const store = useCrmStore()
 const { adminState, appendAuditLog } = useAdminState()
 
@@ -174,7 +178,7 @@ function resolveSyncAnomalyTicket(ticket: PlatformSyncTicket) {
 <template>
   <div class="audit-sync-wrap">
     <!-- 模块 1：会议手写拍板 1 —— 现有平台审核联动入口 & 企业认证三态独立记录 -->
-    <section class="crm-card block-card">
+    <section v-if="!props.mode || props.mode === 'audit_entry'" class="crm-card block-card">
       <div class="sec-head">
         <div>
           <div class="title-with-tag">
@@ -326,7 +330,7 @@ function resolveSyncAnomalyTicket(ticket: PlatformSyncTicket) {
     </section>
 
     <!-- 模块 2：平台数据同步（身份匹配幂等去重 & syncStatus = anomaly 异常工单） -->
-    <section class="crm-card block-card">
+    <section v-if="!props.mode || props.mode === 'data_sync'" class="crm-card block-card">
       <div class="sec-head">
         <div>
           <h3>
