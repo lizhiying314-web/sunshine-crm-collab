@@ -134,41 +134,22 @@ function createInitialAdminState() {
       id: 'dept-1',
       deptCode: 'DEPT-01',
       deptName: '平台总经办',
-      groupName: '系统管理与经营决策组',
-      leaderName: '刘刚',
-      parentDept: '正阳信息总部',
+      leaderNames: ['刘刚'],
       status: 'active',
-      description: '拥有全平台最高管理权限、规则配置、部门架构管理与黑名单解封权限',
     },
     {
       id: 'dept-2',
       deptCode: 'DEPT-02',
       deptName: '国际业务一部',
-      groupName: '北美与欧洲大客户组 (A组)',
-      leaderName: '黄家宝',
-      parentDept: '平台总经办',
+      leaderNames: ['黄家宝', '李志颖'],
       status: 'active',
-      description: '负责欧美废金属/再生塑料采购商与供应商开发、会员续签及客群转化',
     },
     {
       id: 'dept-3',
       deptCode: 'DEPT-03',
-      deptName: '国际业务一部',
-      groupName: '新兴市场与展会转化组 (B组)',
-      leaderName: '李志颖',
-      parentDept: '平台总经办',
-      status: 'active',
-      description: '负责中东、拉美、东南亚展会线索清洗、查重归并与体验会员激活',
-    },
-    {
-      id: 'dept-4',
-      deptCode: 'DEPT-04',
       deptName: '风控审核组',
-      groupName: '平台资质与店铺合规组',
-      leaderName: '平台审核岗',
-      parentDept: '平台总经办',
+      leaderNames: ['平台审核岗'],
       status: 'active',
-      description: '对接现有 SUNSHINE 后台审核企业认证与店铺视频，CRM 内仅阅审批禁止认领',
     },
   ]
 
@@ -895,6 +876,44 @@ function createInitialAdminState() {
   }
 }
 
+function normalizePersistedDepartments(rawList: unknown[]): DepartmentGroup[] {
+  const byName = new Map<string, DepartmentGroup>()
+  rawList.forEach((raw, idx) => {
+    if (!raw || typeof raw !== 'object') return
+    const item = raw as Record<string, unknown>
+    const deptName = typeof item.deptName === 'string' ? item.deptName.trim() : ''
+    if (!deptName) return
+    const rawLeaders = Array.isArray(item.leaderNames)
+      ? item.leaderNames
+      : typeof item.leaderName === 'string'
+        ? [item.leaderName]
+        : []
+    const leaders = rawLeaders
+      .filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
+      .map((x) => x.trim())
+    const existing = byName.get(deptName)
+    if (existing) {
+      leaders.forEach((name) => {
+        if (!existing.leaderNames.includes(name)) existing.leaderNames.push(name)
+      })
+      if (item.status === 'active') existing.status = 'active'
+      return
+    }
+    const code =
+      typeof item.deptCode === 'string' && item.deptCode.trim()
+        ? item.deptCode.trim()
+        : `DEPT-${String(byName.size + 1).padStart(2, '0')}`
+    byName.set(deptName, {
+      id: typeof item.id === 'string' && item.id ? item.id : `dept-${idx + 1}`,
+      deptCode: code,
+      deptName,
+      leaderNames: Array.from(new Set(leaders)),
+      status: item.status === 'disabled' ? 'disabled' : 'active',
+    })
+  })
+  return Array.from(byName.values())
+}
+
 function loadPersistedAdminState() {
   if (typeof window === 'undefined') return null
   try {
@@ -904,10 +923,11 @@ function loadPersistedAdminState() {
     if (!parsed || typeof parsed !== 'object') return null
 
     const defaults = createInitialAdminState()
+    const normalizedDepts = Array.isArray(parsed.departments)
+      ? normalizePersistedDepartments(parsed.departments)
+      : []
     return {
-      departments: Array.isArray(parsed.departments) && parsed.departments.length
-        ? parsed.departments
-        : defaults.departments,
+      departments: normalizedDepts.length ? normalizedDepts : defaults.departments,
       accounts: Array.isArray(parsed.accounts) && parsed.accounts.length
         ? parsed.accounts
         : defaults.accounts,

@@ -105,8 +105,8 @@ const allGroups = computed<MenuCategoryGroup[]>(() => [
       {
         key: 'dept_manage',
         label: '部门管理',
-        desc: '管理一级部门、下属业务组别、部门负责人与职责架构',
-        keywords: '部门 业务组 组织 组长 架构',
+        desc: '管理一级部门的创建、修改与删除，支持设置多名部门负责人并按人数点开查看账号',
+        keywords: '部门 一级部门 编号 负责人 人数 账号',
         badge: `${adminState.departments.length}`,
       },
       {

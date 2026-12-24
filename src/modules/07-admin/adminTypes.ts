@@ -6,11 +6,8 @@ export interface DepartmentGroup {
   id: string
   deptCode: string
   deptName: string
-  groupName: string
-  leaderName: string
-  parentDept: string
+  leaderNames: string[]
   status: 'active' | 'disabled'
-  description: string
 }
 
 export interface AdminAccountItem {

@@ -398,7 +398,7 @@ function saveAccountPermissions() {
               <span v-else class="role-mini">{{ acc.roleLabel }}</span>
             </div>
             <div class="asi-sub">
-              <span>{{ acc.groupName }}</span>
+              <span>{{ acc.department }}</span>
             </div>
           </button>
         </div>

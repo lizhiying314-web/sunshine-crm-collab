@@ -45,26 +45,24 @@ const subView = computed({
   },
 })
 
-// ================= 部门统计与部门管理 =================
+// ================= 一级部门统计与部门管理 =================
 const deptKeyword = ref('')
+const viewingMembersDeptId = ref<string | null>(null)
 
-function getDeptStats(dept: DepartmentGroup) {
-  const members = adminState.accounts.filter(
-    (a) => a.groupName === dept.groupName || (a.department === dept.deptName && adminState.departments.filter((d) => d.deptName === dept.deptName).length === 1)
-  )
-  const memberNames = new Set(members.map((m) => m.name))
-  const companyCount = store.state.companies.filter(
-    (c) => c.ownerName && memberNames.has(c.ownerName)
-  ).length
-  const leadCount = store.state.leads.filter(
-    (l) => l.ownerName && memberNames.has(l.ownerName)
-  ).length
-  return {
-    memberCount: members.length,
-    memberNames: members.map((m) => m.name),
-    companyCount,
-    leadCount,
-  }
+function getDeptMembers(dept: DepartmentGroup): AdminAccountItem[] {
+  return adminState.accounts.filter((a) => a.department === dept.deptName)
+}
+
+const viewingMembersDept = computed(
+  () => adminState.departments.find((d) => d.id === viewingMembersDeptId.value) || null
+)
+
+const viewingDeptAccounts = computed(() =>
+  viewingMembersDept.value ? getDeptMembers(viewingMembersDept.value) : []
+)
+
+function openDeptMembersModal(dept: DepartmentGroup) {
+  viewingMembersDeptId.value = dept.id
 }
 
 const filteredDepartments = computed(() => {
@@ -72,79 +70,105 @@ const filteredDepartments = computed(() => {
   if (!q) return adminState.departments
   return adminState.departments.filter(
     (d) =>
-      d.deptName.toLowerCase().includes(q) ||
-      d.groupName.toLowerCase().includes(q) ||
       d.deptCode.toLowerCase().includes(q) ||
-      d.leaderName.toLowerCase().includes(q)
+      d.deptName.toLowerCase().includes(q) ||
+      d.leaderNames.some((leader) => leader.toLowerCase().includes(q))
   )
 })
+
+function getNextDeptCode(): string {
+  const maxDeptSeq = adminState.departments.reduce((max, d) => {
+    const m = d.deptCode.match(/(\d+)$/)
+    return m ? Math.max(max, Number(m[1])) : max
+  }, 0)
+  return `DEPT-${String(maxDeptSeq + 1).padStart(2, '0')}`
+}
 
 const showDeptModal = ref(false)
 const editingDeptId = ref<string | null>(null)
 const deptForm = reactive({
+  deptCode: '',
   deptName: '',
-  groupName: '',
-  parentDept: '平台总经办',
-  leaderName: '黄家宝',
+  leaderNames: [] as string[],
   status: 'active' as 'active' | 'disabled',
-  description: '',
 })
 
+function toggleDeptLeader(staffName: string) {
+  const idx = deptForm.leaderNames.indexOf(staffName)
+  if (idx >= 0) {
+    deptForm.leaderNames.splice(idx, 1)
+  } else {
+    deptForm.leaderNames.push(staffName)
+  }
+}
+
 function openCreateDeptModal() {
-  if (!requireAdminAction('新增组织部门')) return
+  if (!requireAdminAction('新增一级部门')) return
   editingDeptId.value = null
-  deptForm.deptName = '国际业务二部'
-  deptForm.groupName = '亚太再生塑料组 (C组)'
-  deptForm.parentDept = '平台总经办'
-  deptForm.leaderName = '黄家宝'
+  deptForm.deptCode = getNextDeptCode()
+  deptForm.deptName = ''
+  deptForm.leaderNames = []
   deptForm.status = 'active'
-  deptForm.description = '负责东南亚与日韩再生颗粒供需撮合与会员开发'
   showDeptModal.value = true
 }
 
 function openEditDeptModal(dept: DepartmentGroup) {
-  if (!requireAdminAction('编辑组织部门')) return
+  if (!requireAdminAction('修改一级部门')) return
   editingDeptId.value = dept.id
+  deptForm.deptCode = dept.deptCode
   deptForm.deptName = dept.deptName
-  deptForm.groupName = dept.groupName
-  deptForm.parentDept = dept.parentDept || '正阳信息总部'
-  deptForm.leaderName = dept.leaderName
+  deptForm.leaderNames = [...dept.leaderNames]
   deptForm.status = dept.status || 'active'
-  deptForm.description = dept.description
   showDeptModal.value = true
 }
 
 function handleSaveDept() {
-  if (!requireAdminAction('保存组织部门配置')) return
-  if (adminState.departments.some(d => d.id !== editingDeptId.value && d.groupName === deptForm.groupName.trim())) {
-    notifyToast('业务组别名称已存在，请使用不同名称以区分员工归属', 'warning')
+  if (!requireAdminAction('保存一级部门配置')) return
+  const nextCode = deptForm.deptCode.trim()
+  const nextName = deptForm.deptName.trim()
+  if (!nextCode || !nextName) {
+    notifyToast('请完整填写部门编号与一级部门名称', 'warning')
     return
   }
-  if (!deptForm.deptName.trim() || !deptForm.groupName.trim()) {
-    notifyToast('请填写完整的部门名称与业务组别名称', 'warning')
+  if (
+    adminState.departments.some(
+      (d) => d.id !== editingDeptId.value && d.deptCode.toLowerCase() === nextCode.toLowerCase()
+    )
+  ) {
+    notifyToast('部门编号已存在，请使用唯一的部门编号', 'warning')
     return
   }
+  if (adminState.departments.some((d) => d.id !== editingDeptId.value && d.deptName === nextName)) {
+    notifyToast('一级部门名称已存在，请勿重复创建', 'warning')
+    return
+  }
+
+  const leaders = Array.from(new Set(deptForm.leaderNames.map((n) => n.trim()).filter(Boolean)))
+  const leaderSummary = leaders.length ? leaders.join('、') : '暂未指定'
 
   if (editingDeptId.value) {
     const target = adminState.departments.find((d) => d.id === editingDeptId.value)
     if (!target) return
-    const oldGroup = target.groupName
-    const oldDept = target.deptName
-    const before = `${target.deptName} / ${target.groupName}（负责人：${target.leaderName}）`
+    const oldDeptName = target.deptName
+    const before = `${target.deptCode} · ${target.deptName}（负责人：${
+      target.leaderNames.join('、') || '暂未指定'
+    }）`
 
-    target.deptName = deptForm.deptName.trim()
-    target.groupName = deptForm.groupName.trim()
-    target.parentDept = deptForm.parentDept.trim() || '正阳信息总部'
-    target.leaderName = deptForm.leaderName.trim() || '刘刚'
+    target.deptCode = nextCode
+    target.deptName = nextName
+    target.leaderNames = leaders
     target.status = deptForm.status
-    target.description = deptForm.description.trim()
 
-    // 若组名或一级部门名变更，同步级联更新归属该组的员工账号
-    if (oldGroup !== target.groupName || oldDept !== target.deptName) {
+    // 若一级部门名称变更，同步级联更新归属该部门的员工账号与客户部门字段
+    if (oldDeptName !== target.deptName) {
       adminState.accounts.forEach((a) => {
-        if (a.groupName === oldGroup) {
-          a.groupName = target.groupName
+        if (a.department === oldDeptName) {
           a.department = target.deptName
+        }
+      })
+      store.state.companies.forEach((c) => {
+        if (c.department === oldDeptName) {
+          c.department = target.deptName
         }
       })
     }
@@ -152,65 +176,57 @@ function handleSaveDept() {
     appendAuditLog({
       actionCategory: '部门与账号管理',
       riskLevel: 'normal',
-      targetLabel: `${target.deptName} · ${target.groupName}`,
-      summary: `编辑部门与业务组信息，指定负责人：${target.leaderName}`,
+      targetLabel: `${target.deptCode} · ${target.deptName}`,
+      summary: `修改一级部门信息，部门负责人：${leaderSummary}`,
       beforeSnapshot: before,
-      afterSnapshot: `${target.deptName} / ${target.groupName}（负责人：${target.leaderName}）`,
+      afterSnapshot: `${target.deptCode} · ${target.deptName}（负责人：${leaderSummary}）`,
     })
-    notifyToast(`已更新部门组别「${target.deptName} · ${target.groupName}」`)
+    notifyToast(`已更新一级部门「${target.deptCode} · ${target.deptName}」`)
   } else {
-    const maxDeptSeq = adminState.departments.reduce((max, d) => {
-      const m = d.deptCode.match(/(\d+)$/)
-      return m ? Math.max(max, Number(m[1])) : max
-    }, 0)
-    const nextCode = `DEPT-${String(maxDeptSeq + 1).padStart(2, '0')}`
     const created: DepartmentGroup = {
       id: `dept-${Date.now()}`,
       deptCode: nextCode,
-      deptName: deptForm.deptName.trim(),
-      groupName: deptForm.groupName.trim(),
-      parentDept: deptForm.parentDept.trim() || '平台总经办',
-      leaderName: deptForm.leaderName.trim() || '刘刚',
+      deptName: nextName,
+      leaderNames: leaders,
       status: deptForm.status,
-      description: deptForm.description.trim() || '新建业务组织单元',
     }
     adminState.departments.push(created)
 
     appendAuditLog({
       actionCategory: '部门与账号管理',
       riskLevel: 'normal',
-      targetLabel: `${created.deptName} / ${created.groupName}`,
-      summary: `新增部门与业务组别（编号 ${created.deptCode}），负责人：${created.leaderName}`,
+      targetLabel: `${created.deptCode} · ${created.deptName}`,
+      summary: `新增一级部门（编号 ${created.deptCode}），部门负责人：${leaderSummary}`,
     })
     store.pushBusEvent(
       '07 平台管理',
       '02 数据看板 / 06 公司客户',
       store.currentUser.value.name,
-      `新增部门组别「${created.deptName} · ${created.groupName}」`
+      `新增一级部门「${created.deptCode} · ${created.deptName}」`
     )
-    notifyToast(`已新增部门组别：${created.deptName} · ${created.groupName}`)
+    notifyToast(`已新增一级部门：${created.deptCode} · ${created.deptName}`)
   }
 
   showDeptModal.value = false
 }
 
 function toggleDeptStatus(dept: DepartmentGroup) {
-  if (!requireAdminAction('启停组织部门')) return
+  if (!requireAdminAction('启停一级部门')) return
   dept.status = dept.status === 'active' ? 'disabled' : 'active'
   appendAuditLog({
     actionCategory: '部门与账号管理',
-    targetLabel: `${dept.deptName} · ${dept.groupName}`,
-    summary: `${dept.status === 'active' ? '启用' : '停用'}部门组别「${dept.groupName}」`,
+    targetLabel: `${dept.deptCode} · ${dept.deptName}`,
+    summary: `${dept.status === 'active' ? '启用' : '停用'}一级部门「${dept.deptName}」`,
   })
-  notifyToast(`部门组别「${dept.groupName}」已${dept.status === 'active' ? '启用' : '停用'}`)
+  notifyToast(`一级部门「${dept.deptName}」已${dept.status === 'active' ? '启用' : '停用'}`)
 }
 
 function deleteDepartment(dept: DepartmentGroup) {
-  if (!requireAdminAction('删除组织部门')) return
-  const memberCount = getDeptStats(dept).memberCount
+  if (!requireAdminAction('删除一级部门')) return
+  const memberCount = getDeptMembers(dept).length
   if (memberCount > 0) {
     notifyToast(
-      `无法直接删除：组别「${dept.groupName}」下仍有 ${memberCount} 名员工账号，请先在账号管理中调整其归属部门！`,
+      `无法直接删除：一级部门「${dept.deptName}」下仍有 ${memberCount} 个员工账号，请先在账号管理中调整其归属部门！`,
       'warning'
     )
     return
@@ -219,10 +235,10 @@ function deleteDepartment(dept: DepartmentGroup) {
   appendAuditLog({
     actionCategory: '部门与账号管理',
     riskLevel: 'sensitive',
-    targetLabel: `${dept.deptName} · ${dept.groupName}`,
-    summary: `删除空置部门组别「${dept.deptName} · ${dept.groupName}」`,
+    targetLabel: `${dept.deptCode} · ${dept.deptName}`,
+    summary: `删除空置一级部门「${dept.deptCode} · ${dept.deptName}」`,
   })
-  notifyToast(`已删除部门组别「${dept.groupName}」`, 'info')
+  notifyToast(`已删除一级部门「${dept.deptName}」`, 'info')
 }
 
 // ================= 员工账号管理 =================
@@ -286,9 +302,12 @@ function openCreateAccountModal() {
   accountForm.name = ''
   accountForm.email = ''
   accountForm.phone = ''
-  const firstDept = adminState.departments[1] || adminState.departments[0]
+  const firstDept =
+    adminState.departments.find((d) => d.status !== 'disabled' && d.deptName !== '平台总经办') ||
+    adminState.departments.find((d) => d.status !== 'disabled') ||
+    adminState.departments[0]
   accountForm.department = firstDept?.deptName || '国际业务一部'
-  accountForm.groupName = firstDept?.groupName || '北美与欧洲大客户组 (A组)'
+  accountForm.groupName = ''
   accountForm.role = 'sales'
   accountForm.roleLabel = '业务员'
   accountForm.initialPassword = 'Sun@2026ChangeMe'
@@ -309,13 +328,6 @@ function openEditAccountModal(acc: AdminAccountItem) {
   accountForm.initialPassword = ''
   accountForm.isSuperAdmin = acc.isSuperAdmin
   showAccountModal.value = true
-}
-
-function onGroupSelectChange() {
-  const matchedDept = adminState.departments.find((d) => d.groupName === accountForm.groupName)
-  if (matchedDept) {
-    accountForm.department = matchedDept.deptName
-  }
 }
 
 function syncRoleLabelByRole() {
@@ -385,7 +397,7 @@ function handleSaveAccount() {
         if (s.ownerName === oldName) s.ownerName = newName
       })
       adminState.departments.forEach((d) => {
-        if (d.leaderName === oldName) d.leaderName = newName
+        d.leaderNames = d.leaderNames.map((n) => (n === oldName ? newName : n))
       })
     }
 
@@ -473,7 +485,7 @@ const handoverMode = ref<'transfer' | 'leave'>('transfer')
 const handoverAssets = computed(() => handingOver.value && collectHandover(handingOver.value.name))
 const recipients = computed(() => adminState.accounts.filter(a =>
   a.id !== handingOver.value?.id && a.status === 'active' && a.role !== 'auditor' &&
-  adminState.departments.some(d => d.groupName === a.groupName && d.status !== 'disabled')
+  !adminState.departments.some(d => d.deptName === a.department && d.status === 'disabled')
 ))
 
 function openHandover(acc: AdminAccountItem, leaving = false) {
@@ -559,6 +571,9 @@ function deleteCustomAccount(acc: AdminAccountItem) {
   if (hasAssignments(acc)) return openHandover(acc, true)
   adminState.accounts = adminState.accounts.filter((a) => a.id !== acc.id)
   adminState.permissions = adminState.permissions.filter((p) => p.accountId !== acc.id)
+  adminState.departments.forEach((d) => {
+    d.leaderNames = d.leaderNames.filter((n) => n !== acc.name)
+  })
   appendAuditLog({
     actionCategory: '部门与账号管理',
     riskLevel: 'sensitive',
@@ -624,6 +639,13 @@ useModalEsc([
     return false
   },
   () => {
+    if (viewingMembersDeptId.value) {
+      viewingMembersDeptId.value = null
+      return true
+    }
+    return false
+  },
+  () => {
     if (showDeptModal.value) {
       showDeptModal.value = false
       return true
@@ -659,7 +681,7 @@ useModalEsc([
         <Building2 :size="16" />
         <div>
           <strong>部门管理</strong>
-          <span>一级部门与下属业务组别设置、部门负责人与职责范围维护（共 {{ adminState.departments.length }} 个部门组）</span>
+          <span>管理一级部门创建、修改与删除，配置多负责人并按人数查看账号（共 {{ adminState.departments.length }} 个部门）</span>
         </div>
       </button>
     </div>
@@ -746,7 +768,7 @@ useModalEsc([
 
                 <td>
                   <div class="primary-cell">{{ acc.department }}</div>
-                  <div class="sub-text">{{ acc.groupName }}</div>
+                  <div v-if="acc.groupName" class="sub-text">{{ acc.groupName }}</div>
                 </td>
 
                 <td>
@@ -907,16 +929,16 @@ useModalEsc([
         <div>
           <h3>
             <Building2 :size="17" />
-            部门与业务组架构管理
+            一级部门管理
           </h3>
           <p>
-            新增、编辑或停用公司部门及下属业务小组，指定部门/小组负责人，用于划分数据可见层级与看板统计维度。
+            管理一级部门的创建、修改、启停与删除；支持为部门配置一名或多名部门负责人，点击部门人数可直接查看该部门下的全部员工账号。
           </p>
         </div>
         <div class="head-cta">
           <button class="crm-btn crm-btn-primary" @click="openCreateDeptModal">
             <Plus :size="15" />
-            新增部门 / 业务组
+            新增一级部门
           </button>
         </div>
       </div>
@@ -927,7 +949,7 @@ useModalEsc([
           <input
             v-model="deptKeyword"
             class="crm-input search-input"
-            placeholder="搜索部门编号、一级部门名称、业务组名称或负责人..."
+            placeholder="搜索部门编号、部门名称或部门负责人..."
           />
         </div>
       </div>
@@ -936,12 +958,10 @@ useModalEsc([
         <table class="crm-table">
           <thead>
             <tr>
-              <th>部门编号 / 一级部门</th>
-              <th>下属业务组别名称</th>
-              <th>上级归属</th>
-              <th>部门/组负责人</th>
-              <th>在编人数 & 管辖业务量</th>
-              <th>职责说明</th>
+              <th>部门编号</th>
+              <th>部门名称</th>
+              <th>部门负责人</th>
+              <th>部门人数</th>
               <th>状态</th>
               <th>部门操作</th>
             </tr>
@@ -949,37 +969,36 @@ useModalEsc([
           <tbody>
             <tr v-for="dept in filteredDepartments" :key="dept.id">
               <td>
-                <div class="acc-name-line">
-                  <span class="code-pill tabular-nums">{{ dept.deptCode }}</span>
-                  <strong>{{ dept.deptName }}</strong>
+                <span class="code-pill tabular-nums">{{ dept.deptCode }}</span>
+              </td>
+              <td>
+                <strong class="primary-cell">{{ dept.deptName }}</strong>
+              </td>
+              <td>
+                <div v-if="dept.leaderNames.length" class="leader-badges">
+                  <span
+                    v-for="leader in dept.leaderNames"
+                    :key="leader"
+                    class="crm-badge crm-badge-brand"
+                  >
+                    {{ leader }}
+                  </span>
                 </div>
-              </td>
-              <td>
-                <strong class="primary-cell">{{ dept.groupName }}</strong>
-              </td>
-              <td>
-                <span class="sub-text">{{ dept.parentDept || '正阳信息总部' }}</span>
-              </td>
-              <td>
-                <span class="crm-badge crm-badge-brand">{{ dept.leaderName }}</span>
+                <span v-else class="sub-text">暂未指定</span>
               </td>
               <td class="tabular-nums">
-                <div class="asset-pills">
-                  <span class="asset-chip">
-                    成员 <strong>{{ getDeptStats(dept).memberCount }}</strong> 人
-                  </span>
-                  <span class="asset-chip">
-                    客户 <strong>{{ getDeptStats(dept).companyCount }}</strong> 家
-                  </span>
-                  <span class="asset-chip">
-                    线索 <strong>{{ getDeptStats(dept).leadCount }}</strong> 人
-                  </span>
-                </div>
-                <div v-if="getDeptStats(dept).memberNames.length" class="sub-text">
-                  成员：{{ getDeptStats(dept).memberNames.join('、') }}
-                </div>
+                <button
+                  type="button"
+                  class="dept-member-btn"
+                  :title="`点击查看「${dept.deptName}」关联员工账号`"
+                  @click="openDeptMembersModal(dept)"
+                >
+                  <Users :size="13" />
+                  <strong>{{ getDeptMembers(dept).length }}</strong>
+                  <span>人</span>
+                  <span class="member-btn-hint">查看账号</span>
+                </button>
               </td>
-              <td class="desc-col">{{ dept.description }}</td>
               <td>
                 <span
                   class="crm-badge"
@@ -1005,10 +1024,11 @@ useModalEsc([
                   </button>
                   <button
                     class="crm-btn crm-btn-danger crm-btn-sm"
-                    title="删除无成员的空部门组"
+                    title="删除无成员的一级部门"
                     @click="deleteDepartment(dept)"
                   >
                     <Trash2 :size="13" />
+                    删除
                   </button>
                 </div>
               </td>
@@ -1019,51 +1039,190 @@ useModalEsc([
 
       <CrmEmptyState
         v-else
-        title="未找到匹配的部门或业务组"
-        description="点击右上角【新增部门 / 业务组】即可创建新的组织架构单元。"
+        title="未找到匹配的一级部门"
+        description="点击右上角【新增一级部门】即可创建新的部门。"
       />
     </section>
 
-    <!-- 弹窗 1：新增 / 编辑部门与业务组 -->
+    <!-- 弹窗 1：新增 / 编辑一级部门 -->
     <div v-if="showDeptModal" class="modal-backdrop" @click.self="showDeptModal = false">
-      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="部门组别配置">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="一级部门配置">
         <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="showDeptModal = false">
           <X :size="14" />
         </button>
         <div class="modal-head">
-          <h3>{{ editingDeptId ? '编辑部门与业务组信息' : '新增部门 / 业务小组' }}</h3>
-          <p>用于划分组织归属、主管数据可见边界及看板团队分组。</p>
+          <h3>{{ editingDeptId ? '修改一级部门' : '新增一级部门' }}</h3>
+          <p>部门编号与部门名称独立维护，可设置一名或多名部门负责人。</p>
         </div>
         <div class="modal-body form-grid-2">
           <label class="field-item">
-            <span>一级部门名称 *</span>
+            <span>部门编号 *</span>
+            <input v-model="deptForm.deptCode" class="crm-input tabular-nums" placeholder="如：DEPT-04" />
+          </label>
+          <label class="field-item">
+            <span>部门名称 *</span>
             <input v-model="deptForm.deptName" class="crm-input" placeholder="如：国际业务二部" />
           </label>
-          <label class="field-item">
-            <span>下属业务组别名称 *</span>
-            <input v-model="deptForm.groupName" class="crm-input" placeholder="如：亚太再生塑料组 (C组)" />
-          </label>
-          <label class="field-item">
-            <span>上级主管部门</span>
-            <input v-model="deptForm.parentDept" class="crm-input" placeholder="如：平台总经办" />
-          </label>
-          <label class="field-item">
-            <span>部门 / 小组负责人</span>
-            <select v-model="deptForm.leaderName" class="crm-select">
-              <option v-for="a in adminState.accounts" :key="a.id" :value="a.name">
-                {{ a.name }}（{{ a.roleLabel }}）
-              </option>
-            </select>
-          </label>
+          <div class="field-item full-span">
+            <div class="leader-picker-head">
+              <span>部门负责人（可设置多个，已选 {{ deptForm.leaderNames.length }} 人）</span>
+              <button
+                v-if="deptForm.leaderNames.length"
+                type="button"
+                class="link-clear-btn"
+                @click="deptForm.leaderNames = []"
+              >
+                清空已选
+              </button>
+            </div>
+            <div v-if="deptForm.leaderNames.length" class="selected-leaders-bar">
+              <span
+                v-for="name in deptForm.leaderNames"
+                :key="name"
+                class="selected-leader-pill"
+              >
+                {{ name }}
+                <button
+                  type="button"
+                  class="remove-leader-x"
+                  :aria-label="`移除负责人 ${name}`"
+                  @click="toggleDeptLeader(name)"
+                >
+                  <X :size="12" />
+                </button>
+              </span>
+            </div>
+            <div class="leader-checkbox-grid">
+              <button
+                v-for="a in adminState.accounts"
+                :key="a.id"
+                type="button"
+                class="leader-option-btn"
+                :class="{ selected: deptForm.leaderNames.includes(a.name) }"
+                @click="toggleDeptLeader(a.name)"
+              >
+                <span class="leader-check-indicator">
+                  <CheckCircle2 v-if="deptForm.leaderNames.includes(a.name)" :size="14" />
+                </span>
+                <span class="leader-opt-main">
+                  <strong>{{ a.name }}</strong>
+                  <small>{{ a.roleLabel }} · {{ a.department }}</small>
+                </span>
+              </button>
+            </div>
+          </div>
           <label class="field-item full-span">
-            <span>部门职能与管辖说明</span>
-            <textarea v-model="deptForm.description" rows="3" class="crm-textarea" />
+            <span>部门状态</span>
+            <select v-model="deptForm.status" class="crm-select">
+              <option value="active">启用中</option>
+              <option value="disabled">已停用</option>
+            </select>
           </label>
         </div>
         <div class="modal-foot">
           <button class="crm-btn crm-btn-outline" @click="showDeptModal = false">取消</button>
           <button class="crm-btn crm-btn-primary" @click="handleSaveDept">
             {{ editingDeptId ? '保存部门修改' : '确认创建部门' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗 1B：点击部门人数查看该部门下的员工账号 -->
+    <div
+      v-if="viewingMembersDept"
+      class="modal-backdrop"
+      @click.self="viewingMembersDeptId = null"
+    >
+      <div
+        class="crm-card modal-card modal-card-wide"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="`${viewingMembersDept.deptName}部门账号列表`"
+      >
+        <button
+          class="crm-btn crm-btn-outline crm-btn-sm close-modal"
+          aria-label="关闭弹窗"
+          @click="viewingMembersDeptId = null"
+        >
+          <X :size="14" />
+        </button>
+        <div class="modal-head">
+          <div class="acc-name-line">
+            <span class="code-pill tabular-nums">{{ viewingMembersDept.deptCode }}</span>
+            <h3>{{ viewingMembersDept.deptName }} · 部门账号明细</h3>
+            <span class="crm-badge crm-badge-info tabular-nums">
+              共 {{ viewingDeptAccounts.length }} 个账号
+            </span>
+          </div>
+          <p>
+            部门负责人：{{
+              viewingMembersDept.leaderNames.length
+                ? viewingMembersDept.leaderNames.join('、')
+                : '暂未指定'
+            }}
+          </p>
+        </div>
+
+        <div class="modal-body">
+          <div v-if="viewingDeptAccounts.length" class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th>员工工号</th>
+                  <th>账号姓名</th>
+                  <th>登录邮箱 / 手机号</th>
+                  <th>岗位角色</th>
+                  <th>账号状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="acc in viewingDeptAccounts" :key="acc.id">
+                  <td>
+                    <span class="code-pill tabular-nums">{{ acc.staffCode }}</span>
+                  </td>
+                  <td>
+                    <div class="acc-name-line">
+                      <strong>{{ acc.name }}</strong>
+                      <span
+                        v-if="viewingMembersDept.leaderNames.includes(acc.name)"
+                        class="crm-badge crm-badge-brand"
+                      >
+                        部门负责人
+                      </span>
+                      <span v-if="acc.isSuperAdmin" class="crm-badge crm-badge-teal">
+                        <Crown :size="11" />
+                        最高权限
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    <div class="primary-cell">{{ acc.email }}</div>
+                    <div class="sub-text tabular-nums">{{ acc.phone }}</div>
+                  </td>
+                  <td>
+                    <span class="crm-badge crm-badge-neutral">{{ acc.roleLabel }}</span>
+                  </td>
+                  <td>
+                    <span v-if="acc.status === 'active'" class="crm-badge crm-badge-success">
+                      正常启用
+                    </span>
+                    <span v-else class="crm-badge crm-badge-danger">已停用冻结</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <CrmEmptyState
+            v-else
+            title="该部门下暂无员工账号"
+            description="可在【账号管理】中新增账号或将现有账号归属调整至本部门。"
+          />
+        </div>
+
+        <div class="modal-foot">
+          <button class="crm-btn crm-btn-primary" @click="viewingMembersDeptId = null">
+            关闭
           </button>
         </div>
       </div>
@@ -1134,16 +1293,16 @@ useModalEsc([
             </select>
           </label>
           <label class="field-item">
-            <span>归属业务组别 *</span>
-            <select v-model="accountForm.groupName" class="crm-select" @change="onGroupSelectChange">
-              <option v-for="d in adminState.departments" :key="d.id" :value="d.groupName">
-                {{ d.deptName }} — {{ d.groupName }}
+            <span>所属一级部门 *</span>
+            <select v-model="accountForm.department" class="crm-select">
+              <option v-for="d in adminState.departments" :key="d.id" :value="d.deptName">
+                {{ d.deptCode }} · {{ d.deptName }}
               </option>
             </select>
           </label>
           <label class="field-item">
-            <span>所属一级部门</span>
-            <input v-model="accountForm.department" class="crm-input" />
+            <span>业务组别备注（选填）</span>
+            <input v-model="accountForm.groupName" class="crm-input" placeholder="选填，如：北美与欧洲大客户组" />
           </label>
           <label class="field-item" :class="{ 'full-span': Boolean(editingAccountId) }">
             <span>岗位职称展示标签</span>
@@ -1249,6 +1408,11 @@ useModalEsc([
   margin-bottom: 16px;
 }
 
+.sec-head > div:first-child {
+  flex: 1;
+  min-width: 240px;
+}
+
 .sec-head h3 {
   display: flex;
   align-items: center;
@@ -1304,6 +1468,8 @@ useModalEsc([
 }
 
 .code-pill {
+  display: inline-block;
+  white-space: nowrap;
   font-family: var(--crm-font-mono);
   font-size: 11px;
   padding: 1px 6px;
@@ -1323,11 +1489,168 @@ useModalEsc([
   color: var(--crm-text-muted);
 }
 
-.desc-col {
-  max-width: 280px;
+.leader-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dept-member-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 8px;
   font-size: 12.5px;
+  background: #fff;
+  border: 1px solid var(--crm-brand-border);
+  color: var(--crm-brand-active);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.dept-member-btn:hover {
+  background: var(--crm-brand-soft);
+  border-color: var(--crm-brand);
+}
+
+.dept-member-btn .member-btn-hint {
+  margin-left: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--crm-brand-border);
+  font-size: 11.5px;
   color: var(--crm-text-secondary);
-  line-height: 1.5;
+}
+
+.dept-member-btn:hover .member-btn-hint {
+  color: var(--crm-brand-active);
+}
+
+.leader-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.link-clear-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--crm-brand-active);
+  cursor: pointer;
+}
+
+.link-clear-btn:hover {
+  text-decoration: underline;
+}
+
+.selected-leaders-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--crm-brand-soft);
+  border: 1px solid var(--crm-brand-border);
+}
+
+.selected-leader-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid var(--crm-brand-border);
+  color: var(--crm-brand-active);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.remove-leader-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  padding: 1px;
+  color: var(--crm-brand-active);
+  cursor: pointer;
+  border-radius: 50%;
+}
+
+.remove-leader-x:hover {
+  background: var(--crm-brand-soft);
+}
+
+.leader-checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.leader-option-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--crm-border);
+  background: var(--crm-bg-subtle);
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.14s;
+}
+
+.leader-option-btn:hover {
+  border-color: var(--crm-brand-border);
+  background: #fff;
+}
+
+.leader-option-btn.selected {
+  border-color: var(--crm-brand);
+  background: var(--crm-brand-soft);
+}
+
+.leader-check-indicator {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--crm-border-strong);
+  background: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--crm-brand);
+  flex: none;
+}
+
+.leader-option-btn.selected .leader-check-indicator {
+  border-color: var(--crm-brand);
+}
+
+.leader-opt-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.leader-opt-main strong {
+  font-size: 13px;
+  color: var(--crm-ink);
+}
+
+.leader-opt-main small {
+  font-size: 11.5px;
+  color: var(--crm-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .asset-pills {
@@ -1444,6 +1767,15 @@ useModalEsc([
   box-shadow: var(--crm-shadow-md);
 }
 
+.modal-card.modal-card-wide {
+  width: min(780px, 100%);
+}
+
+.modal-card.modal-card-wide :deep(.crm-table) {
+  min-width: 0;
+  width: 100%;
+}
+
 .close-modal {
   position: absolute;
   right: 20px;
@@ -1496,7 +1828,8 @@ useModalEsc([
 
 @media (max-width: 820px) {
   .sub-switcher,
-  .form-grid-2 {
+  .form-grid-2,
+  .leader-checkbox-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
