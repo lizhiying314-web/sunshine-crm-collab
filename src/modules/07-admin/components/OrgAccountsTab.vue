@@ -34,6 +34,7 @@ const {
   buildPermissionProfileForAccount,
   isCurrentUserAdmin,
   requireAdminAction,
+  setAccountPasswordByAdmin,
 } = useAdminState()
 
 // 支持由中间二级类目菜单直接驱动展示「部门管理」或「账号管理」
@@ -446,6 +447,11 @@ function handleSaveAccount() {
     }
     adminState.accounts.push(newAcc)
     adminState.permissions.push(buildPermissionProfileForAccount(newAcc))
+    setAccountPasswordByAdmin(
+      newAcc.id,
+      accountForm.initialPassword.trim() || 'Sun@2026ChangeMe',
+      true
+    )
 
     appendAuditLog({
       actionCategory: '部门与账号管理',
@@ -571,6 +577,7 @@ function deleteCustomAccount(acc: AdminAccountItem) {
   if (hasAssignments(acc)) return openHandover(acc, true)
   adminState.accounts = adminState.accounts.filter((a) => a.id !== acc.id)
   adminState.permissions = adminState.permissions.filter((p) => p.accountId !== acc.id)
+  adminState.personalProfiles = adminState.personalProfiles.filter((p) => p.accountId !== acc.id)
   adminState.departments.forEach((d) => {
     d.leaderNames = d.leaderNames.filter((n) => n !== acc.name)
   })
@@ -604,6 +611,7 @@ function confirmResetPassword() {
     notifyToast('新密码长度不能少于 6 位', 'warning')
     return
   }
+  setAccountPasswordByAdmin(acc.id, newPasswordInput.value.trim(), true)
   appendAuditLog({
     actionCategory: '部门与账号管理',
     riskLevel: 'sensitive',

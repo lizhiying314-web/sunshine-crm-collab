@@ -1,4 +1,4 @@
-import { reactive, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import type { ModuleId, UserRole } from '../../shared/types'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../shared/crmSharedStore'
 import type {
@@ -8,17 +8,21 @@ import type {
   AiDataBoundaryConfig,
   AiScenarioTemplate,
   AuditRiskLevel,
+  AvatarThemeKey,
   BlacklistPolicyConfig,
   CrmFieldConfig,
   DataVisibilityScope,
   DepartmentGroup,
   LlmModelConfig,
   ModuleGranularPerm,
+  PersonalAccountProfile,
   PlatformSyncTicket,
   RecycleRulesConfig,
 } from './adminTypes'
 
 const ADMIN_STORAGE_KEY = 'sunshine.crm.admin.v3'
+const AUTH_STORAGE_KEY = 'sunshine.crm.auth.v1'
+export const DEFAULT_DEMO_PASSWORD = 'Sun@2026'
 
 const MODULE_LIST: { id: ModuleId; name: string; specialLabel: string }[] = [
   { id: '01-workbench', name: '01 My工作台', specialLabel: '代办改期与跨组督办' },
@@ -125,6 +129,179 @@ export function buildPermissionProfileForAccount(acc: AdminAccountItem): Account
     updatedAt: '2026-12-24 09:00',
     updatedBy: '刘刚',
     modules: buildRoleDefaultModules(acc.role, isSuper),
+  }
+}
+
+const SEED_PERSONAL_EXTRAS: Record<
+  string,
+  {
+    theme: AvatarThemeKey
+    enName: string
+    enTitle: string
+    ext: string
+    whatsapp: string
+    linkedin: string
+    wechat: string
+    bio: string
+  }
+> = {
+  'staff-liu': {
+    theme: 'brand',
+    enName: 'Allan Liu',
+    enTitle: 'General Manager',
+    ext: '0574-8790-8001',
+    whatsapp: '+86 138 0013 8001',
+    linkedin: 'https://www.linkedin.com/in/allan-liu-sunshine',
+    wechat: 'Sunshine_Allan',
+    bio: '全面统筹 SUNSHINE 国际再生资源 B2B 平台运营、风控决策与全球大客户合作。',
+  },
+  'staff-huang': {
+    theme: 'teal',
+    enName: 'Jacob Huang',
+    enTitle: 'Team Lead · North America & Europe',
+    ext: '0574-8790-8002',
+    whatsapp: '+86 138 0013 8002',
+    linkedin: 'https://www.linkedin.com/in/jacob-huang-scrap',
+    wechat: 'Sunshine_Jiabao',
+    bio: '负责欧美再生铜铝、废钢及再生塑料大客户团队管理与年度会员续签。',
+  },
+  'staff-li': {
+    theme: 'navy',
+    enName: 'Zhiying Li',
+    enTitle: 'Senior Account Specialist',
+    ext: '0574-8790-8003',
+    whatsapp: '+86 138 0013 8003',
+    linkedin: 'https://www.linkedin.com/in/zhiying-li-sunshine',
+    wechat: 'Sunshine_Zhiying',
+    bio: '专注海外再生资源企业客户深耕、展会转化与企业信用评级跟进。',
+  },
+  'staff-chen': {
+    theme: 'amber',
+    enName: 'Qianqian Chen',
+    enTitle: 'Global Trade Specialist',
+    ext: '0574-8790-8004',
+    whatsapp: '+86 138 0013 8004',
+    linkedin: 'https://www.linkedin.com/in/qianqian-chen-recycling',
+    wechat: 'Sunshine_Qianqian',
+    bio: '负责北美无涂层亮铜、HDPE/PET 再生颗粒采购商日常对接与续费回访。',
+  },
+  'staff-shan': {
+    theme: 'slate',
+    enName: 'Lintao Shan',
+    enTitle: 'Global Trade Specialist',
+    ext: '0574-8790-8005',
+    whatsapp: '+86 138 0013 8005',
+    linkedin: 'https://www.linkedin.com/in/lintao-shan-sunshine',
+    wechat: 'Sunshine_Lintao',
+    bio: '负责海外再生金属供需开发、客群精准邮件触达与询盘撮合。',
+  },
+  'staff-wu': {
+    theme: 'rose',
+    enName: 'Xinhua Wu',
+    enTitle: 'Account & Data Specialist',
+    ext: '0574-8790-8006',
+    whatsapp: '+86 138 0013 8006',
+    linkedin: 'https://www.linkedin.com/in/xinhua-wu-sunshine',
+    wechat: 'Sunshine_Xinhua',
+    bio: '负责新兴市场采购商开发、跨渠道客户查重归并与主档维护。',
+  },
+  'staff-xiao': {
+    theme: 'teal',
+    enName: 'Nan Xiao',
+    enTitle: 'Lead Development Specialist',
+    ext: '0574-8790-8007',
+    whatsapp: '+86 138 0013 8007',
+    linkedin: 'https://www.linkedin.com/in/nan-xiao-sunshine',
+    wechat: 'Sunshine_XiaoNan',
+    bio: '负责国际展会与官网新注册个人线索首联跟进及高潜客户孵化。',
+  },
+  'staff-auditor': {
+    theme: 'slate',
+    enName: 'Compliance Audit Desk',
+    enTitle: 'Platform Verification Auditor',
+    ext: '0574-8790-8008',
+    whatsapp: '',
+    linkedin: '',
+    wechat: 'Sunshine_Audit',
+    bio: '负责对接 SUNSHINE 平台后台企业资质认证与会员店铺合规核验。',
+  },
+}
+
+export function buildDefaultPersonalProfile(
+  acc: AdminAccountItem,
+  initialPassword = DEFAULT_DEMO_PASSWORD
+): PersonalAccountProfile {
+  const extra = SEED_PERSONAL_EXTRAS[acc.id]
+  const emailPrefix = acc.email.split('@')[0] || 'member'
+  return {
+    accountId: acc.id,
+    avatarDataUrl: '',
+    avatarTheme: extra?.theme || (acc.isSuperAdmin ? 'brand' : 'teal'),
+    avatarText: acc.name.slice(0, 1),
+    englishName: extra?.enName || emailPrefix.replace(/[._-]/g, ' '),
+    jobTitleEn:
+      extra?.enTitle ||
+      (acc.role === 'admin'
+        ? 'System Administrator'
+        : acc.role === 'manager'
+          ? 'Team Manager'
+          : acc.role === 'auditor'
+            ? 'Compliance Auditor'
+            : 'Global Trade Specialist'),
+    primaryEmailVerified: true,
+    secondaryEmails:
+      acc.role !== 'auditor'
+        ? [
+            {
+              id: `sec-mail-${acc.id}`,
+              email: `${emailPrefix}.trade@sunshine-b2b.com`,
+              label: '外贸业务备份邮箱',
+              verified: true,
+              boundAt: '2026-11-15 10:00',
+            },
+          ]
+        : [],
+    officePhone: extra?.ext || '0574-8790-8000',
+    backupContact: '',
+    officeLocation: '浙江宁波 · 正阳信息总部大厦',
+    bioNote: extra?.bio || '负责 SUNSHINE 国际再生资源平台海外客户拓展与贸易服务。',
+    socialLinks: {
+      whatsapp: extra?.whatsapp || '',
+      linkedin: extra?.linkedin || '',
+      wechat: extra?.wechat || '',
+      telegram: '',
+      skype: '',
+    },
+    passwordPlain: initialPassword,
+    passwordUpdatedAt: '2026-12-01 09:00',
+    mustChangePassword: false,
+    twoFactorEnabled: acc.isSuperAdmin,
+    twoFactorChannel: 'email',
+    sessions: [
+      {
+        id: `sess-cur-${acc.id}`,
+        deviceLabel: 'Windows 11 · Microsoft Edge (当前浏览器)',
+        ipAddress: '192.168.10.18 · 宁波总部内网',
+        loginMethod: '密码登录',
+        loginAt: acc.lastLoginAt === '尚未首次登录' ? '2026-12-24 09:00' : acc.lastLoginAt,
+        lastActiveAt: '刚刚在线',
+        isCurrent: true,
+      },
+      ...(acc.role !== 'auditor'
+        ? [
+            {
+              id: `sess-mob-${acc.id}`,
+              deviceLabel: 'iPhone 16 · Safari 移动工作台',
+              ipAddress: '115.236.48.92 · 浙江宁波',
+              loginMethod: '密码登录' as const,
+              loginAt: '2026-12-23 20:15',
+              lastActiveAt: '2026-12-23 21:40',
+              isCurrent: false,
+            },
+          ]
+        : []),
+    ],
+    updatedAt: '2026-12-24 09:00',
   }
 }
 
@@ -278,6 +455,10 @@ function createInitialAdminState() {
 
   const permissions: AccountPermissionProfile[] = accounts.map((acc) =>
     buildPermissionProfileForAccount(acc)
+  )
+
+  const personalProfiles: PersonalAccountProfile[] = accounts.map((acc) =>
+    buildDefaultPersonalProfile(acc)
   )
 
   const llmModels: LlmModelConfig[] = [
@@ -865,6 +1046,7 @@ function createInitialAdminState() {
     departments,
     accounts,
     permissions,
+    personalProfiles,
     llmModels,
     aiBoundary,
     aiTemplates,
@@ -926,14 +1108,40 @@ function loadPersistedAdminState() {
     const normalizedDepts = Array.isArray(parsed.departments)
       ? normalizePersistedDepartments(parsed.departments)
       : []
+    const resolvedAccounts: AdminAccountItem[] =
+      Array.isArray(parsed.accounts) && parsed.accounts.length
+        ? parsed.accounts
+        : defaults.accounts
+    const persistedProfiles: PersonalAccountProfile[] = Array.isArray(parsed.personalProfiles)
+      ? parsed.personalProfiles
+      : []
+    const mergedPersonalProfiles: PersonalAccountProfile[] = resolvedAccounts.map((acc) => {
+      const base = buildDefaultPersonalProfile(acc)
+      const found = persistedProfiles.find((p) => p && p.accountId === acc.id)
+      if (!found) return base
+      return {
+        ...base,
+        ...found,
+        socialLinks: {
+          ...base.socialLinks,
+          ...(found.socialLinks || {}),
+        },
+        secondaryEmails: Array.isArray(found.secondaryEmails)
+          ? found.secondaryEmails
+          : base.secondaryEmails,
+        sessions:
+          Array.isArray(found.sessions) && found.sessions.length
+            ? found.sessions
+            : base.sessions,
+      }
+    })
     return {
       departments: normalizedDepts.length ? normalizedDepts : defaults.departments,
-      accounts: Array.isArray(parsed.accounts) && parsed.accounts.length
-        ? parsed.accounts
-        : defaults.accounts,
+      accounts: resolvedAccounts,
       permissions: Array.isArray(parsed.permissions) && parsed.permissions.length
         ? parsed.permissions
         : defaults.permissions,
+      personalProfiles: mergedPersonalProfiles,
       llmModels: Array.isArray(parsed.llmModels) && parsed.llmModels.length
         ? parsed.llmModels
         : defaults.llmModels,
@@ -1020,6 +1228,236 @@ export function getViewableModuleIds(accountId: string): ModuleId[] {
   return MODULE_LIST.filter((m) => canAccountViewModule(accountId, m.id)).map((m) => m.id)
 }
 
+export const showGlobalPersonalSettingsModal = ref(false)
+
+function loadPersistedAuthSession() {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw =
+      window.localStorage.getItem(AUTH_STORAGE_KEY) ||
+      window.sessionStorage.getItem(AUTH_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    return {
+      isLoggedIn: Boolean(parsed.isLoggedIn),
+      loggedInAccountId: typeof parsed.loggedInAccountId === 'string' ? parsed.loggedInAccountId : '',
+      loginAt: typeof parsed.loginAt === 'string' ? parsed.loginAt : '',
+      rememberMe: parsed.rememberMe !== false,
+    }
+  } catch {
+    return null
+  }
+}
+
+export const crmAuthSession = reactive(
+  loadPersistedAuthSession() || {
+    isLoggedIn: false,
+    loggedInAccountId: '',
+    loginAt: '',
+    rememberMe: true,
+  }
+)
+
+function persistAuthSession() {
+  if (typeof window === 'undefined') return
+  try {
+    const payload = JSON.stringify(crmAuthSession)
+    if (!crmAuthSession.isLoggedIn) {
+      window.localStorage.removeItem(AUTH_STORAGE_KEY)
+      window.sessionStorage.removeItem(AUTH_STORAGE_KEY)
+    } else if (crmAuthSession.rememberMe) {
+      window.localStorage.setItem(AUTH_STORAGE_KEY, payload)
+      window.sessionStorage.removeItem(AUTH_STORAGE_KEY)
+    } else {
+      window.sessionStorage.setItem(AUTH_STORAGE_KEY, payload)
+      window.localStorage.removeItem(AUTH_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function ensurePersonalProfile(
+  accountId: string,
+  initialPassword = DEFAULT_DEMO_PASSWORD
+): PersonalAccountProfile {
+  const existing = adminState.personalProfiles.find((p) => p.accountId === accountId)
+  if (existing) return existing
+  const acc =
+    adminState.accounts.find((a) => a.id === accountId) || {
+      id: accountId,
+      staffCode: 'SUN-999',
+      name: '成员',
+      email: 'member@sunshinescrap.com',
+      phone: '-',
+      department: '国际业务一部',
+      groupName: '',
+      role: 'sales' as UserRole,
+      roleLabel: '业务员',
+      isSuperAdmin: false,
+      status: 'active' as const,
+      lastLoginAt: formatNowTimestamp(),
+    }
+  const created = buildDefaultPersonalProfile(acc, initialPassword)
+  adminState.personalProfiles.push(created)
+  return created
+}
+
+export function getAccountAvatarDisplay(accountId: string): {
+  avatarDataUrl: string
+  avatarTheme: AvatarThemeKey
+  avatarText: string
+} {
+  const acc = adminState.accounts.find((a) => a.id === accountId)
+  const prof = adminState.personalProfiles.find((p) => p.accountId === accountId)
+  return {
+    avatarDataUrl: prof?.avatarDataUrl || '',
+    avatarTheme: prof?.avatarTheme || (acc?.isSuperAdmin ? 'brand' : 'teal'),
+    avatarText: (prof?.avatarText || acc?.name?.slice(0, 1) || 'S').slice(0, 2),
+  }
+}
+
+function detectBrowserDeviceLabel(): string {
+  if (typeof navigator === 'undefined') return 'Web Browser · 当前终端'
+  const ua = navigator.userAgent || ''
+  const os = /Windows/i.test(ua)
+    ? 'Windows'
+    : /Mac OS/i.test(ua)
+      ? 'macOS'
+      : /iPhone|iPad/i.test(ua)
+        ? 'iOS'
+        : /Android/i.test(ua)
+          ? 'Android'
+          : 'Desktop'
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /Chrome\//i.test(ua)
+      ? 'Chrome'
+      : /Firefox\//i.test(ua)
+        ? 'Firefox'
+        : /Safari\//i.test(ua)
+          ? 'Safari'
+          : 'Browser'
+  return `${os} · ${browser} (当前浏览器)`
+}
+
+export function authenticateCrmLogin(params: {
+  identifier: string
+  password: string
+  rememberMe: boolean
+  method?: '密码登录' | '测试快捷登录'
+}): { ok: boolean; message: string; account?: AdminAccountItem } {
+  const idInput = params.identifier.trim()
+  if (!idInput || !params.password) {
+    return { ok: false, message: '请输入登录邮箱/工号及登录密码。' }
+  }
+  const acc = adminState.accounts.find(
+    (a) =>
+      a.email.toLowerCase() === idInput.toLowerCase() ||
+      a.staffCode.toLowerCase() === idInput.toLowerCase() ||
+      a.name === idInput
+  )
+  if (!acc) {
+    return { ok: false, message: '未找到匹配的员工企业邮箱、工号或姓名，请核对后重试。' }
+  }
+  if (acc.status !== 'active') {
+    return {
+      ok: false,
+      message: `账号「${acc.name}（${acc.staffCode}）」已被管理员停用冻结，无法登录系统。`,
+    }
+  }
+  const prof = ensurePersonalProfile(acc.id)
+  if (params.password !== prof.passwordPlain) {
+    return {
+      ok: false,
+      message: '登录密码不正确，请核对后重试（若管理员已重置或本人已改密，请使用新密码）。',
+    }
+  }
+
+  const now = formatNowTimestamp()
+  const method = params.method || '密码登录'
+  acc.lastLoginAt = now
+  prof.sessions = [
+    {
+      id: `sess-${Date.now()}`,
+      deviceLabel: detectBrowserDeviceLabel(),
+      ipAddress: '192.168.10.18 · 正阳信息办公网',
+      loginMethod: method,
+      loginAt: now,
+      lastActiveAt: '当前在线',
+      isCurrent: true,
+    },
+    ...prof.sessions
+      .filter((s) => !s.isCurrent)
+      .map((s) => ({ ...s, isCurrent: false }))
+      .slice(0, 4),
+  ]
+
+  const store = useCrmStore()
+  if (store.staffList.some((s) => s.id === acc.id)) {
+    store.switchCurrentUser(acc.id)
+  }
+  store.currentUser.value = {
+    id: acc.id,
+    name: acc.name,
+    department: acc.department,
+    role: acc.role,
+    roleLabel: acc.roleLabel,
+  }
+
+  crmAuthSession.isLoggedIn = true
+  crmAuthSession.loggedInAccountId = acc.id
+  crmAuthSession.loginAt = now
+  crmAuthSession.rememberMe = params.rememberMe
+  persistAuthSession()
+
+  adminState.auditLogs.unshift({
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    occurredAt: now,
+    actorName: acc.name,
+    actorRole: acc.roleLabel,
+    moduleCode: '07 平台管理',
+    actionCategory: '部门与账号管理',
+    riskLevel: 'normal',
+    targetLabel: `${acc.name} (${acc.staffCode})`,
+    summary: `通过【${method}】登录 SUNSHINE CRM 平台（${
+      params.rememberMe ? '记住登录状态' : '仅本次会话'
+    }）`,
+    ipAddress: '192.168.10.18',
+  })
+
+  return {
+    ok: true,
+    message: `登录成功，当前登录身份：${acc.name}（${acc.roleLabel}）`,
+    account: acc,
+  }
+}
+
+export function logoutCrmSession() {
+  const store = useCrmStore()
+  const now = formatNowTimestamp()
+  const user = store.currentUser.value
+  adminState.auditLogs.unshift({
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    occurredAt: now,
+    actorName: user.name,
+    actorRole: user.roleLabel,
+    moduleCode: '07 平台管理',
+    actionCategory: '部门与账号管理',
+    riskLevel: 'normal',
+    targetLabel: user.name,
+    summary: '主动退出当前 CRM 平台登录会话',
+    ipAddress: '192.168.10.18',
+  })
+  crmAuthSession.isLoggedIn = false
+  crmAuthSession.loggedInAccountId = ''
+  crmAuthSession.loginAt = ''
+  showGlobalPersonalSettingsModal.value = false
+  persistAuthSession()
+  notifyToast('已安全退出当前登录账号', 'info')
+}
+
 export function useAdminState() {
   const store = useCrmStore()
 
@@ -1079,6 +1517,7 @@ export function useAdminState() {
     adminState.departments = fresh.departments
     adminState.accounts = fresh.accounts
     adminState.permissions = fresh.permissions
+    adminState.personalProfiles = fresh.personalProfiles
     adminState.llmModels = fresh.llmModels
     adminState.aiBoundary = fresh.aiBoundary
     adminState.aiTemplates = fresh.aiTemplates
@@ -1094,6 +1533,18 @@ export function useAdminState() {
     notifyToast('已将【07 平台管理】全部规则、权限矩阵与模型配置恢复为默认演示基线！', 'info')
   }
 
+  function setAccountPasswordByAdmin(
+    accountId: string,
+    nextPassword: string,
+    mustChange = true
+  ) {
+    const prof = ensurePersonalProfile(accountId, nextPassword)
+    prof.passwordPlain = nextPassword
+    prof.passwordUpdatedAt = formatNowTimestamp()
+    prof.mustChangePassword = mustChange
+    prof.updatedAt = prof.passwordUpdatedAt
+  }
+
   return {
     adminState,
     appendAuditLog,
@@ -1102,5 +1553,7 @@ export function useAdminState() {
     resetAdminConfigToDefault,
     buildRoleDefaultModules,
     buildPermissionProfileForAccount,
+    ensurePersonalProfile,
+    setAccountPasswordByAdmin,
   }
 }

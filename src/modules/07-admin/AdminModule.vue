@@ -12,6 +12,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  UserCog,
   X,
 } from 'lucide-vue-next'
 import { CrmPageHeader, CrmEmptyState } from '../../shared/ui'
@@ -27,11 +28,15 @@ import OperationLogsTab from './components/OperationLogsTab.vue'
 
 const AiServiceTab = defineAsyncComponent(() => import('./components/AiServiceTab.vue'))
 const CustomerRulesTab = defineAsyncComponent(() => import('./components/CustomerRulesTab.vue'))
+const PersonalSettingsTab = defineAsyncComponent(() => import('./components/PersonalSettingsTab.vue'))
+const PlatformLoginView = defineAsyncComponent(() => import('./components/PlatformLoginView.vue'))
 
 const store = useCrmStore()
 const { adminState, isCurrentUserAdmin, resetAdminConfigToDefault } = useAdminState()
 
 export type SecondaryMenuKey =
+  | 'personal_settings'
+  | 'platform_login'
   | 'dept_manage'
   | 'account_manage'
   | 'perm_manage'
@@ -69,6 +74,7 @@ watch(() => adminState.accounts, () => { configVersion.value++ })
 
 // 记录各分类分组的展开/收缩状态（默认展开，点击可随时收缩/展开）
 const expandedGroups = reactive<Record<string, boolean>>({
+  'grp-personal': true,
   'grp-org': true,
   'grp-ai': true,
   'grp-rules': true,
@@ -97,6 +103,25 @@ onMounted(() => {
 onUnmounted(() => restoreSidebar?.())
 
 const allGroups = computed<MenuCategoryGroup[]>(() => [
+  {
+    id: 'grp-personal',
+    title: '个人与登录',
+    icon: UserCog,
+    items: [
+      {
+        key: 'personal_settings',
+        label: '个人账号设置',
+        desc: '维护个人头像、主备邮箱绑定、对外联系方式、外贸社媒链接、修改密码与登录设备会话',
+        keywords: '个人 头像 邮箱 绑定 联系方式 手机 社媒 whatsapp linkedin 微信 密码 会话 2fa',
+      },
+      {
+        key: 'platform_login',
+        label: '平台登录页',
+        desc: '企业邮箱/工号密码登录、安全验证码、记住登录状态与测试环境团队账号快捷切换（支持全屏预览）',
+        keywords: '登录 退出 密码 验证码 切换账号 全屏',
+      },
+    ],
+  },
   {
     id: 'grp-org',
     title: '组织与权限',
@@ -209,15 +234,34 @@ const allGroups = computed<MenuCategoryGroup[]>(() => [
 const menuGroups = computed(() => {
   if (isCurrentUserAdmin()) return allGroups.value
   const id = store.currentUser.value.id
-  const account = adminState.accounts.find(a => a.id === id)
-  const profile = adminState.permissions.find(p => p.accountId === id)
-  if (account?.status !== 'active' || !profile?.modules?.some(m => m.moduleId === '07-admin' && m.canView)) return []
-  const auditOnly = account.role === 'auditor' || profile.visibilityScope === 'audit_only'
-  return allGroups.value.map(group => ({
-    ...group,
-    items: group.items.filter(item => item.key === 'platform_audit' ||
-      (!auditOnly && (item.key === 'platform_sync' || item.key === 'operation_logs')))
-  })).filter(group => group.items.length)
+  const account = adminState.accounts.find((a) => a.id === id)
+  if (account?.status !== 'active') {
+    return allGroups.value
+      .filter((g) => g.id === 'grp-personal')
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((item) => item.key === 'platform_login'),
+      }))
+  }
+  const profile = adminState.permissions.find((p) => p.accountId === id)
+  const canViewAdmin = Boolean(
+    profile?.modules?.some((m) => m.moduleId === '07-admin' && m.canView)
+  )
+  const auditOnly = account.role === 'auditor' || profile?.visibilityScope === 'audit_only'
+  return allGroups.value
+    .map((group) => {
+      if (group.id === 'grp-personal') return group
+      if (!canViewAdmin) return { ...group, items: [] }
+      return {
+        ...group,
+        items: group.items.filter(
+          (item) =>
+            item.key === 'platform_audit' ||
+            (!auditOnly && (item.key === 'platform_sync' || item.key === 'operation_logs'))
+        ),
+      }
+    })
+    .filter((group) => group.items.length)
 })
 
 watch(menuGroups, groups => {
@@ -433,7 +477,15 @@ const currentActiveMeta = computed(() => {
         <CrmEmptyState v-if="!menuGroups.length" title="当前账号没有平台管理访问权限"
           description="可在测试环境切回刘刚视角，或联系管理员核对账号状态与模块权限。" />
         <div v-else :key="store.currentUser.value.id + configVersion" class="sheet-body">
-          <OrgAccountsTab v-if="activeMenuKey === 'dept_manage'" mode="departments" />
+          <PersonalSettingsTab
+            v-if="activeMenuKey === 'personal_settings'"
+            @switch-to-login="activeMenuKey = 'platform_login'"
+          />
+          <PlatformLoginView
+            v-else-if="activeMenuKey === 'platform_login'"
+            @open-personal-settings="activeMenuKey = 'personal_settings'"
+          />
+          <OrgAccountsTab v-else-if="activeMenuKey === 'dept_manage'" mode="departments" />
           <OrgAccountsTab v-else-if="activeMenuKey === 'account_manage'" mode="accounts" />
           <PermissionsTab v-else-if="activeMenuKey === 'perm_manage'" />
           <AiServiceTab v-else-if="activeMenuKey === 'ai_models'" mode="models_and_boundary" />

@@ -26,6 +26,57 @@ export interface AdminAccountItem {
   lastLoginAt: string
 }
 
+export type AvatarThemeKey = 'brand' | 'teal' | 'navy' | 'amber' | 'rose' | 'slate'
+
+export interface SecondaryBoundEmail {
+  id: string
+  email: string
+  label: string
+  verified: boolean
+  boundAt: string
+}
+
+export interface PersonalSocialLinks {
+  whatsapp: string
+  linkedin: string
+  wechat: string
+  telegram: string
+  skype: string
+}
+
+export interface LoginDeviceSession {
+  id: string
+  deviceLabel: string
+  ipAddress: string
+  loginMethod: '密码登录' | '测试快捷登录'
+  loginAt: string
+  lastActiveAt: string
+  isCurrent: boolean
+}
+
+export interface PersonalAccountProfile {
+  accountId: string
+  avatarDataUrl: string
+  avatarTheme: AvatarThemeKey
+  avatarText: string
+  englishName: string
+  jobTitleEn: string
+  primaryEmailVerified: boolean
+  secondaryEmails: SecondaryBoundEmail[]
+  officePhone: string
+  backupContact: string
+  officeLocation: string
+  bioNote: string
+  socialLinks: PersonalSocialLinks
+  passwordPlain: string
+  passwordUpdatedAt: string
+  mustChangePassword: boolean
+  twoFactorEnabled: boolean
+  twoFactorChannel: 'email' | 'authenticator'
+  sessions: LoginDeviceSession[]
+  updatedAt: string
+}
+
 export type DataVisibilityScope =
   | 'all_platform'      // 全平台全部数据（管理员）
   | 'department'        // 本部门 + 授权公海

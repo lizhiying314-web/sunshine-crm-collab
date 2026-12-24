@@ -1,0 +1,273 @@
+diff --git a/src/App.vue b/src/App.vue
+index 2d8e26f..db464ad 100644
+--- a/src/App.vue
++++ b/src/App.vue
+@@ -1,7 +1,12 @@
+ <script setup lang="ts">
+-import { onMounted, onUnmounted } from 'vue'
++import { defineAsyncComponent, onMounted, onUnmounted } from 'vue'
+ import AppShell from './core/AppShell.vue'
++import { crmAuthSession } from './modules/07-admin/useAdminState'
+ import { useCrmStore } from './shared/crmSharedStore'
++
++const PlatformLoginView = defineAsyncComponent(
++  () => import('./modules/07-admin/components/PlatformLoginView.vue')
++)
+ import { CRM_MODULES } from './core/moduleRegistry'
+ import type { ModuleId } from './shared/types'
+ 
+@@ -43,5 +48,6 @@ onUnmounted(() => {
+ </script>
+ 
+ <template>
+-  <AppShell />
++  <PlatformLoginView v-if="!crmAuthSession.isLoggedIn" fullscreen />
++  <AppShell v-else />
+ </template>
+diff --git a/src/core/AppShell.vue b/src/core/AppShell.vue
+index 77b6b14..2f8d214 100644
+--- a/src/core/AppShell.vue
++++ b/src/core/AppShell.vue
+@@ -1,6 +1,6 @@
+ <script setup lang="ts">
+ import { moduleOwner } from '../shared/mockSeedData'
+-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
++import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+ import {
+   Search,
+   Users,
+@@ -13,6 +13,8 @@ import {
+   PanelLeftClose, PanelLeftOpen, ChevronDown, RotateCcw, Link2,
+   Sparkles,
+   ChevronRight,
++  UserCog,
++  LogOut,
+ } from 'lucide-vue-next'
+ import { CRM_MODULES, getModuleById } from './moduleRegistry'
+ import { notifyToast, useCrmStore } from '../shared/crmSharedStore'
+@@ -20,6 +22,16 @@ import type { ModuleId } from '../shared/types'
+ import TeamProgressDrawer from './TeamProgressDrawer.vue'
+ import ModuleErrorBoundary from './ModuleErrorBoundary.vue'
+ import CompanyDetailDrawer from '../modules/06-customers/CompanyDetailDrawer.vue'
++import {
++  canAccountViewModule,
++  getAccountAvatarDisplay,
++  logoutCrmSession,
++  showGlobalPersonalSettingsModal,
++} from '../modules/07-admin/useAdminState'
++
++const PersonalSettingsTab = defineAsyncComponent(
++  () => import('../modules/07-admin/components/PersonalSettingsTab.vue')
++)
+ 
+ const moduleIcons = {
+   '01-workbench': PanelsTopLeft, '02-dashboard': ChartNoAxesCombined, '03-email': Mail,
+@@ -31,9 +43,30 @@ const store = useCrmStore()
+ const showTeamDrawer = ref(false)
+ const showSearchDropdown = ref(false)
+ const showAlertsPopover = ref(false)
++const showAccountMenu = ref(false)
+ const activeSearchIdx = ref(0)
+ const searchInputRef = ref<HTMLInputElement | null>(null)
+ 
++const currentAvatar = computed(() => getAccountAvatarDisplay(store.currentUser.value.id))
++
++// 没有查看权限的一级大模块，在该账号下不显示（权限来自 07 平台管理 → 权限管理）
++const visibleModules = computed(() =>
++  CRM_MODULES.filter((m) => canAccountViewModule(store.currentUser.value.id, m.meta.id))
++)
++function sectionOf(code: string) {
++  return code < '04' ? '工作空间' : code < '07' ? '客户管理' : '系统管理'
++}
++watch(
++  [() => store.currentUser.value.id, () => store.activeModuleId.value, visibleModules],
++  () => {
++    const list = visibleModules.value
++    if (list.length && !list.some((m) => m.meta.id === store.activeModuleId.value)) {
++      store.navigateToModule(list[0].meta.id)
++    }
++  },
++  { immediate: true }
++)
++
+ interface SearchNavOption {
+   key: string
+   group: string
+@@ -45,8 +78,8 @@ interface SearchNavOption {
+ 
+ const matchedModules = computed(() => {
+   const q = store.globalSearchQuery.value.trim().toLowerCase()
+-  if (!q) return CRM_MODULES
+-  return CRM_MODULES.filter((m) => {
++  if (!q) return visibleModules.value
++  return visibleModules.value.filter((m) => {
+     const ownerName = moduleOwner(m.meta.id).name.toLowerCase()
+     return (
+       m.meta.name.toLowerCase().includes(q) ||
+@@ -79,7 +112,7 @@ const flatSearchOptions = computed<SearchNavOption[]>(() => {
+       actionLabel: '立即前往',
+       run: () => store.navigateToModule('06-customers', undefined, 'my_segments'),
+     })
+-    CRM_MODULES.forEach((m) => {
++    visibleModules.value.forEach((m) => {
+       const owner = moduleOwner(m.meta.id)
+       list.push({
+         key: `mod-${m.meta.id}`,
+@@ -399,30 +432,64 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+           <strong class="collab-count" title="7 人协作进展 · 底座已就绪">{{ completedModulesCount }} / 7</strong>
+         </button>
+ 
+-        <div class="role-switcher">
+-          <span class="avatar">{{ store.currentUser.value.name.slice(0, 1) }}</span>
+-          <div class="account">
+-            <strong>{{ store.currentUser.value.name }}</strong>
+-            <span>{{ store.currentUser.value.roleLabel }}</span>
+-          </div>
+-          <ChevronDown :size="15" />
+-          <select
+-            :value="store.currentUser.value.id"
+-            class="role-select"
+-            aria-label="切换登录账号与权限视角"
+-            @change="store.switchCurrentUser(($event.target as HTMLSelectElement).value)"
++        <div class="account-menu-wrap">
++          <button
++            type="button"
++            class="role-switcher account-trigger-btn"
++            aria-label="打开个人账号菜单与视角切换"
++            @click="showAccountMenu = !showAccountMenu"
+           >
+-            <optgroup label="7人项目团队视角">
+-              <option v-for="s in store.staffList.filter((x) => x.role !== 'auditor')" :key="s.id" :value="s.id">
+-                {{ s.name }} · {{ s.roleLabel }}
+-              </option>
+-            </optgroup>
+-            <optgroup label="特殊岗位权限测试">
+-              <option v-for="s in store.staffList.filter((x) => x.role === 'auditor')" :key="s.id" :value="s.id">
+-                {{ s.name }} · {{ s.roleLabel }}
+-              </option>
+-            </optgroup>
+-          </select>
++            <span class="avatar">
++              <img v-if="currentAvatar.avatarDataUrl" :src="currentAvatar.avatarDataUrl" :alt="store.currentUser.value.name" class="avatar-img" />
++              <template v-else>{{ currentAvatar.avatarText }}</template>
++            </span>
++            <div class="account">
++              <strong>{{ store.currentUser.value.name }}</strong>
++              <span>{{ store.currentUser.value.roleLabel }}</span>
++            </div>
++            <ChevronDown :size="15" />
++          </button>
++
++          <div v-if="showAccountMenu" class="account-dropdown crm-card">
++            <button
++              type="button"
++              class="acc-dd-item"
++              @click="showAccountMenu = false; showGlobalPersonalSettingsModal = true"
++            >
++              <UserCog :size="15" />
++              <span>个人账号设置（头像 / 邮箱 / 社媒 / 改密）</span>
++            </button>
++
++            <div class="acc-dd-switch">
++              <span class="acc-dd-label">测试环境快捷切换视角：</span>
++              <select
++                :value="store.currentUser.value.id"
++                class="crm-select"
++                aria-label="切换登录账号与权限视角"
++                @change="store.switchCurrentUser(($event.target as HTMLSelectElement).value); showAccountMenu = false"
++              >
++                <optgroup label="7人项目团队视角">
++                  <option v-for="s in store.staffList.filter((x) => x.role !== 'auditor')" :key="s.id" :value="s.id">
++                    {{ s.name }} · {{ s.roleLabel }}
++                  </option>
++                </optgroup>
++                <optgroup label="特殊岗位权限测试">
++                  <option v-for="s in store.staffList.filter((x) => x.role === 'auditor')" :key="s.id" :value="s.id">
++                    {{ s.name }} · {{ s.roleLabel }}
++                  </option>
++                </optgroup>
++              </select>
++            </div>
++
++            <button
++              type="button"
++              class="acc-dd-item is-logout"
++              @click="showAccountMenu = false; logoutCrmSession()"
++            >
++              <LogOut :size="15" />
++              <span>退出当前登录</span>
++            </button>
++          </div>
+         </div>
+       </div>
+     </header>
+@@ -431,9 +498,9 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+       <!-- 左侧 7 大一级模块导航（标明 7 位负责人与完成状态） -->
+       <aside class="shell-sidebar">
+         <nav class="sidebar-nav">
+-          <template v-for="mod in CRM_MODULES" :key="mod.meta.id">
+-            <div v-if="['01','04','07'].includes(mod.meta.code)" class="sidebar-section-title">
+-              {{ mod.meta.code === '01' ? '工作空间' : mod.meta.code === '04' ? '客户管理' : '系统管理' }}
++          <template v-for="(mod, idx) in visibleModules" :key="mod.meta.id">
++            <div v-if="idx === 0 || sectionOf(visibleModules[idx - 1].meta.code) !== sectionOf(mod.meta.code)" class="sidebar-section-title">
++              {{ sectionOf(mod.meta.code) }}
+             </div>
+             <button
+               :aria-current="store.activeModuleId.value === mod.meta.id ? 'page' : undefined"
+@@ -483,6 +550,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+       <!-- 主工作区：包裹模块级容错隔离舱，防止单人 AI 模块报错连累全站 -->
+       <main class="shell-main">
+         <ModuleErrorBoundary
++          v-if="visibleModules.length"
+           :module-id="currentModule.meta.id"
+           :module-name="`${currentModule.meta.code} ${currentModule.meta.name}`"
+           :owner-name="moduleOwner(currentModule.meta.id).name"
+@@ -491,6 +559,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+         >
+           <component :is="currentModule.component" />
+         </ModuleErrorBoundary>
++        <div v-else class="shell-no-module">当前账号已停用或未分配任何模块权限，请联系管理员在「07 平台管理 → 权限管理」中开通。</div>
+       </main>
+     </div>
+ 
+@@ -504,6 +573,17 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+     <!-- 7 人团队协作进度与 GitHub 同步指南抽屉 -->
+     <TeamProgressDrawer v-if="showTeamDrawer" @close="showTeamDrawer = false" />
+ 
++    <!-- 全局个人账号信息与安全设置弹窗 -->
++    <div
++      v-if="showGlobalPersonalSettingsModal"
++      class="personal-modal-backdrop"
++      @click.self="showGlobalPersonalSettingsModal = false"
++    >
++      <div class="personal-modal-dialog crm-card" role="dialog" aria-modal="true" aria-label="个人账号设置">
++        <PersonalSettingsTab in-modal @close="showGlobalPersonalSettingsModal = false" />
++      </div>
++    </div>
++
+     <!-- 全局轻提示 Toast -->
+     <transition name="toast-fade">
+       <div v-if="store.toastMessage.value" class="global-toast" :class="store.toastMessage.value.type">
+@@ -873,7 +953,21 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+   background: #FBEADC;
+   font-size: 15px;
+   font-weight: 600;
+-}
++  overflow: hidden;
++}
++.avatar-img { width: 100%; height: 100%; object-fit: cover; }
++.account-menu-wrap { position: relative; }
++.account-trigger-btn { display: inline-flex; align-items: center; gap: 9px; border-top: 0; border-right: 0; border-bottom: 0; background: transparent; cursor: pointer; text-align: left; }
++.account-dropdown { position: absolute; right: 0; top: calc(100% + 10px); width: 280px; padding: 8px; z-index: 120; box-shadow: var(--crm-shadow-md); display: flex; flex-direction: column; gap: 6px; }
++.acc-dd-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 10px; border-radius: 8px; border: 0; background: transparent; font-size: 13px; color: var(--crm-ink); cursor: pointer; text-align: left; }
++.acc-dd-item:hover { background: var(--crm-bg-hover); }
++.acc-dd-item.is-logout { color: var(--crm-danger); border-top: 1px solid var(--crm-divider); border-radius: 0 0 8px 8px; padding-top: 10px; }
++.acc-dd-item.is-logout:hover { background: var(--crm-danger-soft); }
++.acc-dd-switch { padding: 8px 10px; border-radius: 8px; background: var(--crm-bg-subtle); display: flex; flex-direction: column; gap: 6px; }
++.acc-dd-label { font-size: 11.5px; color: var(--crm-text-muted); }
++.personal-modal-backdrop { position: fixed; inset: 0; z-index: 160; background: var(--crm-overlay); display: flex; align-items: center; justify-content: center; padding: 20px; }
++.personal-modal-dialog { width: min(920px, 100%); max-height: 92vh; overflow-y: auto; padding: 22px 24px; box-shadow: var(--crm-shadow-md); }
++.shell-no-module { margin: 80px auto; max-width: 420px; text-align: center; color: var(--crm-text-muted); font-size: 14px; line-height: 1.7; }
+ .account { display: grid; margin-right: 5px; line-height: 1.5; }
+ .account strong { color: var(--crm-ink); font-size: 14px; }
+ .account span { color: var(--crm-text-muted); font-size: 12px; }
