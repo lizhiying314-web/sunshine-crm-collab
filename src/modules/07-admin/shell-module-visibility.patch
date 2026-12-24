@@ -1,0 +1,103 @@
+diff --git a/src/core/AppShell.vue b/src/core/AppShell.vue
+index 77b6b14..e3c096e 100644
+--- a/src/core/AppShell.vue
++++ b/src/core/AppShell.vue
+@@ -20,6 +20,7 @@ import type { ModuleId } from '../shared/types'
+ import TeamProgressDrawer from './TeamProgressDrawer.vue'
+ import ModuleErrorBoundary from './ModuleErrorBoundary.vue'
+ import CompanyDetailDrawer from '../modules/06-customers/CompanyDetailDrawer.vue'
++import { canAccountViewModule } from '../modules/07-admin/useAdminState'
+ 
+ const moduleIcons = {
+   '01-workbench': PanelsTopLeft, '02-dashboard': ChartNoAxesCombined, '03-email': Mail,
+@@ -34,6 +35,25 @@ const showAlertsPopover = ref(false)
+ const activeSearchIdx = ref(0)
+ const searchInputRef = ref<HTMLInputElement | null>(null)
+ 
++// 没有查看权限的一级大模块，在该账号下不显示（权限来自 07 平台管理 → 权限管理）
++const visibleModules = computed(() =>
++  CRM_MODULES.filter((m) => canAccountViewModule(store.currentUser.value.id, m.meta.id))
++)
++function sectionOf(code: string) {
++  return code < '04' ? '工作空间' : code < '07' ? '客户管理' : '系统管理'
++}
++// 当前所在模块对该账号不可见时（切换视角、被收回权限、手输网址），自动回到第一个可见模块
++watch(
++  [() => store.currentUser.value.id, () => store.activeModuleId.value, visibleModules],
++  () => {
++    const list = visibleModules.value
++    if (list.length && !list.some((m) => m.meta.id === store.activeModuleId.value)) {
++      store.navigateToModule(list[0].meta.id)
++    }
++  },
++  { immediate: true }
++)
++
+ interface SearchNavOption {
+   key: string
+   group: string
+@@ -45,8 +65,8 @@ interface SearchNavOption {
+ 
+ const matchedModules = computed(() => {
+   const q = store.globalSearchQuery.value.trim().toLowerCase()
+-  if (!q) return CRM_MODULES
+-  return CRM_MODULES.filter((m) => {
++  if (!q) return visibleModules.value
++  return visibleModules.value.filter((m) => {
+     const ownerName = moduleOwner(m.meta.id).name.toLowerCase()
+     return (
+       m.meta.name.toLowerCase().includes(q) ||
+@@ -79,7 +99,7 @@ const flatSearchOptions = computed<SearchNavOption[]>(() => {
+       actionLabel: '立即前往',
+       run: () => store.navigateToModule('06-customers', undefined, 'my_segments'),
+     })
+-    CRM_MODULES.forEach((m) => {
++    visibleModules.value.forEach((m) => {
+       const owner = moduleOwner(m.meta.id)
+       list.push({
+         key: `mod-${m.meta.id}`,
+@@ -431,9 +451,9 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+       <!-- 左侧 7 大一级模块导航（标明 7 位负责人与完成状态） -->
+       <aside class="shell-sidebar">
+         <nav class="sidebar-nav">
+-          <template v-for="mod in CRM_MODULES" :key="mod.meta.id">
+-            <div v-if="['01','04','07'].includes(mod.meta.code)" class="sidebar-section-title">
+-              {{ mod.meta.code === '01' ? '工作空间' : mod.meta.code === '04' ? '客户管理' : '系统管理' }}
++          <template v-for="(mod, idx) in visibleModules" :key="mod.meta.id">
++            <div v-if="idx === 0 || sectionOf(visibleModules[idx - 1].meta.code) !== sectionOf(mod.meta.code)" class="sidebar-section-title">
++              {{ sectionOf(mod.meta.code) }}
+             </div>
+             <button
+               :aria-current="store.activeModuleId.value === mod.meta.id ? 'page' : undefined"
+@@ -483,6 +503,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+       <!-- 主工作区：包裹模块级容错隔离舱，防止单人 AI 模块报错连累全站 -->
+       <main class="shell-main">
+         <ModuleErrorBoundary
++          v-if="visibleModules.length"
+           :module-id="currentModule.meta.id"
+           :module-name="`${currentModule.meta.code} ${currentModule.meta.name}`"
+           :owner-name="moduleOwner(currentModule.meta.id).name"
+@@ -491,6 +512,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+         >
+           <component :is="currentModule.component" />
+         </ModuleErrorBoundary>
++        <div v-else class="shell-no-module">当前账号已停用或未分配任何模块权限，请联系管理员在「07 平台管理 → 权限管理」中开通。</div>
+       </main>
+     </div>
+ 
+@@ -998,6 +1020,15 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+   color: var(--crm-brand-active);
+ }
+ 
++.shell-no-module {
++  margin: 80px auto;
++  max-width: 420px;
++  text-align: center;
++  color: var(--crm-text-muted);
++  font-size: 14px;
++  line-height: 1.7;
++}
++
+ .shell-main {
+   flex: 1;
+   min-width: 0;

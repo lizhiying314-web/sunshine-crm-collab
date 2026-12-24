@@ -976,6 +976,30 @@ watch(
   { deep: true }
 )
 
+/**
+ * 账号能否看到某个一级大模块（供左侧一级导航、全局搜索与路由守卫调用）。
+ * - 最高管理员始终可见全部模块，避免把自己锁在系统之外；
+ * - 已停用账号看不到任何模块；
+ * - 其余账号以「权限管理」里该账号的「可见」开关为准，没有单独配置时回落到岗位默认值；
+ * - 不在平台管理账号表内的视角不做拦截。
+ * 读取的是响应式状态，在 computed 中调用时开关一变，导航会立即跟着变。
+ */
+export function canAccountViewModule(accountId: string, moduleId: ModuleId): boolean {
+  const account = adminState.accounts.find((a) => a.id === accountId)
+  if (!account) return true
+  if (account.status !== 'active') return false
+  if (account.isSuperAdmin || account.role === 'admin') return true
+  const profile = adminState.permissions.find((p) => p.accountId === accountId)
+  const modules = profile?.modules?.length ? profile.modules : buildRoleDefaultModules(account.role, false)
+  const matched = modules.find((m) => m.moduleId === moduleId)
+  return matched ? matched.canView : false
+}
+
+/** 账号可见的一级大模块 id 列表（按 01~07 顺序） */
+export function getViewableModuleIds(accountId: string): ModuleId[] {
+  return MODULE_LIST.filter((m) => canAccountViewModule(accountId, m.id)).map((m) => m.id)
+}
+
 export function useAdminState() {
   const store = useCrmStore()
 
