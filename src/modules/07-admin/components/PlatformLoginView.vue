@@ -4,25 +4,17 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
-  Crown,
+  ChevronDown,
   Eye,
   EyeOff,
-  HelpCircle,
-  KeyRound,
-  LogIn,
   LogOut,
-  Mail,
   Maximize2,
   Minimize2,
   RefreshCw,
-  ShieldCheck,
-  UserCog,
-  Zap,
 } from 'lucide-vue-next'
 import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import type { AdminAccountItem, AvatarThemeKey } from '../adminTypes'
 import {
-  DEFAULT_DEMO_PASSWORD,
   authenticateCrmLogin,
   crmAuthSession,
   ensurePersonalProfile,
@@ -53,6 +45,7 @@ const verifyCode = ref('S8K4')
 const showPassword = ref(false)
 const rememberMe = ref(true)
 const showForgotTip = ref(false)
+const showDemoQuick = ref(false)
 const errorMsg = ref('')
 const successMsg = ref('')
 const previewFullscreen = ref(false)
@@ -63,13 +56,13 @@ const currentAccount = computed(() =>
   adminState.accounts.find((a) => a.id === store.currentUser.value.id)
 )
 
-const avatarThemeColors: Record<AvatarThemeKey, { bg: string; fg: string; border: string }> = {
-  brand: { bg: '#FFF5EC', fg: '#B94A0C', border: '#F2D6BE' },
-  teal: { bg: '#EDF7F4', fg: '#0F766E', border: '#CDE6DF' },
-  navy: { bg: '#EFF4FA', fg: '#2C4C7E', border: '#CBD9EC' },
-  amber: { bg: '#FCF6E9', fg: '#996019', border: '#EFE0BD' },
-  rose: { bg: '#FDF1EF', fg: '#BF413B', border: '#F3CECA' },
-  slate: { bg: '#F0F4F7', fg: '#44546A', border: '#D9DFE7' },
+const avatarThemeColors: Record<AvatarThemeKey, { bg: string; fg: string }> = {
+  brand: { bg: '#FFF5EC', fg: '#B94A0C' },
+  teal: { bg: '#EDF7F4', fg: '#0F766E' },
+  navy: { bg: '#EFF4FA', fg: '#2C4C7E' },
+  amber: { bg: '#FCF6E9', fg: '#996019' },
+  rose: { bg: '#FDF1EF', fg: '#BF413B' },
+  slate: { bg: '#F0F4F7', fg: '#44546A' },
 }
 
 function getAvatarStyle(accountId: string) {
@@ -78,7 +71,6 @@ function getAvatarStyle(accountId: string) {
   return {
     backgroundColor: palette.bg,
     color: palette.fg,
-    borderColor: palette.border,
   }
 }
 
@@ -132,15 +124,15 @@ function handleLoginSubmit() {
   errorMsg.value = ''
   successMsg.value = ''
   if (!identifier.value.trim()) {
-    errorMsg.value = '请输入企业登录邮箱、员工工号或姓名。'
+    errorMsg.value = '请输入企业邮箱或员工工号'
     return
   }
   if (!password.value) {
-    errorMsg.value = '请输入登录密码。'
+    errorMsg.value = '请输入登录密码'
     return
   }
   if (verifyInput.value.trim().toUpperCase() !== verifyCode.value.toUpperCase()) {
-    errorMsg.value = '安全验证码填写有误，请核对右侧 4 位字符（不区分大小写）。'
+    errorMsg.value = '验证码不正确，请重新输入'
     generateVerifyCode()
     verifyInput.value = ''
     return
@@ -186,657 +178,546 @@ useModalEsc([
 </script>
 
 <template>
-  <div class="login-page-host" :class="{ 'is-fullscreen': isFullOverlay }">
-    <!-- 模块内嵌态顶部状态控制条（全屏独立登录时不显示） -->
-    <div v-if="!isFullOverlay" class="crm-card session-status-bar">
-      <div class="ssb-left">
-        <span
-          class="crm-badge"
-          :class="crmAuthSession.isLoggedIn ? 'crm-badge-success' : 'crm-badge-info'"
-        >
-          <ShieldCheck :size="13" />
-          {{ crmAuthSession.isLoggedIn ? '已通过登录鉴权' : '测试环境沙盒视角' }}
-        </span>
-        <span class="ssb-text">
-          当前活跃身份：<strong>{{ store.currentUser.value.name }}</strong>
-          （{{ currentAccount?.staffCode || 'SUN' }} · {{ currentAccount?.department || store.currentUser.value.department }} · {{ store.currentUser.value.roleLabel }}）
-        </span>
-      </div>
-      <div class="ssb-actions">
-        <button
-          type="button"
-          class="crm-btn crm-btn-outline crm-btn-sm"
-          @click="emit('open-personal-settings')"
-        >
-          <UserCog :size="14" />
-          个人账号设置
-        </button>
-        <button
-          type="button"
-          class="crm-btn crm-btn-soft crm-btn-sm"
-          @click="previewFullscreen = true"
-        >
-          <Maximize2 :size="14" />
-          全屏预览登录页
-        </button>
-        <button
-          v-if="crmAuthSession.isLoggedIn"
-          type="button"
-          class="crm-btn crm-btn-outline crm-btn-sm"
-          @click="handleLogoutToLogin"
-        >
-          <LogOut :size="14" />
-          退出登录会话
-        </button>
-      </div>
+  <div class="login-canvas" :class="{ 'is-fullscreen': isFullOverlay }">
+    <!-- 右上角极简悬浮工具（不抢视觉焦点） -->
+    <div v-if="!props.fullscreen" class="canvas-corner-tools">
+      <span class="current-pill">
+        当前：<strong>{{ store.currentUser.value.name }}</strong>
+      </span>
+      <button
+        v-if="crmAuthSession.isLoggedIn && !isFullOverlay"
+        type="button"
+        class="ghost-tool-btn"
+        @click="handleLogoutToLogin"
+      >
+        <LogOut :size="13" />
+        退出会话
+      </button>
+      <button
+        type="button"
+        class="ghost-tool-btn"
+        @click="previewFullscreen = !previewFullscreen"
+      >
+        <Minimize2 v-if="previewFullscreen" :size="13" />
+        <Maximize2 v-else :size="13" />
+        {{ previewFullscreen ? '退出全屏 (ESC)' : '全屏预览' }}
+      </button>
     </div>
 
-    <!-- 登录主舞台（支持内嵌与全屏两种容器尺寸） -->
-    <div class="login-stage">
-      <button
-        v-if="previewFullscreen && !props.fullscreen"
-        type="button"
-        class="crm-btn crm-btn-outline crm-btn-sm exit-preview-btn"
-        @click="previewFullscreen = false"
-      >
-        <Minimize2 :size="14" />
-        退出全屏预览 (ESC)
-      </button>
+    <!-- 居中极简大气登录主体 -->
+    <div class="login-center-wrap">
+      <div class="login-card">
+        <!-- 品牌头 -->
+        <header class="login-header">
+          <img :src="logoUrl" alt="SUNSHINE" class="login-logo" />
+          <h1>欢迎登录 SUNSHINE CRM</h1>
+          <p>正阳信息 · 国际再生资源 B2B 客户关系管理平台</p>
+        </header>
 
-      <div class="login-shell crm-card">
-        <!-- 左侧：SUNSHINE 国际再生资源 B2B 品牌与安全规范面板 -->
-        <aside class="login-brand-panel">
-          <div>
-            <div class="brand-logo-row">
-              <img :src="logoUrl" alt="SUNSHINE" class="brand-logo-img" />
-              <span class="brand-divider"></span>
-              <span class="brand-crm-tag">CRM 业务平台</span>
-            </div>
+        <!-- 状态反馈 -->
+        <div v-if="errorMsg" class="login-notice is-error" role="alert">
+          <AlertCircle :size="15" />
+          <span>{{ errorMsg }}</span>
+        </div>
 
-            <h2 class="brand-headline">
-              正阳信息 · 全球再生资源<br />B2B 客户关系与交易协同工作台
-            </h2>
-            <p class="brand-sub">
-              打通 SUNSHINE 官网会员认证、供求市场活跃追踪、双主档查重、客群续签回访与 AI 背调评级。
-            </p>
+        <div v-if="successMsg" class="login-notice is-success" role="status">
+          <CheckCircle2 :size="15" />
+          <span>{{ successMsg }}</span>
+        </div>
 
-            <ul class="brand-points">
-              <li>
-                <CheckCircle2 :size="16" class="pt-icon" />
-                <div>
-                  <strong>单账号精细化可见范围</strong>
-                  <span>严格区分个人线索、公司客户、公海脱敏与部门管理权限边界</span>
-                </div>
-              </li>
-              <li>
-                <CheckCircle2 :size="16" class="pt-icon" />
-                <div>
-                  <strong>密码与多终端会话实时联动</strong>
-                  <span>个人设置改密或管理员重置密码后，登录页即时采用新凭证核验</span>
-                </div>
-              </li>
-              <li>
-                <CheckCircle2 :size="16" class="pt-icon" />
-                <div>
-                  <strong>全链路安全审计留痕</strong>
-                  <span>每次登录、权限变更、交接与黑名单风控均自动记入平台操作日志</span>
-                </div>
-              </li>
-            </ul>
-          </div>
+        <!-- 核心表单 -->
+        <form class="login-form" @submit.prevent="handleLoginSubmit">
+          <label class="form-item">
+            <span>账号</span>
+            <input
+              v-model="identifier"
+              type="text"
+              autocomplete="username"
+              class="login-input"
+              placeholder="请输入企业邮箱或工号"
+            />
+          </label>
 
-          <div class="brand-footer-note tabular-nums">
-            <span>SUNSHINE International Recycling B2B Platform</span>
-            <span>默认测试口令：<code>{{ DEFAULT_DEMO_PASSWORD }}</code></span>
-          </div>
-        </aside>
-
-        <!-- 右侧：账号/邮箱 + 密码 + 验证码 + 记住状态 + 7人快捷填充 -->
-        <section class="login-form-panel">
-          <div class="form-head">
-            <h3>账号安全登录</h3>
-            <p>支持使用企业绑定邮箱、员工工号（如 SUN-001）或姓名登录系统</p>
-          </div>
-
-          <div v-if="errorMsg" class="login-alert is-error" role="alert">
-            <AlertCircle :size="16" />
-            <span>{{ errorMsg }}</span>
-          </div>
-
-          <div v-if="successMsg" class="login-alert is-success" role="status">
-            <CheckCircle2 :size="16" />
-            <span>{{ successMsg }}</span>
-          </div>
-
-          <form class="auth-form" @submit.prevent="handleLoginSubmit">
-            <label class="auth-field">
-              <span>企业邮箱 / 员工工号</span>
-              <div class="input-with-icon">
-                <Mail :size="15" class="in-icon" />
-                <input
-                  v-model="identifier"
-                  type="text"
-                  autocomplete="username"
-                  class="crm-input has-left-icon"
-                  placeholder="name@sunshinescrap.com 或 SUN-001"
-                />
-              </div>
-            </label>
-
-            <label class="auth-field">
-              <span>登录密码</span>
-              <div class="input-with-icon">
-                <KeyRound :size="15" class="in-icon" />
-                <input
-                  v-model="password"
-                  :type="showPassword ? 'text' : 'password'"
-                  autocomplete="current-password"
-                  class="crm-input has-left-icon has-right-btn"
-                  placeholder="请输入登录密码"
-                />
-                <button
-                  type="button"
-                  class="eye-toggle-btn"
-                  :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-                  @click="showPassword = !showPassword"
-                >
-                  <EyeOff v-if="showPassword" :size="15" />
-                  <Eye v-else :size="15" />
-                </button>
-              </div>
-            </label>
-
-            <div class="auth-field">
-              <span>安全验证码</span>
-              <div class="verify-row">
-                <input
-                  v-model="verifyInput"
-                  type="text"
-                  maxlength="4"
-                  class="crm-input tabular-nums verify-input"
-                  placeholder="输入右侧 4 位验证码"
-                />
-                <button
-                  type="button"
-                  class="verify-code-box tabular-nums"
-                  title="点击刷新验证码"
-                  @click="generateVerifyCode"
-                >
-                  <span class="vc-chars">{{ verifyCode }}</span>
-                  <RefreshCw :size="13" class="vc-refresh" />
-                </button>
-              </div>
-            </div>
-
-            <div class="remember-row">
-              <label class="remember-check">
-                <input v-model="rememberMe" type="checkbox" />
-                <span>记住登录状态（本机保持会话）</span>
-              </label>
+          <label class="form-item">
+            <div class="label-row">
+              <span>密码</span>
               <button
                 type="button"
-                class="forgot-btn"
+                class="text-link-btn"
                 @click="showForgotTip = !showForgotTip"
               >
-                <HelpCircle :size="13" />
                 忘记密码？
               </button>
             </div>
-
-            <div v-if="showForgotTip" class="forgot-tip-box">
-              请联系平台最高管理员 <strong>刘刚（平台总经办）</strong> 在【07 平台管理 → 账号管理】点击对应员工行的「重置密码」生成临时登录口令。
-            </div>
-
-            <button type="submit" class="crm-btn crm-btn-primary login-submit-btn">
-              <LogIn :size="16" />
-              登录 SUNSHINE CRM
-              <ArrowRight :size="15" />
-            </button>
-          </form>
-
-          <!-- 底部：测试环境团队账号一键填充 / 快捷切换 -->
-          <div class="demo-quick-section">
-            <div class="dqs-head">
-              <span>
-                <Zap :size="13" />
-                测试环境团队账号快捷填充（点击填充表单，点右侧箭头直接登录）
-              </span>
-            </div>
-
-            <div class="demo-account-grid">
-              <div
-                v-for="acc in adminState.accounts"
-                :key="acc.id"
-                class="demo-acc-card"
-                :class="{
-                  active: store.currentUser.value.id === acc.id,
-                  disabled: acc.status !== 'active',
-                }"
+            <div class="pwd-box">
+              <input
+                v-model="password"
+                :type="showPassword ? 'text' : 'password'"
+                autocomplete="current-password"
+                class="login-input has-eye"
+                placeholder="请输入登录密码"
+              />
+              <button
+                type="button"
+                class="eye-btn"
+                :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                @click="showPassword = !showPassword"
               >
-                <button
-                  type="button"
-                  class="demo-fill-main"
-                  :title="`填充 ${acc.name} (${acc.email}) 的登录凭证`"
-                  @click="fillDemoAccount(acc)"
-                >
-                  <span class="demo-avatar" :style="getAvatarStyle(acc.id)">
-                    <img
-                      v-if="getAccountAvatarDisplay(acc.id).avatarDataUrl"
-                      :src="getAccountAvatarDisplay(acc.id).avatarDataUrl"
-                      :alt="acc.name"
-                    />
-                    <template v-else>{{ getAccountAvatarDisplay(acc.id).avatarText }}</template>
-                  </span>
-                  <span class="demo-meta">
-                    <strong>
-                      {{ acc.name }}
-                      <Crown v-if="acc.isSuperAdmin" :size="11" class="crown-inline" />
-                    </strong>
-                    <small>{{ acc.status === 'active' ? acc.roleLabel : '已停用冻结' }}</small>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  class="demo-direct-btn"
-                  :title="`一键切换登录为 ${acc.name}`"
-                  @click="quickLoginDemoAccount(acc)"
-                >
-                  <ArrowRight :size="13" />
-                </button>
-              </div>
+                <EyeOff v-if="showPassword" :size="16" />
+                <Eye v-else :size="16" />
+              </button>
+            </div>
+          </label>
+
+          <div v-if="showForgotTip" class="forgot-inline">
+            请联系系统管理员（刘刚）在「平台管理 → 账号管理」中重置登录密码。
+          </div>
+
+          <div class="form-item">
+            <span>验证码</span>
+            <div class="captcha-row">
+              <input
+                v-model="verifyInput"
+                type="text"
+                maxlength="4"
+                class="login-input captcha-input tabular-nums"
+                placeholder="输入 4 位验证码"
+              />
+              <button
+                type="button"
+                class="captcha-pill tabular-nums"
+                title="点击换一张"
+                @click="generateVerifyCode"
+              >
+                <span class="vc-chars">{{ verifyCode }}</span>
+                <RefreshCw :size="13" class="vc-icon" />
+              </button>
             </div>
           </div>
-        </section>
+
+          <label class="remember-line">
+            <input v-model="rememberMe" type="checkbox" />
+            <span>记住登录状态</span>
+          </label>
+
+          <button type="submit" class="login-primary-btn login-submit-btn">
+            登 录
+          </button>
+        </form>
+
+        <!-- 底部收敛式测试环境快捷填充（默认收起，保持主界面极简纯粹） -->
+        <div class="quick-demo-drawer">
+          <button
+            type="button"
+            class="quick-demo-toggle"
+            :class="{ open: showDemoQuick }"
+            @click="showDemoQuick = !showDemoQuick"
+          >
+            <span>测试环境团队账号快捷登录</span>
+            <ChevronDown :size="14" class="qd-chevron" />
+          </button>
+
+          <div v-if="showDemoQuick" class="demo-account-grid">
+            <div
+              v-for="acc in adminState.accounts"
+              :key="acc.id"
+              class="demo-acc-card"
+              :class="{
+                active: store.currentUser.value.id === acc.id,
+                disabled: acc.status !== 'active',
+              }"
+            >
+              <button
+                type="button"
+                class="demo-fill-main"
+                :title="`填充 ${acc.name} (${acc.email})`"
+                @click="fillDemoAccount(acc)"
+              >
+                <span class="demo-avatar" :style="getAvatarStyle(acc.id)">
+                  <img
+                    v-if="getAccountAvatarDisplay(acc.id).avatarDataUrl"
+                    :src="getAccountAvatarDisplay(acc.id).avatarDataUrl"
+                    :alt="acc.name"
+                  />
+                  <template v-else>{{ getAccountAvatarDisplay(acc.id).avatarText }}</template>
+                </span>
+                <span class="demo-meta">
+                  <strong>{{ acc.name }}</strong>
+                  <small>{{ acc.status === 'active' ? acc.roleLabel : '已停用' }}</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="demo-direct-btn"
+                :title="`直接以 ${acc.name} 登录`"
+                @click="quickLoginDemoAccount(acc)"
+              >
+                <ArrowRight :size="13" />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <footer class="login-copyright">
+        © 2026 正阳信息 · SUNSHINE International Recycling B2B Platform
+      </footer>
     </div>
   </div>
 </template>
 
 <style scoped>
-.login-page-host {
+.login-canvas {
+  position: relative;
+  min-height: calc(100vh - 190px);
+  padding: 44px 20px 36px;
+  border-radius: 16px;
+  background:
+    radial-gradient(640px circle at 50% 0%, rgba(237, 109, 30, 0.06), transparent 70%),
+    #f7f9fb;
+  border: 1px solid var(--crm-border);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-.login-page-host.is-fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 220;
-  background:
-    radial-gradient(circle at 12% 18%, rgba(237, 109, 30, 0.08), transparent 36%),
-    radial-gradient(circle at 88% 82%, rgba(15, 118, 110, 0.07), transparent 38%),
-    var(--crm-bg-canvas);
-  overflow-y: auto;
-  padding: 24px;
+  align-items: center;
   justify-content: center;
 }
 
-.session-status-bar {
-  padding: 12px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+.login-canvas.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  min-height: 100vh;
+  border: 0;
+  border-radius: 0;
+  padding: 36px 20px;
+  overflow-y: auto;
+  background:
+    radial-gradient(820px circle at 50% -6%, rgba(237, 109, 30, 0.07), transparent 68%),
+    #f6f8fa;
 }
 
-.ssb-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 13px;
-  color: var(--crm-text-secondary);
-}
-
-.ssb-text strong {
-  color: var(--crm-ink);
-}
-
-.ssb-actions {
+.canvas-corner-tools {
+  position: absolute;
+  top: 16px;
+  right: 18px;
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
 }
 
-.login-stage {
-  position: relative;
-  width: 100%;
-  max-width: 1040px;
-  margin: 0 auto;
-}
-
-.exit-preview-btn {
-  position: fixed;
-  top: 18px;
-  right: 22px;
-  z-index: 230;
-  background: #ffffff;
-}
-
-.login-shell {
-  display: grid;
-  grid-template-columns: minmax(290px, 0.92fr) minmax(340px, 1.08fr);
-  overflow: hidden;
+.current-pill {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
   border: 1px solid var(--crm-border);
-  box-shadow: var(--crm-shadow-sm);
 }
 
-.login-brand-panel {
-  padding: 30px 28px;
-  background: linear-gradient(165deg, #fffaf5 0%, #f6f9fb 100%);
-  border-right: 1px solid var(--crm-border);
+.current-pill strong {
+  color: var(--crm-ink);
+  font-weight: 600;
+}
+
+.ghost-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--crm-border);
+  background: #ffffff;
+  font-size: 12px;
+  color: var(--crm-text-secondary);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.ghost-tool-btn:hover {
+  border-color: var(--crm-border-strong);
+  color: var(--crm-ink);
+}
+
+.login-center-wrap {
+  width: 100%;
+  max-width: 428px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 24px;
-}
-
-.brand-logo-row {
-  display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 20px;
 }
 
-.brand-logo-img {
-  height: 32px;
+.login-card {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #e6eaf0;
+  border-radius: 18px;
+  padding: 40px 38px 30px;
+  box-shadow:
+    0 2px 6px rgba(24, 39, 60, 0.03),
+    0 18px 48px rgba(24, 39, 60, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.login-header {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.login-logo {
+  height: 36px;
   width: auto;
   object-fit: contain;
+  margin-bottom: 16px;
 }
 
-.brand-divider {
-  width: 1px;
-  height: 16px;
-  background: var(--crm-border-strong);
+.login-header h1 {
+  font-size: 21px;
+  font-weight: 650;
+  color: var(--crm-ink);
+  letter-spacing: -0.01em;
 }
 
-.brand-crm-tag {
+.login-header p {
+  margin-top: 6px;
   font-size: 13px;
-  font-weight: 700;
-  color: var(--crm-ink);
-  letter-spacing: 0.02em;
-}
-
-.brand-headline {
-  margin-top: 20px;
-  font-size: 20px;
-  line-height: 1.45;
-  color: var(--crm-ink);
-  font-weight: 700;
-}
-
-.brand-sub {
-  margin-top: 10px;
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--crm-text-secondary);
-}
-
-.brand-points {
-  list-style: none;
-  padding: 0;
-  margin: 22px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.brand-points li {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.pt-icon {
-  color: var(--crm-brand);
-  flex: none;
-  margin-top: 2px;
-}
-
-.brand-points strong {
-  display: block;
-  font-size: 13.5px;
-  color: var(--crm-ink);
-}
-
-.brand-points span {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 1.55;
   color: var(--crm-text-muted);
 }
 
-.brand-footer-note {
-  padding-top: 14px;
-  border-top: 1px dashed var(--crm-border-strong);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--crm-text-muted);
-}
-
-.brand-footer-note code {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: #ffffff;
-  border: 1px solid var(--crm-border);
-  color: var(--crm-brand-active);
-  font-family: var(--crm-font-mono);
-}
-
-.login-form-panel {
-  padding: 28px 30px;
-  background: #ffffff;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.form-head h3 {
-  font-size: 18px;
-  color: var(--crm-ink);
-}
-
-.form-head p {
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--crm-text-muted);
-}
-
-.login-alert {
+.login-notice {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 12px;
-  border-radius: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
   font-size: 12.5px;
   line-height: 1.5;
 }
 
-.login-alert.is-error {
+.login-notice.is-error {
   background: var(--crm-danger-soft);
   color: var(--crm-danger);
-  border: 1px solid #f1c6c3;
+  border: 1px solid #f2cbc8;
 }
 
-.login-alert.is-success {
+.login-notice.is-success {
   background: var(--crm-success-soft);
   color: var(--crm-teal);
   border: 1px solid var(--crm-teal-border);
 }
 
-.auth-form {
+.login-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 
-.auth-field {
+.form-item {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
+  gap: 7px;
+  font-size: 13px;
   font-weight: 500;
-  color: var(--crm-text-secondary);
+  color: var(--crm-ink);
 }
 
-.input-with-icon {
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.text-link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--crm-text-muted);
+  cursor: pointer;
+}
+
+.text-link-btn:hover {
+  color: var(--crm-brand-active);
+}
+
+.login-input {
+  width: 100%;
+  height: 42px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--crm-border-strong);
+  background: #ffffff;
+  font-size: 13.5px;
+  color: var(--crm-ink);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.login-input::placeholder {
+  color: #98a4b5;
+}
+
+.login-input:focus {
+  outline: none;
+  border-color: var(--crm-brand);
+  box-shadow: var(--crm-focus-ring);
+}
+
+.pwd-box {
   position: relative;
   display: flex;
   align-items: center;
 }
 
-.in-icon {
+.login-input.has-eye {
+  padding-right: 38px;
+}
+
+.eye-btn {
   position: absolute;
-  left: 11px;
-  color: var(--crm-text-subtle);
-  pointer-events: none;
-}
-
-.has-left-icon {
-  width: 100%;
-  padding-left: 34px;
-}
-
-.has-right-btn {
-  padding-right: 36px;
-}
-
-.eye-toggle-btn {
-  position: absolute;
-  right: 8px;
+  right: 10px;
   border: 0;
   background: none;
-  color: var(--crm-text-muted);
   padding: 4px;
+  color: var(--crm-text-subtle);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
 }
 
-.eye-toggle-btn:hover {
+.eye-btn:hover {
   color: var(--crm-ink);
 }
 
-.verify-row {
+.forgot-inline {
+  margin-top: -6px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--crm-bg-subtle);
+  font-size: 12px;
+  color: var(--crm-text-secondary);
+  line-height: 1.5;
+}
+
+.captcha-row {
   display: flex;
   align-items: stretch;
   gap: 10px;
 }
 
-.verify-input {
+.captcha-input {
   flex: 1;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
 }
 
-.verify-code-box {
-  min-width: 112px;
-  padding: 0 12px;
-  border-radius: var(--crm-radius-sm);
-  border: 1px solid var(--crm-brand-border);
-  background: linear-gradient(135deg, #fff5ec 0%, #f4f7fb 100%);
+.captcha-pill {
+  min-width: 110px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--crm-border-strong);
+  background: #f6f8fa;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.captcha-pill:hover {
+  background: #eef2f6;
+  border-color: #c5ced9;
 }
 
 .vc-chars {
   font-family: var(--crm-font-mono);
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: 0.22em;
-  color: var(--crm-brand-active);
-  font-style: italic;
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: var(--crm-ink);
 }
 
-.vc-refresh {
-  color: var(--crm-text-muted);
+.vc-icon {
+  color: var(--crm-text-subtle);
 }
 
-.remember-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
-}
-
-.remember-check {
+.remember-line {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--crm-text-secondary);
-  cursor: pointer;
-}
-
-.forgot-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  background: none;
-  padding: 0;
+  gap: 7px;
   font-size: 12.5px;
-  color: var(--crm-brand-active);
-  cursor: pointer;
-}
-
-.forgot-btn:hover {
-  text-decoration: underline;
-}
-
-.forgot-tip-box {
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
-  font-size: 12px;
   color: var(--crm-text-secondary);
-  line-height: 1.55;
+  cursor: pointer;
+  user-select: none;
 }
 
-.login-submit-btn {
-  width: 100%;
-  height: 40px;
-  justify-content: center;
-  font-size: 14px;
-  font-weight: 600;
-  margin-top: 2px;
-}
-
-.demo-quick-section {
+.login-primary-btn {
   margin-top: 4px;
-  padding-top: 12px;
+  width: 100%;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--crm-brand);
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background-color 0.16s, transform 0.08s;
+}
+
+.login-primary-btn:hover {
+  background: var(--crm-brand-hover);
+}
+
+.login-primary-btn:active {
+  transform: translateY(1px);
+}
+
+.quick-demo-drawer {
+  padding-top: 14px;
   border-top: 1px solid var(--crm-divider);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
 }
 
-.dqs-head span {
-  display: inline-flex;
+.quick-demo-toggle {
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  display: flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   font-size: 12px;
-  font-weight: 600;
-  color: var(--crm-text-secondary);
+  color: var(--crm-text-muted);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.quick-demo-toggle:hover {
+  color: var(--crm-ink);
+}
+
+.qd-chevron {
+  transition: transform 0.18s;
+}
+
+.quick-demo-toggle.open .qd-chevron {
+  transform: rotate(180deg);
 }
 
 .demo-account-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
-  max-height: 196px;
-  overflow-y: auto;
-  padding-right: 2px;
+  gap: 6px;
 }
 
 .demo-acc-card {
@@ -850,17 +731,17 @@ useModalEsc([
 }
 
 .demo-acc-card:hover {
-  border-color: var(--crm-brand-border);
+  border-color: var(--crm-border-strong);
   background: #ffffff;
 }
 
 .demo-acc-card.active {
-  border-color: var(--crm-brand);
+  border-color: var(--crm-brand-border);
   background: var(--crm-brand-soft);
 }
 
 .demo-acc-card.disabled {
-  opacity: 0.58;
+  opacity: 0.55;
 }
 
 .demo-fill-main {
@@ -871,20 +752,19 @@ useModalEsc([
   padding: 6px 8px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   text-align: left;
   cursor: pointer;
 }
 
 .demo-avatar {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  border: 1px solid transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   flex: none;
   overflow: hidden;
@@ -903,20 +783,13 @@ useModalEsc([
 }
 
 .demo-meta strong {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--crm-ink);
   white-space: nowrap;
 }
 
-.crown-inline {
-  color: var(--crm-brand);
-}
-
 .demo-meta small {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--crm-text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -926,9 +799,9 @@ useModalEsc([
 .demo-direct-btn {
   border: 0;
   border-left: 1px solid var(--crm-border);
-  background: rgba(255, 255, 255, 0.55);
-  padding: 0 9px;
-  color: var(--crm-text-secondary);
+  background: transparent;
+  padding: 0 8px;
+  color: var(--crm-text-muted);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -939,23 +812,22 @@ useModalEsc([
   color: #ffffff;
 }
 
-@media (max-width: 960px) {
-  .login-shell {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .login-brand-panel {
-    border-right: 0;
-    border-bottom: 1px solid var(--crm-border);
-    padding: 22px;
-  }
-
-  .login-form-panel {
-    padding: 22px;
-  }
+.login-copyright {
+  font-size: 12px;
+  color: var(--crm-text-subtle);
+  text-align: center;
 }
 
 @media (max-width: 560px) {
+  .login-card {
+    padding: 30px 22px 24px;
+  }
+
+  .canvas-corner-tools {
+    position: static;
+    margin-bottom: 14px;
+  }
+
   .demo-account-grid {
     grid-template-columns: minmax(0, 1fr);
   }
