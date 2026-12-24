@@ -833,8 +833,9 @@ const currentActiveMeta = computed(() => {
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-body > .shell-sidebar {
     width: 84px;
     padding: 14px 6px;
-    background: linear-gradient(180deg, #263152 0%, #172036 100%);
+    background: var(--crm-bg-subtle);
     border-right: 0;
+    box-shadow: inset -1px 0 var(--crm-border);
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .sidebar-nav {
@@ -850,19 +851,29 @@ const currentActiveMeta = computed(() => {
     min-height: 60px;
     padding: 9px 4px;
     border-radius: 9px;
-    color: rgba(255, 255, 255, 0.78);
+    color: var(--crm-text-secondary);
     text-align: center;
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: #ffffff;
+    background: var(--crm-bg-hover);
+    color: var(--crm-ink);
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item.active {
+    position: relative;
+    background: var(--crm-brand-soft);
+    color: var(--crm-brand-active);
+    box-shadow: inset 0 0 0 1px var(--crm-brand-border);
+  }
+
+  .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item.active::before {
+    content: '';
+    position: absolute;
+    inset: 12px auto 12px -6px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
     background: var(--crm-brand);
-    color: #ffffff;
-    box-shadow: 0 4px 12px rgba(237, 109, 30, 0.32);
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item svg {
