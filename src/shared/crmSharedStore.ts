@@ -1,4 +1,4 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import type {
   CompanyAccount,
   CompanyContact,
@@ -9,6 +9,7 @@ import type {
   ModuleId,
   SegmentCondition,
   SharedCrmTask,
+  SharedLeadSummary,
   StaffMember,
   TimelineEvent,
 } from './types'
@@ -27,19 +28,186 @@ import {
    全体 7 位同事可通过 useCrmStore() 直接读写共享任务、客群、公司档案与权限上下文
    ========================================================================== */
 
+const SANDBOX_STORAGE_KEY = 'sunshine.crm.sandbox.v2'
+
+function deepClone<T>(val: T): T {
+  return JSON.parse(JSON.stringify(val)) as T
+}
+
+function createInitialSandboxState() {
+  return {
+    companies: deepClone(INITIAL_COMPANIES) as CompanyAccount[],
+    timelineEvents: deepClone(INITIAL_TIMELINE_EVENTS) as TimelineEvent[],
+    tasks: deepClone(INITIAL_SHARED_TASKS) as SharedCrmTask[],
+    companySegments: deepClone(INITIAL_COMPANY_SEGMENTS) as CompanySegment[],
+    leads: deepClone(INITIAL_SHARED_LEADS) as SharedLeadSummary[],
+  }
+}
+
+function loadPersistedSandbox() {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(SANDBOX_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || !Array.isArray(parsed.companies) || !Array.isArray(parsed.tasks)) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+export interface CrossModuleBusEvent {
+  id: string
+  time: string
+  sourceModule: string
+  targetModules: string
+  actor: string
+  summary: string
+}
+
+export function formatNowTimestamp(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+export function computeDaysToExpire(expireDate: string | null): number | null {
+  if (!expireDate || !/^\d{4}-\d{2}-\d{2}$/.test(expireDate)) return null
+  const now = new Date()
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const [y, m, d] = expireDate.split('-').map(Number)
+  const targetUtc = Date.UTC(y, m - 1, d)
+  return Math.round((targetUtc - todayUtc) / 86400000)
+}
+
+const busActivityLog = ref<CrossModuleBusEvent[]>([
+  {
+    id: 'bus-init-1',
+    time: '2026-12-23 15:30',
+    sourceModule: '06 公司客户',
+    targetModules: '01 My工作台 / 03 邮件',
+    actor: '陈倩倩',
+    summary: '公司客群「30 天内到期且久未沟通」同步派发续费回访任务至工作台日程',
+  },
+  {
+    id: 'bus-init-2',
+    time: '2026-12-23 10:15',
+    sourceModule: '07 平台管理',
+    targetModules: '06 公司客户 / 02 数据看板',
+    actor: '系统同步守护',
+    summary: '标记 Apex Global 行为事件流延迟 (syncStatus=anomaly)，自动豁免未活跃误判',
+  },
+])
+
+export function pushBusEvent(sourceModule: string, targetModules: string, actor: string, summary: string) {
+  busActivityLog.value.unshift({
+    id: `bus-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    time: formatNowTimestamp(),
+    sourceModule,
+    targetModules,
+    actor,
+    summary,
+  })
+  if (busActivityLog.value.length > 25) {
+    busActivityLog.value.length = 25
+  }
+}
+
+const persisted = loadPersistedSandbox()
+
 const activeModuleId = ref<ModuleId>('06-customers')
+const customersSubView = ref<'directory' | 'segment_builder' | 'my_segments'>('directory')
 const selectedCompanyIdForDrawer = ref<string | null>(null)
-const currentUser = ref<StaffMember>(moduleOwner('06-customers')) // 默认李志颖，名单排序不影响默认账号
+const currentUser = ref<StaffMember>(
+  (persisted?.currentUserId && STAFF_MEMBERS.find((s) => s.id === persisted.currentUserId)) ||
+    moduleOwner('06-customers')
+) // 默认李志颖，刷新自动保留当前测试视角
 const globalSearchQuery = ref('')
+const sandboxEditCount = ref<number>(persisted?.editCount || 0)
 const toastMessage = ref<{ text: string; type: 'success' | 'info' | 'warning' } | null>(null)
 
-const state = reactive({
-  companies: [...INITIAL_COMPANIES] as CompanyAccount[],
-  timelineEvents: [...INITIAL_TIMELINE_EVENTS] as TimelineEvent[],
-  tasks: [...INITIAL_SHARED_TASKS] as SharedCrmTask[],
-  companySegments: [...INITIAL_COMPANY_SEGMENTS] as CompanySegment[],
-  leads: [...INITIAL_SHARED_LEADS],
-})
+function refreshAllCompanyDynamicDays(list: CompanyAccount[]) {
+  list.forEach((c) => {
+    if (c.membershipExpireDate) {
+      const computedDays = computeDaysToExpire(c.membershipExpireDate)
+      if (computedDays !== null) {
+        c.daysToExpire = computedDays
+      }
+    }
+  })
+}
+
+const state = reactive(persisted ? {
+  companies: persisted.companies as CompanyAccount[],
+  timelineEvents: persisted.timelineEvents as TimelineEvent[],
+  tasks: persisted.tasks as SharedCrmTask[],
+  companySegments: persisted.companySegments as CompanySegment[],
+  leads: persisted.leads as SharedLeadSummary[],
+} : createInitialSandboxState())
+
+refreshAllCompanyDynamicDays(state.companies)
+
+let hydratingOrResetting = false
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+
+function persistSandboxSnapshot(incrementEdit = false) {
+  if (typeof window === 'undefined' || hydratingOrResetting) return
+  if (incrementEdit) sandboxEditCount.value += 1
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    try {
+      window.localStorage.setItem(
+        SANDBOX_STORAGE_KEY,
+        JSON.stringify({
+          currentUserId: currentUser.value.id,
+          editCount: sandboxEditCount.value,
+          companies: state.companies,
+          timelineEvents: state.timelineEvents,
+          tasks: state.tasks,
+          companySegments: state.companySegments,
+          leads: state.leads,
+        })
+      )
+    } catch {
+      // ignore storage quota errors
+    }
+  }, 120)
+}
+
+watch(
+  () => state,
+  () => persistSandboxSnapshot(true),
+  { deep: true }
+)
+
+watch(
+  () => currentUser.value.id,
+  () => persistSandboxSnapshot(false)
+)
+
+export function syncUrlHashState(options?: {
+  modId?: ModuleId
+  view?: 'directory' | 'segment_builder' | 'my_segments'
+  companyId?: string | null
+}) {
+  if (typeof window === 'undefined') return
+  const mod = options?.modId ?? activeModuleId.value
+  const view = options?.view ?? customersSubView.value
+  const compId = options?.companyId !== undefined ? options.companyId : selectedCompanyIdForDrawer.value
+  const params = new URLSearchParams()
+  if (mod === '06-customers' && view !== 'directory') {
+    params.set('view', view)
+  }
+  if (compId) {
+    params.set('company', compId)
+  }
+  const qs = params.toString()
+  const targetHash = qs ? `#/${mod}?${qs}` : `#/${mod}`
+  if (window.location.hash !== targetHash) {
+    window.location.hash = targetHash
+  }
+}
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 export function notifyToast(text: string, type: 'success' | 'info' | 'warning' = 'success') {
@@ -109,6 +277,28 @@ export function evaluateSegmentCompanies(
   })
 }
 
+export function resolveRecipientContact(
+  comp: CompanyAccount,
+  rule: CompanySegment['recipientRule'],
+  manualContactMap?: Record<string, string>
+): CompanyContact | undefined {
+  const activeContacts = comp.contacts.filter((c) => c.employmentStatus === 'active')
+  const pool = activeContacts.length ? activeContacts : comp.contacts
+  if (!pool.length) return undefined
+
+  if (rule === '手选指定联系人' && manualContactMap?.[comp.id]) {
+    const picked = pool.find((c) => c.id === manualContactMap[comp.id])
+    if (picked) return picked
+  }
+
+  if (rule === '采购负责人优先') {
+    const sourcing = pool.find((c) => /采购|sourcing|purchas|procurement|buyer/i.test(c.title))
+    if (sourcing) return sourcing
+  }
+
+  return pool.find((c) => c.isPrimary) || pool[0]
+}
+
 export function maskSensitiveText(val: string, shouldMask: boolean): string {
   if (!shouldMask || !val) return val
   if (val.includes('@')) {
@@ -118,28 +308,80 @@ export function maskSensitiveText(val: string, shouldMask: boolean): string {
   return val.length > 7 ? `${val.slice(0, 4)}****${val.slice(-3)}` : '***'
 }
 
+// 统一 RBAC 权限判定（PDF P14：销售仅操作本人客户，公海与他人私海联系方式脱敏；审核岗仅阅审批不认领/不外联）
+export function shouldMaskCompanyForUser(comp: CompanyAccount, user: StaffMember): boolean {
+  if (user.role === 'admin' || user.role === 'manager' || user.role === 'auditor') return false
+  return comp.ownerName !== user.name
+}
+
+export function canEditCompanyForUser(comp: CompanyAccount, user: StaffMember): boolean {
+  if (comp.isBlacklisted) return false
+  if (user.role === 'auditor') return false
+  if (user.role === 'admin' || user.role === 'manager') return true
+  return comp.ownerName === user.name
+}
+
+export function canTransferCompanyForUser(comp: CompanyAccount, user: StaffMember): boolean {
+  if (comp.isBlacklisted || user.role === 'auditor') return false
+  if (user.role === 'admin' || user.role === 'manager') return true
+  return comp.ownerName === user.name
+}
+
 export function useCrmStore() {
-  // URL Hash 同步模块跳转（方便发 GitHub Pages 链接直接定位具体某人的模块）
-  function navigateToModule(modId: ModuleId, openCompanyId?: string) {
+  // URL Hash + Query 深链接同步（支持分享具体模块、子视图及打开的 360 客户档案抽屉）
+  function navigateToModule(
+    modId: ModuleId,
+    openCompanyId?: string,
+    subView?: 'directory' | 'segment_builder' | 'my_segments'
+  ) {
     activeModuleId.value = modId
-    if (typeof window !== 'undefined') {
-      window.location.hash = `#/${modId}`
+    if (subView) {
+      customersSubView.value = subView
     }
-    if (openCompanyId) {
+    if (openCompanyId !== undefined) {
       selectedCompanyIdForDrawer.value = openCompanyId
     }
+    syncUrlHashState({
+      modId,
+      view: subView ?? customersSubView.value,
+      companyId: openCompanyId !== undefined ? openCompanyId : selectedCompanyIdForDrawer.value,
+    })
+  }
+
+  function setCustomersSubView(view: 'directory' | 'segment_builder' | 'my_segments') {
+    customersSubView.value = view
+    syncUrlHashState({ view })
   }
 
   function openCompanyDrawer(companyId: string) {
-    if (activeModuleId.value !== '06-customers') {
-      navigateToModule('06-customers', companyId)
-    } else {
-      selectedCompanyIdForDrawer.value = companyId
-    }
+    selectedCompanyIdForDrawer.value = companyId
+    syncUrlHashState({ companyId })
   }
 
   function closeCompanyDrawer() {
     selectedCompanyIdForDrawer.value = null
+    syncUrlHashState({ companyId: null })
+  }
+
+  function resetSandboxData() {
+    hydratingOrResetting = true
+    const fresh = createInitialSandboxState()
+    refreshAllCompanyDynamicDays(fresh.companies)
+    state.companies = fresh.companies
+    state.timelineEvents = fresh.timelineEvents
+    state.tasks = fresh.tasks
+    state.companySegments = fresh.companySegments
+    state.leads = fresh.leads
+    selectedCompanyIdForDrawer.value = null
+    sandboxEditCount.value = 0
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(SANDBOX_STORAGE_KEY)
+    }
+    syncUrlHashState({ companyId: null })
+    setTimeout(() => {
+      hydratingOrResetting = false
+    }, 60)
+    notifyToast('已将本地测试沙盒恢复为纯净初始演示数据！', 'info')
   }
 
   function switchCurrentUser(staffId: string) {
@@ -184,7 +426,7 @@ export function useCrmStore() {
     state.timelineEvents.unshift({
       id: `tl-${Date.now()}`,
       companyId: comp.id,
-      occurredAt: '2026-12-23 09:30',
+      occurredAt: formatNowTimestamp(),
       category: 'org_merge',
       direction: 'system',
       actor: currentUser.value.name,
@@ -193,6 +435,7 @@ export function useCrmStore() {
       summary: `${currentUser.value.name} 在公司客户库完成认领，联系方式已解除脱敏并自动生成首联日程。`,
     })
 
+    pushBusEvent('06 公司客户', '01 My工作台', currentUser.value.name, `认领公海客户「${comp.name}」至我的客户，并自动同步首联日程`)
     notifyToast(`已成功认领「${comp.name}」至【我的客户】，首联日程已同步至 My工作台！`)
   }
 
@@ -302,7 +545,11 @@ export function useCrmStore() {
   }) {
     const comp = state.companies.find((c) => c.id === params.companyId)
     if (!comp) return
-    const nowStr = '2026-12-23 09:40'
+    if (!canEditCompanyForUser(comp, currentUser.value)) {
+      notifyToast('权限拦截：当前账号对该客户处于只读保护状态，无法登记跟进', 'warning')
+      return
+    }
+    const nowStr = formatNowTimestamp()
     comp.followUpCount += 1
     comp.lastContactAt = nowStr
     if (params.communicationMode === 'inbound_effective') {
@@ -341,21 +588,27 @@ export function useCrmStore() {
   function confirmCompanyCreditGrade(companyId: string, grade: CreditGrade, note: string) {
     const comp = state.companies.find((c) => c.id === companyId)
     if (!comp) return
+    if (!canEditCompanyForUser(comp, currentUser.value)) {
+      notifyToast('权限拦截：只读视角下不可变更企业信用评级', 'warning')
+      return
+    }
+    const nowStr = formatNowTimestamp()
     comp.aiCredit.confirmedGrade = grade
     comp.aiCredit.confirmedBy = `${currentUser.value.name}（人工复核）`
-    comp.aiCredit.confirmedAt = '2026-12-23'
+    comp.aiCredit.confirmedAt = nowStr.slice(0, 10)
     comp.aiCredit.reviewNote = note || comp.aiCredit.reviewNote
 
     state.timelineEvents.unshift({
       id: `tl-credit-${Date.now()}`,
       companyId,
-      occurredAt: '2026-12-23 09:42',
+      occurredAt: nowStr,
       category: 'org_merge',
       direction: 'system',
       actor: currentUser.value.name,
       title: `人工确认企业信用评估为【${grade} 级】`,
       summary: `复核依据说明：${comp.aiCredit.reviewNote || '已核对海关提单与企业背调档案'}`,
     })
+    pushBusEvent('06 公司客户', '02 数据看板', currentUser.value.name, `确认「${comp.name}」企业信用评估为 ${grade} 级`)
     notifyToast(`已确认「${comp.name}」信用评估等级为 ${grade} 级并留痕！`)
   }
 
@@ -368,11 +621,17 @@ export function useCrmStore() {
     targetCompanies: CompanyAccount[]
     visibility: '本人可见' | '授权团队'
     recipientRule: CompanySegment['recipientRule']
+    manualContactMap?: Record<string, string>
     executeAction: 'save_only' | 'send_renewal_mail' | 'dispatch_followups'
-  }): CompanySegment {
+  }): CompanySegment | null {
+    if (currentUser.value.role === 'auditor') {
+      notifyToast('权限拦截：审核岗不可发起客群营销或派发销售回访', 'warning')
+      return null
+    }
     // 严格剔除黑名单禁联企业与无负责人公海客户（PDF P17: 禁联不得外联，未分配先交主管指派）
     const validCompanies = params.targetCompanies.filter((c) => !c.isBlacklisted)
     const segId = `seg-${Date.now()}`
+    const nowStr = formatNowTimestamp()
 
     const newSeg: CompanySegment = {
       id: segId,
@@ -384,26 +643,26 @@ export function useCrmStore() {
       visibility: params.visibility,
       ownerName: currentUser.value.name,
       recipientRule: params.recipientRule,
-      createdAt: '2026-12-23 09:45',
-      updatedAt: '2026-12-23 09:45',
+      createdAt: nowStr,
+      updatedAt: nowStr,
       batches: [],
     }
 
     if (params.executeAction === 'send_renewal_mail') {
-      // 按主联系人邮箱去重并剔除退订/退信/缺失
+      // 按选定收件规则解析联系人邮箱去重，并剔除退订/退信/缺失
       const seenEmails = new Set<string>()
       let deliverableCount = 0
       validCompanies.forEach((comp) => {
-        const ct = comp.contacts.find((x) => x.isPrimary) || comp.contacts[0]
+        const ct = resolveRecipientContact(comp, params.recipientRule, params.manualContactMap)
         if (ct && ct.mailStatus === 'deliverable' && ct.email && !seenEmails.has(ct.email)) {
           seenEmails.add(ct.email)
           deliverableCount += 1
-          comp.lastContactAt = '2026-12-23 09:45' // 发出邮件仅更新最近联系时间
+          comp.lastContactAt = nowStr // 发出邮件仅更新最近联系时间
         }
       })
       newSeg.batches.push({
         batchId: `BATCH-${Date.now().toString().slice(-6)}`,
-        executedAt: '2026-12-23 09:45',
+        executedAt: nowStr,
         actionType: '续费营销邮件',
         snapshotCount: validCompanies.length,
         deliverableMailCount: deliverableCount,
@@ -414,16 +673,17 @@ export function useCrmStore() {
         completedFollowUps: 0,
         overdueFollowUps: 0,
         renewedOrConvertedCount: 0,
-        nextStepAdvice: `已向 ${deliverableCount} 家可发送主联系人投递双语续费提醒（已自动排除禁联企业与退订邮箱），等待客户有效回信转入待办。`,
+        nextStepAdvice: `已按「${params.recipientRule}」策略向 ${deliverableCount} 家可发送联系人投递双语续费提醒（已排除禁联与退订邮箱），等待有效回信转入待办。`,
         snapshotCompanyIds: validCompanies.map((c) => c.id),
       })
+      pushBusEvent('06 公司客户', '03 邮件', currentUser.value.name, `创建客群「${newSeg.name}」并发起续费邮件批次（实发 ${deliverableCount} 封）`)
       notifyToast(`客群「${newSeg.name}」已保存并发起批次发信：命中 ${validCompanies.length} 家，实际可发 ${deliverableCount} 封！`)
     } else if (params.executeAction === 'dispatch_followups') {
       let createdCount = 0
       let reusedCount = 0
       const assignedCompanies = validCompanies.filter((c) => Boolean(c.ownerName))
       assignedCompanies.forEach((comp) => {
-        const ct = comp.contacts.find((x) => x.isPrimary) || comp.contacts[0]
+        const ct = resolveRecipientContact(comp, params.recipientRule, params.manualContactMap)
         const res = upsertSharedTask({
           targetType: 'company',
           targetId: comp.id,
@@ -431,7 +691,7 @@ export function useCrmStore() {
           contactName: ct?.name || '主联系人',
           taskCategory: '续费回访',
           title: `客群回访：${params.name}（核对使用成果与续签意向）`,
-          dueDate: '2026-12-25',
+          dueDate: '2026-12-26',
           dueTime: '15:00',
           ownerName: comp.ownerName || currentUser.value.name,
           sourceSegmentId: segId,
@@ -443,7 +703,7 @@ export function useCrmStore() {
       })
       newSeg.batches.push({
         batchId: `BATCH-${Date.now().toString().slice(-6)}`,
-        executedAt: '2026-12-23 09:45',
+        executedAt: nowStr,
         actionType: '续费回访派单',
         snapshotCount: assignedCompanies.length,
         newTasksCreated: createdCount,
@@ -454,10 +714,12 @@ export function useCrmStore() {
         nextStepAdvice: `本次新建任务 ${createdCount} 项，沿用已有未结任务 ${reusedCount} 项，已同步至各负责人「My工作台 → 我的日程」。`,
         snapshotCompanyIds: assignedCompanies.map((c) => c.id),
       })
+      pushBusEvent('06 公司客户', '01 My工作台', currentUser.value.name, `客群「${newSeg.name}」派发回访：新建 ${createdCount} 项、沿用 ${reusedCount} 项`)
       notifyToast(
         `客群「${newSeg.name}」已派单：新建 ${createdCount} 项，沿用已有任务 ${reusedCount} 项，已同步至工作台日程！`
       )
     } else {
+      pushBusEvent('06 公司客户', '03 邮件', currentUser.value.name, `保存${params.segmentType === 'dynamic' ? '动态' : '固定'}公司客群「${newSeg.name}」供分群营销调用`)
       notifyToast(`公司客群「${newSeg.name}」已保存至「我的客群」！`)
     }
 
@@ -584,8 +846,114 @@ export function useCrmStore() {
     const comp = state.companies.find((c) => c.id === companyId)
     const deal = comp?.deals.find((d) => d.id === dealId)
     if (!comp || !deal) return
+    if (!canEditCompanyForUser(comp, currentUser.value)) {
+      notifyToast('权限拦截：只读视角不可变更商机阶段', 'warning')
+      return
+    }
     deal.stage = nextStage
     notifyToast(`商机「${deal.title}」阶段已推进至：${nextStage}`)
+  }
+
+  // 规划稿 P19：商机未成交登记原因与后续复查日（自动派发复查日程至工作台）
+  function markDealLostWithRecheck(companyId: string, dealId: string, lostReason: string, recheckDate: string) {
+    const comp = state.companies.find((c) => c.id === companyId)
+    const deal = comp?.deals.find((d) => d.id === dealId)
+    if (!comp || !deal) return
+    if (!canEditCompanyForUser(comp, currentUser.value)) {
+      notifyToast('权限拦截：只读视角不可操作商机', 'warning')
+      return
+    }
+    const nowStr = formatNowTimestamp()
+    deal.stage = '未成交'
+    deal.lostReason = lostReason
+    deal.recheckDate = recheckDate
+
+    const primary = comp.contacts.find((c) => c.isPrimary) || comp.contacts[0]
+    if (recheckDate) {
+      upsertSharedTask({
+        targetType: 'company',
+        targetId: comp.id,
+        targetName: comp.name,
+        contactName: primary?.name || '主联系人',
+        taskCategory: '常规跟进',
+        title: `未成交复查回访：${deal.title}`,
+        dueDate: recheckDate,
+        dueTime: '10:30',
+        ownerName: comp.ownerName || currentUser.value.name,
+        note: `原未成交原因：${lostReason}`,
+      })
+    }
+
+    state.timelineEvents.unshift({
+      id: `tl-lost-${Date.now()}`,
+      companyId,
+      occurredAt: nowStr,
+      category: 'sales_comm',
+      direction: 'system',
+      actor: currentUser.value.name,
+      title: `商机阶段更新为【暂未成交】并设定复查日`,
+      summary: `商机：${deal.title} · 未成交原因：${lostReason}${recheckDate ? ` · 已生成 ${recheckDate} 复查日程` : ''}`,
+    })
+    pushBusEvent('06 公司客户', '01 My工作台 / 02 数据看板', currentUser.value.name, `登记「${comp.name}」商机未成交原因并预约 ${recheckDate} 复查`)
+    notifyToast(`已记录未成交原因，并在工作台生成 ${recheckDate} 复查回访日程！`, 'info')
+  }
+
+  // 规划稿 P14 & P20：企业认证三态分离流转（提醒补件 -> 客户重交[自动办结销售补件任务] -> 审核通过）
+  function syncVerificationProgress(
+    companyId: string,
+    nextStatus: 'rejected_notified' | 'resubmitted_pending' | 'verified'
+  ) {
+    const comp = state.companies.find((c) => c.id === companyId)
+    if (!comp) return
+    const nowStr = formatNowTimestamp()
+    comp.verificationStatus = nextStatus
+
+    let closedPatchTasks = 0
+    if (nextStatus === 'resubmitted_pending') {
+      comp.verificationVersionNote = `客户已于 ${nowStr} 重新提交补件资料，销售补件跟进结束，等待现有平台审核岗复审`
+      state.tasks.forEach((t) => {
+        if (t.targetType === 'company' && t.targetId === companyId && t.taskCategory === '认证补件' && t.status !== 'completed') {
+          t.status = 'completed'
+          t.note = `${t.note} | [系统自动结案：客户已重新提交补件，转现有平台审核岗复审]`
+          closedPatchTasks += 1
+        }
+      })
+    } else if (nextStatus === 'verified') {
+      comp.verificationVersionNote = `现有平台审核岗于 ${nowStr} 复审通过全部资质文件`
+      comp.profileCompleteness = Math.max(comp.profileCompleteness, 92)
+    } else {
+      comp.verificationVersionNote = `认证驳回，销售已于 ${nowStr} 发送缺项补件清单`
+    }
+
+    state.timelineEvents.unshift({
+      id: `tl-ver-${Date.now()}`,
+      companyId,
+      occurredAt: nowStr,
+      category: 'platform_event',
+      direction: 'system',
+      actor: currentUser.value.name,
+      title:
+        nextStatus === 'resubmitted_pending'
+          ? '平台状态同步：客户已重新提交认证补件（补件任务自动结案）'
+          : nextStatus === 'verified'
+            ? '平台状态同步：企业资质认证审核已通过'
+            : '销售动作：已向客户发送认证缺项补件清单',
+      summary: comp.verificationVersionNote,
+    })
+
+    pushBusEvent(
+      '07 平台数据同步',
+      '06 公司客户 / 01 My工作台',
+      currentUser.value.name,
+      `同步「${comp.name}」认证状态为 ${nextStatus}${closedPatchTasks ? `，自动结案 ${closedPatchTasks} 条补件任务` : ''}`
+    )
+    notifyToast(
+      nextStatus === 'resubmitted_pending'
+        ? `已同步「客户已重新提交补件」：自动办结 ${closedPatchTasks} 条销售补件任务，流转至平台审核岗复审！`
+        : nextStatus === 'verified'
+          ? `已同步「${comp.name}」企业认证通过状态！`
+          : '已记录发送补件清单状态！'
+    )
   }
 
   function addMembershipPeriod(companyId: string, period: Omit<MembershipPeriod, 'id'>) {
@@ -597,7 +965,7 @@ export function useCrmStore() {
     })
     comp.currentTier = period.tier
     comp.membershipExpireDate = period.endDate
-    comp.daysToExpire = 365
+    comp.daysToExpire = computeDaysToExpire(period.endDate) ?? 365
     comp.membershipState =
       period.grantType === 'paid_annual' || period.grantType === 'upgrade_diff'
         ? '付费在期·已续签'
@@ -692,19 +1060,121 @@ export function useCrmStore() {
     }
   })
 
+  // 供顶部通知铃铛使用的角色级实时业务提醒（PDF P7：公海回信优先、逾期日程、认证补件、紧急续签）
+  const roleAlerts = computed(() => {
+    const isTeamScope = currentUser.value.role === 'manager' || currentUser.value.role === 'admin'
+    const isAuditor = currentUser.value.role === 'auditor'
+    const myName = currentUser.value.name
+    const items: {
+      id: string
+      level: 'urgent' | 'warning' | 'info'
+      badge: string
+      title: string
+      desc: string
+      companyId?: string
+      moduleId?: ModuleId
+    }[] = []
+
+    // 1. 公海客户主动回信优先提醒（审核岗不展示认领提醒）
+    if (!isAuditor) {
+      state.companies
+        .filter((c) => !c.isBlacklisted && c.ownerName === null && c.effectiveCommCount30d > 0)
+        .forEach((c) => {
+          items.push({
+            id: `alert-pool-${c.id}`,
+            level: 'urgent',
+            badge: '公海回信',
+            title: `${c.name} 主动回信待认领`,
+            desc: `最近有效回复：${c.lastEffectiveCommAt || '近期'} · 点此打开档案一键认领`,
+            companyId: c.id,
+          })
+        })
+    }
+
+    // 2. 逾期未办跟进日程
+    state.tasks
+      .filter((t) => t.status === 'overdue' && (isTeamScope || t.ownerName === myName))
+      .forEach((t) => {
+        items.push({
+          id: `alert-overdue-${t.id}`,
+          level: 'urgent',
+          badge: '日程逾期',
+          title: `${t.targetName} · ${t.title}`,
+          desc: `原定 ${t.dueDate} ${t.dueTime} · 负责人：${t.ownerName}`,
+          companyId: t.targetType === 'company' ? t.targetId : undefined,
+          moduleId: t.targetType === 'lead' ? '01-workbench' : undefined,
+        })
+      })
+
+    // 3. 企业认证驳回待补件 / 店铺视频待审
+    state.companies
+      .filter(
+        (c) =>
+          !c.isBlacklisted &&
+          (c.verificationStatus === 'rejected_notified' || (isAuditor && c.storeStatus === 'pending_audit')) &&
+          (isTeamScope || isAuditor || c.ownerName === myName)
+      )
+      .forEach((c) => {
+        items.push({
+          id: `alert-audit-${c.id}`,
+          level: 'warning',
+          badge: c.verificationStatus === 'rejected_notified' ? '认证补件' : '店铺待审',
+          title: `${c.name}`,
+          desc:
+            c.verificationStatus === 'rejected_notified'
+              ? c.verificationVersionNote
+              : c.storeAuditNote,
+          companyId: c.id,
+        })
+      })
+
+    // 4. 15天内紧急到期尚未续签或体验待转正
+    if (!isAuditor) {
+      state.companies
+        .filter(
+          (c) =>
+            !c.isBlacklisted &&
+            c.daysToExpire !== null &&
+            c.daysToExpire >= 0 &&
+            c.daysToExpire <= 15 &&
+            (c.membershipState === '付费在期·尚未续签' || c.membershipState === '体验在期') &&
+            (isTeamScope || c.ownerName === myName)
+        )
+        .forEach((c) => {
+          items.push({
+            id: `alert-exp-${c.id}`,
+            level: 'info',
+            badge: `剩 ${c.daysToExpire} 天到期`,
+            title: `${c.name} (${c.currentTier})`,
+            desc: `${c.membershipState} · 负责人：${c.ownerName || '公海'}`,
+            companyId: c.id,
+          })
+        })
+    }
+
+    return items
+  })
+
   return {
     state,
     staffList: STAFF_MEMBERS,
     currentUser,
     activeModuleId,
+    customersSubView,
     selectedCompanyIdForDrawer,
+    sandboxEditCount,
     globalSearchQuery,
     globalSearchResults,
     dashboardMetrics,
+    roleAlerts,
+    busActivityLog,
+    pushBusEvent,
     toastMessage,
     navigateToModule,
+    setCustomersSubView,
     openCompanyDrawer,
     closeCompanyDrawer,
+    resetSandboxData,
     switchCurrentUser,
     claimCompanyFromPool,
     upsertSharedTask,
@@ -716,6 +1186,8 @@ export function useCrmStore() {
     createCompanyAccount,
     addContactToCompany,
     advanceDealStage,
+    markDealLostWithRecheck,
+    syncVerificationProgress,
     addMembershipPeriod,
     transferCompanyOwner,
   }

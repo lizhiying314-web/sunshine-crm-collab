@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   Plus,
   Filter,
@@ -7,7 +7,7 @@ import {
   Layers,
   UserCheck,
   Search, RotateCcw, Info, ChevronRight, SlidersHorizontal, BadgeCheck, Store,
-  Gem, Medal, AlertTriangle, X,
+  Gem, Medal, AlertTriangle, X, ArrowUpDown, Copy, MessageSquarePlus,
   Mail,
   CalendarPlus,
   Trash2,
@@ -20,16 +20,22 @@ import type {
   SegmentCondition,
 } from '../../shared/types'
 import {
+  canEditCompanyForUser,
   evaluateSegmentCompanies,
   maskSensitiveText,
   notifyToast,
+  resolveRecipientContact,
+  shouldMaskCompanyForUser,
   useCrmStore,
 } from '../../shared/crmSharedStore'
 
 const store = useCrmStore()
 
 type SubView = 'directory' | 'segment_builder' | 'my_segments'
-const activeSubView = ref<SubView>('directory')
+const activeSubView = computed<SubView>({
+  get: () => store.customersSubView.value,
+  set: (val) => store.setCustomersSubView(val),
+})
 
 // 派单和保存按钮位于页面底部，切换后从新视图顶部开始阅读。
 watch(activeSubView, () => window.scrollTo(0, 0), { flush: 'post' })
@@ -63,7 +69,23 @@ const storeBadges = {
   rejected: { text: '店铺审核驳回', tone: 'danger' },
 }
 
-// 列表筛选器
+// 列表筛选器 + 快捷异常胶囊 + 表头多列排序
+type QuickLens = 'none' | 'expiring30d' | 'zero_comm' | 'audit_pending'
+const quickLens = ref<QuickLens>('none')
+
+type SortField = 'default' | 'expire' | 'grade' | 'effectiveComm'
+const sortField = ref<SortField>('default')
+const sortDir = ref<'asc' | 'desc'>('asc')
+
+function toggleSort(field: SortField) {
+  if (sortField.value === field) {
+    sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    sortField.value = field
+    sortDir.value = 'asc'
+  }
+}
+
 const defaultFilters = {
   keyword: '',
   country: 'all',
@@ -73,7 +95,53 @@ const defaultFilters = {
   creditGrade: 'all',
 }
 const listFilters = reactive({ ...defaultFilters })
-const resetFilters = () => Object.assign(listFilters, defaultFilters)
+const resetFilters = () => {
+  Object.assign(listFilters, defaultFilters)
+  quickLens.value = 'none'
+  sortField.value = 'default'
+}
+
+// 行内轻量「速记跟进」弹窗状态（无需打开大抽屉即可 3 秒登记一次触达或回复）
+const quickFollowCompany = ref<CompanyAccount | null>(null)
+const quickFollowForm = reactive({
+  mode: 'inbound_effective' as 'inbound_effective' | 'outbound_only',
+  title: '',
+  summary: '',
+})
+
+function openQuickFollowModal(comp: CompanyAccount) {
+  quickFollowCompany.value = comp
+  quickFollowForm.mode = 'inbound_effective'
+  quickFollowForm.title = ''
+  quickFollowForm.summary = ''
+}
+
+function submitQuickFollow() {
+  if (!quickFollowCompany.value) return
+  if (!quickFollowForm.title.trim() || !quickFollowForm.summary.trim()) {
+    notifyToast('请填写沟通主题与简要结论', 'warning')
+    return
+  }
+  const primary = primaryContactOf(quickFollowCompany.value)
+  store.recordCompanyFollowUp({
+    companyId: quickFollowCompany.value.id,
+    contactName: primary?.name || '主联系人',
+    communicationMode: quickFollowForm.mode,
+    channel: 'sales_comm',
+    title: quickFollowForm.title.trim(),
+    summary: quickFollowForm.summary.trim(),
+  })
+  quickFollowCompany.value = null
+}
+
+async function copyContactEmail(email: string, masked: boolean) {
+  if (masked) {
+    notifyToast('未认领或非本人客户邮箱处于脱敏保护中，不可直接复制', 'warning')
+    return
+  }
+  await navigator.clipboard.writeText(email)
+  notifyToast(`已复制邮箱：${email}`, 'info')
+}
 
 // 列表勾选另存为固定客群（落实 PDF P16：“选中部分结果时，可将勾选项另存为固定客群”）
 const selectedIds = ref<string[]>([])
@@ -121,16 +189,54 @@ const scopeCounts = computed(() => {
   }
 })
 
-const filteredCompanies = computed(() => {
+const scopeBaseCompanies = computed(() => {
   const myName = store.currentUser.value.name
-  return roleVisibleCompanies.value
+  return roleVisibleCompanies.value.filter((c) => {
+    if (scopeTab.value === 'mine') return !c.isBlacklisted && c.ownerName === myName
+    if (scopeTab.value === 'pool') return !c.isBlacklisted && c.ownerName === null
+    if (scopeTab.value === 'blacklist') return c.isBlacklisted
+    return !c.isBlacklisted
+  })
+})
+
+const quickLensCounts = computed(() => {
+  const base = scopeBaseCompanies.value
+  return {
+    expiring30d: base.filter(
+      (c) =>
+        c.daysToExpire !== null &&
+        c.daysToExpire >= 0 &&
+        c.daysToExpire <= 30 &&
+        (c.membershipState === '付费在期·尚未续签' || c.membershipState === '体验在期')
+    ).length,
+    zeroComm: base.filter((c) => c.syncStatus !== 'anomaly' && c.effectiveCommCount30d === 0).length,
+    auditPending: base.filter(
+      (c) => c.verificationStatus === 'rejected_notified' || c.storeStatus === 'pending_audit'
+    ).length,
+  }
+})
+
+const gradeRank: Record<string, number> = { S: 1, A: 2, B: 3, C: 4, Unrated: 5 }
+
+const filteredCompanies = computed(() => {
+  const filtered = scopeBaseCompanies.value
     .filter((c) => {
-      if (scopeTab.value === 'mine') return !c.isBlacklisted && c.ownerName === myName
-      if (scopeTab.value === 'pool') return !c.isBlacklisted && c.ownerName === null
-      if (scopeTab.value === 'blacklist') return c.isBlacklisted
-      return !c.isBlacklisted
-    })
-    .filter((c) => {
+      if (quickLens.value === 'expiring30d') {
+        if (
+          !(
+            c.daysToExpire !== null &&
+            c.daysToExpire >= 0 &&
+            c.daysToExpire <= 30 &&
+            (c.membershipState === '付费在期·尚未续签' || c.membershipState === '体验在期')
+          )
+        )
+          return false
+      } else if (quickLens.value === 'zero_comm') {
+        if (!(c.syncStatus !== 'anomaly' && c.effectiveCommCount30d === 0)) return false
+      } else if (quickLens.value === 'audit_pending') {
+        if (!(c.verificationStatus === 'rejected_notified' || c.storeStatus === 'pending_audit')) return false
+      }
+
       if (listFilters.country !== 'all' && c.country !== listFilters.country) return false
       if (listFilters.companyType !== 'all' && c.companyType !== listFilters.companyType) return false
       if (listFilters.stage !== 'all' && c.followUpStage !== listFilters.stage) return false
@@ -145,6 +251,25 @@ const filteredCompanies = computed(() => {
         c.contacts.some((ct) => ct.name.toLowerCase().includes(q) || ct.email.toLowerCase().includes(q))
       )
     })
+
+  if (sortField.value === 'default') return filtered
+  const dir = sortDir.value === 'asc' ? 1 : -1
+  return [...filtered].sort((a, b) => {
+    if (sortField.value === 'expire') {
+      const da = a.daysToExpire ?? 99999
+      const db = b.daysToExpire ?? 99999
+      return (da - db) * dir
+    }
+    if (sortField.value === 'grade') {
+      return ((gradeRank[a.aiCredit.confirmedGrade] || 9) - (gradeRank[b.aiCredit.confirmedGrade] || 9)) * dir
+    }
+    if (sortField.value === 'effectiveComm') {
+      const ta = a.lastEffectiveCommAt || '0000-00-00'
+      const tb = b.lastEffectiveCommAt || '0000-00-00'
+      return ta.localeCompare(tb) * dir
+    }
+    return 0
+  })
 })
 
 const countryOptions = computed(() => {
@@ -299,6 +424,12 @@ function hasExistingOpenRenewalTask(companyId: string): boolean {
   )
 }
 
+const manualRecipientMap = reactive<Record<string, string>>({})
+
+function selectedRecipientOf(comp: CompanyAccount) {
+  return resolveRecipientContact(comp, builderForm.recipientRule, manualRecipientMap)
+}
+
 const segmentTaskPlanStats = computed(() => {
   const assigned = matchedValidCompanies.value.filter((c) => Boolean(c.ownerName))
   const unassignedCount = matchedValidCompanies.value.length - assigned.length
@@ -313,9 +444,9 @@ const segmentTaskPlanStats = computed(() => {
   let deliverableMail = 0
   let excludedMail = 0
   matchedValidCompanies.value.forEach((c) => {
-    const primary = c.contacts.find((ct) => ct.isPrimary) || c.contacts[0]
-    if (primary && primary.mailStatus === 'deliverable' && primary.email && !seenEmails.has(primary.email)) {
-      seenEmails.add(primary.email)
+    const recipient = selectedRecipientOf(c)
+    if (recipient && recipient.mailStatus === 'deliverable' && recipient.email && !seenEmails.has(recipient.email)) {
+      seenEmails.add(recipient.email)
       deliverableMail += 1
     } else {
       excludedMail += 1
@@ -342,7 +473,7 @@ function handleExecuteSegment(action: 'save_only' | 'send_renewal_mail' | 'dispa
     notifyToast('当前筛选条件下没有可纳入的非禁联公司', 'warning')
     return
   }
-  store.saveCompanySegmentAndExecute({
+  const saved = store.saveCompanySegmentAndExecute({
     name: builderForm.name.trim(),
     segmentType: builderForm.segmentType,
     matchLogic: builderForm.matchLogic,
@@ -350,9 +481,25 @@ function handleExecuteSegment(action: 'save_only' | 'send_renewal_mail' | 'dispa
     targetCompanies: matchedValidCompanies.value,
     visibility: builderForm.visibility,
     recipientRule: builderForm.recipientRule,
+    manualContactMap: { ...manualRecipientMap },
     executeAction: action,
   })
-  activeSubView.value = 'my_segments'
+  if (saved) {
+    activeSubView.value = 'my_segments'
+  }
+}
+
+// 动态客群较最近一次执行批次的入群 / 移出成员差异重算（PDF P17）
+function getDynamicSegmentDiff(segId: string) {
+  const seg = store.state.companySegments.find((s) => s.id === segId)
+  if (!seg || seg.segmentType !== 'dynamic' || !seg.batches.length) return null
+  const lastBatchIds = new Set(seg.batches[0].snapshotCompanyIds)
+  const currentMembers = getSegmentCurrentMembers(segId)
+  const currentIds = new Set(currentMembers.map((c) => c.id))
+
+  const added = currentMembers.filter((c) => !lastBatchIds.has(c.id))
+  const removed = store.state.companies.filter((c) => lastBatchIds.has(c.id) && !currentIds.has(c.id))
+  return { added, removed }
 }
 
 // 我的客群中展开查看当时名单
@@ -368,13 +515,28 @@ function getSegmentCurrentMembers(segId: string): CompanyAccount[] {
 }
 
 function shouldMaskRow(comp: CompanyAccount): boolean {
-  if (store.currentUser.value.role === 'admin' || store.currentUser.value.role === 'manager') return false
-  return comp.ownerName === null
+  return shouldMaskCompanyForUser(comp, store.currentUser.value)
 }
+
+const isAuditorView = computed(() => store.currentUser.value.role === 'auditor')
 
 function primaryContactOf(comp: CompanyAccount) {
   return comp.contacts.find((c) => c.isPrimary) || comp.contacts[0]
 }
+
+function handleCustomersEsc(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  if (quickFollowCompany.value) {
+    e.stopPropagation()
+    quickFollowCompany.value = null
+  } else if (showCreateModal.value) {
+    e.stopPropagation()
+    showCreateModal.value = false
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handleCustomersEsc, true))
+onUnmounted(() => window.removeEventListener('keydown', handleCustomersEsc, true))
 </script>
 
 <template>
@@ -415,7 +577,13 @@ function primaryContactOf(comp: CompanyAccount) {
           <button type="button" class="crm-btn crm-btn-outline" @click="activeSubView = 'segment_builder'">
             <SlidersHorizontal :size="15" /> 高级筛选建群
           </button>
-          <button type="button" class="crm-btn crm-btn-primary" title="未认证可先建档" @click="showCreateModal = true">
+          <button
+            type="button"
+            class="crm-btn crm-btn-primary"
+            :disabled="isAuditorView"
+            :title="isAuditorView ? '审核岗仅查阅审批资料，不可新建销售档案' : '未认证可先建档'"
+            @click="showCreateModal = true"
+          >
             <Plus :size="17" /> 新建公司档案
           </button>
         </div>
@@ -448,6 +616,31 @@ function primaryContactOf(comp: CompanyAccount) {
             </button>
           </nav>
           <div class="density" role="group" aria-label="表格行距">
+            <button
+              type="button"
+              class="lens-chip"
+              :class="{ active: quickLens === 'expiring30d' }"
+              @click="quickLens = quickLens === 'expiring30d' ? 'none' : 'expiring30d'"
+            >
+              30天待续/待转 <strong>{{ quickLensCounts.expiring30d }}</strong>
+            </button>
+            <button
+              type="button"
+              class="lens-chip"
+              :class="{ active: quickLens === 'zero_comm' }"
+              @click="quickLens = quickLens === 'zero_comm' ? 'none' : 'zero_comm'"
+            >
+              近30天零有效沟通 <strong>{{ quickLensCounts.zeroComm }}</strong>
+            </button>
+            <button
+              type="button"
+              class="lens-chip"
+              :class="{ active: quickLens === 'audit_pending' }"
+              @click="quickLens = quickLens === 'audit_pending' ? 'none' : 'audit_pending'"
+            >
+              认证/店铺待办 <strong>{{ quickLensCounts.auditPending }}</strong>
+            </button>
+            <span class="lens-sep"></span>
             <button type="button" :aria-pressed="compact" @click="compact = true">紧凑</button>
             <button type="button" :aria-pressed="!compact" @click="compact = false">标准</button>
           </div>
@@ -525,9 +718,21 @@ function primaryContactOf(comp: CompanyAccount) {
                 <th class="col-material">主营品类</th>
                 <th title="公海客户对普通销售脱敏">主联系人</th>
                 <th title="认证与店铺状态独立记录">认证 / 店铺</th>
-                <th>会员档位 / 到期日</th>
-                <th>信用评估</th>
-                <th>最近联系 / 有效沟通</th>
+                <th>
+                  <button type="button" class="th-sort" :class="{ active: sortField === 'expire' }" @click="toggleSort('expire')">
+                    会员档位 / 到期日 <ArrowUpDown :size="12" />
+                  </button>
+                </th>
+                <th>
+                  <button type="button" class="th-sort" :class="{ active: sortField === 'grade' }" @click="toggleSort('grade')">
+                    信用评估 <ArrowUpDown :size="12" />
+                  </button>
+                </th>
+                <th>
+                  <button type="button" class="th-sort" :class="{ active: sortField === 'effectiveComm' }" @click="toggleSort('effectiveComm')">
+                    最近联系 / 有效沟通 <ArrowUpDown :size="12" />
+                  </button>
+                </th>
                 <th>负责人</th>
                 <th class="sticky-action-col">操作</th>
               </tr>
@@ -565,8 +770,19 @@ function primaryContactOf(comp: CompanyAccount) {
                       <strong>{{ primaryContactOf(comp).name }}</strong>
                       <span class="contact-count" :title="comp.contacts.length + ' 位联系人'"><Users :size="12" />{{ comp.contacts.length }}</span>
                     </div>
-                    <div class="cell-sub email" :title="maskSensitiveText(primaryContactOf(comp).email, shouldMaskRow(comp))">
-                      {{ maskSensitiveText(primaryContactOf(comp).email, shouldMaskRow(comp)) }}
+                    <div class="cell-sub email-row">
+                      <span class="email" :title="maskSensitiveText(primaryContactOf(comp).email, shouldMaskRow(comp))">
+                        {{ maskSensitiveText(primaryContactOf(comp).email, shouldMaskRow(comp)) }}
+                      </span>
+                      <button
+                        v-if="!shouldMaskRow(comp) && primaryContactOf(comp).email"
+                        type="button"
+                        class="copy-email-btn"
+                        title="复制主联系人邮箱"
+                        @click.stop="copyContactEmail(primaryContactOf(comp).email, shouldMaskRow(comp))"
+                      >
+                        <Copy :size="11" />
+                      </button>
                     </div>
                   </template>
                 </td>
@@ -631,6 +847,15 @@ function primaryContactOf(comp: CompanyAccount) {
                       @click="store.claimCompanyFromPool(comp.id)"
                     >
                       <UserCheck :size="12" /> 认领
+                    </button>
+                    <button
+                      v-if="canEditCompanyForUser(comp, store.currentUser.value)"
+                      type="button"
+                      class="quick-log-btn"
+                      title="行内快速登记一条联系或回复"
+                      @click="openQuickFollowModal(comp)"
+                    >
+                      <MessageSquarePlus :size="12" /> 速记
                     </button>
                     <button
                       type="button"
@@ -770,12 +995,24 @@ function primaryContactOf(comp: CompanyAccount) {
                   </td>
                   <td class="tabular-nums">{{ comp.membershipExpireDate || '-' }}</td>
                   <td>
-                    <div>{{ primaryContactOf(comp)?.name }}</div>
+                    <template v-if="builderForm.recipientRule === '手选指定联系人' && comp.contacts.length > 1">
+                      <select
+                        :value="selectedRecipientOf(comp)?.id"
+                        class="crm-select"
+                        style="height: 28px; font-size: 12px; padding-block: 2px"
+                        @change="manualRecipientMap[comp.id] = ($event.target as HTMLSelectElement).value"
+                      >
+                        <option v-for="ct in comp.contacts" :key="ct.id" :value="ct.id">
+                          {{ ct.name }} ({{ ct.mailStatus === 'deliverable' ? '可发' : '退订/无效' }})
+                        </option>
+                      </select>
+                    </template>
+                    <div v-else>{{ selectedRecipientOf(comp)?.name }}</div>
                     <span
                       class="cell-sub"
-                      :class="primaryContactOf(comp)?.mailStatus === 'deliverable' ? 'ok-txt' : 'err-txt'"
+                      :class="selectedRecipientOf(comp)?.mailStatus === 'deliverable' ? 'ok-txt' : 'err-txt'"
                     >
-                      {{ primaryContactOf(comp)?.mailStatus === 'deliverable' ? '可发送' : '已退订/缺失' }}
+                      {{ selectedRecipientOf(comp)?.mailStatus === 'deliverable' ? `可发送 · ${selectedRecipientOf(comp)?.title.split('（')[0]}` : '已退订/缺失（自动排除）' }}
                     </span>
                   </td>
                   <td>{{ comp.ownerName || '公海(未分配)' }}</td>
@@ -913,6 +1150,20 @@ function primaryContactOf(comp: CompanyAccount) {
             </div>
           </div>
 
+          <!-- 动态客群实时重算差异提示条（PDF P17: 显示较上次批次新入群与移出的成员） -->
+          <div v-if="getDynamicSegmentDiff(seg.id)" class="dynamic-diff-banner">
+            <strong>动态客群实时重算差异：</strong>
+            <span v-if="getDynamicSegmentDiff(seg.id)!.added.length" class="ok-txt">
+              +{{ getDynamicSegmentDiff(seg.id)!.added.length }} 家新满足条件入群（{{ getDynamicSegmentDiff(seg.id)!.added.map((x) => x.name).join('、') }} · 需人工确认不自动发信）
+            </span>
+            <span v-if="getDynamicSegmentDiff(seg.id)!.removed.length" class="brand-txt ml-8">
+              -{{ getDynamicSegmentDiff(seg.id)!.removed.length }} 家已转正/变更自动移出（{{ getDynamicSegmentDiff(seg.id)!.removed.map((x) => x.name).join('、') }} · 原批次历史统计保留不变）
+            </span>
+            <span v-if="!getDynamicSegmentDiff(seg.id)!.added.length && !getDynamicSegmentDiff(seg.id)!.removed.length">
+              当前实时命中名单与最近一次执行批次一致（无新增或移出成员）。
+            </span>
+          </div>
+
           <!-- 批次结果统计面板 -->
           <div v-if="seg.batches.length" class="batch-list">
             <div v-for="b in seg.batches" :key="b.batchId" class="batch-box">
@@ -1010,6 +1261,40 @@ function primaryContactOf(comp: CompanyAccount) {
         </section>
       </div>
     </template>
+
+    <!-- 行内快捷「速记跟进」轻量弹窗 -->
+    <div v-if="quickFollowCompany" class="modal-backdrop" @click.self="quickFollowCompany = null">
+      <div class="modal-card crm-card" style="max-width: 500px" role="dialog" aria-label="速记客户跟进">
+        <button type="button" class="close-modal" aria-label="关闭" @click="quickFollowCompany = null"><X :size="18" /></button>
+        <div class="modal-head">
+          <div>
+            <h3>速记跟进 · {{ quickFollowCompany.name }}</h3>
+            <p>主联系人：{{ primaryContactOf(quickFollowCompany)?.name || '-' }} · 自动按沟通性质区分更新双时间戳</p>
+          </div>
+        </div>
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 10px">
+          <label class="field">
+            <span>沟通性质（规划稿 P7 口径）</span>
+            <select v-model="quickFollowForm.mode" class="crm-select">
+              <option value="inbound_effective">客户实质回复 / 双向有效沟通（同步更新最近有效沟通）</option>
+              <option value="outbound_only">销售单向发信 / 留言未回（仅更新最近联系时间）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>沟通摘要标题 *</span>
+            <input v-model="quickFollowForm.title" class="crm-input" placeholder="如：WhatsApp 确认下月废铜采购配额" />
+          </label>
+          <label class="field">
+            <span>沟通结论 *</span>
+            <textarea v-model="quickFollowForm.summary" rows="3" class="crm-textarea" placeholder="记录客户回复要点…"></textarea>
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="quickFollowCompany = null">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="submitQuickFollow">保存并更新时间线</button>
+        </div>
+      </div>
+    </div>
 
     <!-- 新建公司销售档案弹窗（PDF P13: 未认证企业也可先建销售档案） -->
     <div v-if="showCreateModal" class="modal-backdrop" @click.self="showCreateModal = false">
@@ -1151,7 +1436,60 @@ h1 { font-size: 20px; font-weight: 650; letter-spacing: .01em; }
 .scope-tabs button.active { color: #c44e08; border-bottom-color: var(--crm-brand); font-weight: 600; }
 .scope-total { color: var(--crm-text-muted); background: #eff1f4; padding: 0 6px; border-radius: 5px; font-size: 12px; }
 .active .scope-total { color: inherit; background: #ffecdd; }
-.density { flex: none; background: var(--crm-bg-hover); padding: 2px; border-radius: 6px; }
+.density { flex: none; background: var(--crm-bg-hover); padding: 2px; border-radius: 6px; gap: 3px; flex-wrap: wrap; }
+.density button.lens-chip {
+  background: #fff;
+  border: 1px solid var(--crm-border);
+  border-radius: 5px;
+  padding: 0 8px;
+  color: var(--crm-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.density button.lens-chip:hover { border-color: var(--crm-brand); color: var(--crm-brand-active); }
+.density button.lens-chip.active {
+  background: var(--crm-brand-soft);
+  border-color: var(--crm-brand);
+  color: var(--crm-brand-active);
+  font-weight: 600;
+}
+.lens-sep { width: 1px; height: 16px; background: var(--crm-border-strong); margin: 0 4px; }
+.th-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.th-sort:hover, .th-sort.active { color: var(--crm-brand-active); font-weight: 600; }
+.email-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.copy-email-btn {
+  border: 0;
+  background: transparent;
+  color: var(--crm-text-subtle);
+  padding: 2px;
+  border-radius: 4px;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+.copy-email-btn:hover { opacity: 1; color: var(--crm-brand); background: var(--crm-brand-soft); }
+.quick-log-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--crm-border);
+  background: #fff;
+  color: var(--crm-text-secondary);
+  font-size: 11.5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.quick-log-btn:hover { border-color: var(--crm-brand); color: var(--crm-brand-active); }
 .density button { border: 0; border-radius: 4px; height: 24px; padding: 0 10px; font-size: 12px; background: transparent; color: var(--crm-text-muted); }
 .density button[aria-pressed=true] { background: white; color: var(--crm-ink); box-shadow: 0 1px 3px #17243422; font-weight: 550; }
 .filter-bar { padding: 10px 14px; gap: 10px; border-bottom: 1px solid var(--crm-border); }
@@ -1496,6 +1834,16 @@ td.sticky-action-col { background: inherit; }
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.dynamic-diff-banner {
+  margin-top: 12px;
+  padding: 9px 14px;
+  border-radius: 8px;
+  background: #F0F9FF;
+  border: 1px solid #BAE6FD;
+  font-size: 12.5px;
+  color: #0C4A6E;
 }
 
 .batch-box {

@@ -17,6 +17,7 @@ export const STAFF_MEMBERS: StaffMember[] = [
   { id: 'staff-chen', name: '陈倩倩', department: '国际业务一部', role: 'sales', roleLabel: '业务员' },
   { id: 'staff-shan', name: '单林涛', department: '国际业务一部', role: 'sales', roleLabel: '业务员' },
   { id: 'staff-xiao', name: '肖楠', department: '国际业务一部', role: 'sales', roleLabel: '业务员' },
+  { id: 'staff-auditor', name: '平台审核岗', department: '风控审核组', role: 'auditor', roleLabel: '审核专员（仅阅审批）' },
 ]
 
 const moduleOwners: Record<ModuleId, string> = {

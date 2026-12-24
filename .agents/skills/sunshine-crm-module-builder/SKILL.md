@@ -49,11 +49,15 @@ description: SUNSHINE CRM 7人团队模块化协作专属开发技能。当团�
 
 ---
 
-## 第 3 步：复用统一设计变量与跨模块交互能力
+## 第 3 步：复用统一设计变量、标准组件库与跨模块交互能力
 
-1. **样式复用**：请直接使用 `src/styles/tokens.css` 中的 CSS 变量（如 `var(--crm-brand)`、`var(--crm-teal)`、`var(--crm-border)`）和 `src/styles/base.css` 中的通用原子类（`.crm-card`、`.crm-btn`、`.crm-btn-primary`、`.crm-btn-outline`、`.crm-btn-soft`、`.crm-input`、`.crm-select`、`.crm-badge-*`、`.crm-table`、`.tabular-nums`）。这样后续用 Codex 最新模型统一升级全站视觉时，你的模块会自动完美适配！
-2. **跨模块穿透**：在你的模块里凡是展示到具体公司客户的地方，给公司名称绑定 `@click="store.openCompanyDrawer(companyId)"`，即可一键滑出 `06 公司客户` 的 360 深度档案抽屉，实现真正的全站丝滑联动！
-3. **角色权限响应**：使用 `store.currentUser.value`（可在顶部通栏随时切换李志颖/陈悦/刘刚/王泽主管/张敏审核岗）动态响应不同岗位的可见范围与操作权限。
+1. **标准组件库（开箱即用）**：请优先导入 `import { CrmPageHeader, CrmStatCard, CrmEmptyState } from '../../shared/ui'` 来构建模块顶部标题栏、核心数据卡片和空状态引导，并复用 `src/styles/tokens.css` 与 `src/styles/base.css` 中的通用原子类（`.crm-card`、`.crm-btn`、`.crm-btn-primary`、`.crm-btn-outline`、`.crm-btn-soft`、`.crm-input`、`.crm-select`、`.crm-badge-*`、`.crm-table`、`.tabular-nums`）。
+2. **权限脱敏与总线脉冲**：
+   - 判断某公司联系方式对当前用户是否需要脱敏，统一调用 `shouldMaskCompanyForUser(company, store.currentUser.value)` + `maskSensitiveText(val, shouldMask)`；
+   - 判断是否允许写操作，调用 `canEditCompanyForUser(company, store.currentUser.value)`；
+   - 当产生跨模块联动操作（如新建日程同步工作台、转化线索进客户库）时，调用 `store.pushBusEvent('你的模块', '目标模块', store.currentUser.value.name, '动作摘要')`。
+3. **跨模块穿透**：在你的模块里凡是展示到具体公司客户的地方，给公司名称绑定 `@click="store.openCompanyDrawer(companyId)"`，即可一键滑出 `06 公司客户` 的 360 深度档案抽屉！
+4. **角色权限响应**：使用 `store.currentUser.value`（可在顶部通栏随时切换 7 人真实视角及平台审核岗测试视角）动态响应不同岗位的可见范围与操作权限。
 
 ---
 

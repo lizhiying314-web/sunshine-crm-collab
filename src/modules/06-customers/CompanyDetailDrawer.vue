@@ -26,7 +26,14 @@ import type {
   MembershipTier,
   TimelineEvent,
 } from '../../shared/types'
-import { maskSensitiveText, notifyToast, useCrmStore } from '../../shared/crmSharedStore'
+import {
+  canEditCompanyForUser,
+  canTransferCompanyForUser,
+  maskSensitiveText,
+  notifyToast,
+  shouldMaskCompanyForUser,
+  useCrmStore,
+} from '../../shared/crmSharedStore'
 
 const props = defineProps<{
   company: CompanyAccount
@@ -38,11 +45,38 @@ const store = useCrmStore()
 type DrawerTab = 'timeline' | 'platform' | 'credit' | 'membership' | 'contacts' | 'profile'
 const activeTab = ref<DrawerTab>('timeline')
 const timelineFilter = ref<'all' | TimelineEvent['category']>('all')
+const drawerElRef = ref<HTMLElement | null>(null)
+const lostDealTargetId = ref<string | null>(null)
+const lostDealForm = reactive({
+  reason: '客户本季度采购预算暂缓，约定下月复查货源需求',
+  recheckDate: '2027-01-15',
+})
 
-// 未认领公海客户对普通销售脱敏（PDF P14）
-const shouldMaskContacts = computed(() => {
-  if (store.currentUser.value.role === 'admin' || store.currentUser.value.role === 'manager') return false
-  return props.company.ownerName === null
+// 未认领公海客户或他人私海客户对普通销售脱敏；审核岗/本人/主管只读或可写校验（PDF P14）
+const shouldMaskContacts = computed(() =>
+  shouldMaskCompanyForUser(props.company, store.currentUser.value)
+)
+
+const canEditThisCompany = computed(() =>
+  canEditCompanyForUser(props.company, store.currentUser.value)
+)
+
+const canTransferThisCompany = computed(() =>
+  canTransferCompanyForUser(props.company, store.currentUser.value)
+)
+
+const readonlyReason = computed(() => {
+  if (props.company.isBlacklisted) return null // 黑名单已有专门红色警示条
+  if (store.currentUser.value.role === 'auditor') {
+    return '当前为「平台审核岗」视角：仅查阅企业资质与店铺审核资料，不可认领客户、记录销售跟进或转交归属（规划稿 P14）。'
+  }
+  if (props.company.ownerName === null) {
+    return '当前公司位于公海池：普通业务员视角下联系方式已脱敏，点击右上角「认领至我的客户」后即可解锁完整联系信息并登记跟进。'
+  }
+  if (!canEditThisCompany.value) {
+    return `当前公司归属于「${props.company.ownerName}」：跨业务员查阅时联系方式已脱敏且处于只读保护状态（组长/总经理视角可跨组督办转派）。`
+  }
+  return null
 })
 
 const companyEvents = computed(() => {
@@ -118,6 +152,8 @@ watch(
   () => props.company,
   (comp) => {
     transferForm.newOwner = ''
+    lostDealTargetId.value = null
+    drawerElRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
     const primary = comp.contacts.find((c) => c.isPrimary) || comp.contacts[0]
     followUpForm.contactName = primary?.name || '主联系人'
     creditForm.grade =
@@ -284,7 +320,7 @@ const dealStages: DealOpportunity['stage'][] = [
 
 <template>
   <div class="detail-backdrop" @click.self="emit('close')">
-    <div class="detail-drawer" role="dialog" aria-modal="true" :aria-label="company.name">
+    <div ref="drawerElRef" class="detail-drawer" role="dialog" aria-modal="true" :aria-label="company.name">
       <!-- 1. 顶部企业标识头 -->
       <header class="detail-header">
         <div class="dh-left">
@@ -332,6 +368,12 @@ const dealStages: DealOpportunity['stage'][] = [
           <strong>【整企禁联黑名单】禁止任何对外营销发信、客群派单或公海流转！</strong>
           <p>封禁原因：{{ company.blacklistReason }}（复核审批：{{ company.blacklistApprovedBy }}）</p>
         </div>
+      </div>
+
+      <!-- 权限脱敏与只读保护提示条（PDF P14） -->
+      <div v-else-if="readonlyReason" class="readonly-banner">
+        <AlertCircle :size="16" />
+        <span>{{ readonlyReason }}</span>
       </div>
 
       <!-- 2. 固定跟进摘要卡（严格对齐 PDF P13：展示负责人、跟进次数、最近联系、有效沟通、平台行为与下次日程） -->
@@ -496,8 +538,13 @@ const dealStages: DealOpportunity['stage'][] = [
             </div>
 
             <div class="form-footer">
-              <button type="button" class="crm-btn crm-btn-primary" @click="submitFollowUp">
-                <Send :size="13" /> 保存跟进记录
+              <button
+                type="button"
+                class="crm-btn crm-btn-primary"
+                :disabled="!canEditThisCompany"
+                @click="submitFollowUp"
+              >
+                <Send :size="13" /> {{ canEditThisCompany ? '保存跟进记录' : '只读保护（请先认领或切换负责人）' }}
               </button>
             </div>
           </div>
@@ -629,6 +676,26 @@ const dealStages: DealOpportunity['stage'][] = [
                 </a>
               </div>
               <p class="audit-note">版本与审核意见：{{ company.verificationVersionNote }}</p>
+              <div v-if="!company.isBlacklisted" class="audit-sim-bar">
+                <span class="sim-label">状态流转联调（P14/P20 三态分离）：</span>
+                <button
+                  v-if="company.verificationStatus === 'rejected_notified'"
+                  type="button"
+                  class="crm-btn crm-btn-soft crm-btn-sm"
+                  @click="store.syncVerificationProgress(company.id, 'resubmitted_pending')"
+                >
+                  标记客户已重交补件（自动结案补件任务）
+                </button>
+                <button
+                  v-if="company.verificationStatus === 'resubmitted_pending' || store.currentUser.value.role === 'auditor' || store.currentUser.value.role === 'manager'"
+                  v-show="company.verificationStatus !== 'verified'"
+                  type="button"
+                  class="crm-btn crm-btn-teal crm-btn-sm"
+                  @click="store.syncVerificationProgress(company.id, 'verified')"
+                >
+                  同步平台审核已通过
+                </button>
+              </div>
             </div>
 
             <div class="crm-card audit-card">
@@ -825,9 +892,33 @@ const dealStages: DealOpportunity['stage'][] = [
                     type="button"
                     class="stage-pill"
                     :class="{ current: deal.stage === st }"
+                    :disabled="!canEditThisCompany"
                     @click="store.advanceDealStage(company.id, deal.id, st)"
                   >
                     {{ st }}
+                  </button>
+                  <button
+                    type="button"
+                    class="stage-pill lost-pill"
+                    :class="{ current: deal.stage === '未成交' }"
+                    :disabled="!canEditThisCompany"
+                    @click="lostDealTargetId = lostDealTargetId === deal.id ? null : deal.id"
+                  >
+                    暂未成交 (登记原因与复查日)
+                  </button>
+                </div>
+                <div v-if="deal.lostReason" class="cell-sub mt-4" style="color: #B45309">
+                  未成交原因：{{ deal.lostReason }} <template v-if="deal.recheckDate">· 预约复查日：{{ deal.recheckDate }}</template>
+                </div>
+                <div v-if="lostDealTargetId === deal.id" class="lost-deal-box">
+                  <input v-model="lostDealForm.reason" class="crm-input flex-1" placeholder="填写未成交/未续签原因（必填）" />
+                  <input v-model="lostDealForm.recheckDate" type="date" class="crm-input" title="后续复查回访日期" />
+                  <button
+                    type="button"
+                    class="crm-btn crm-btn-primary crm-btn-sm"
+                    @click="store.markDealLostWithRecheck(company.id, deal.id, lostDealForm.reason, lostDealForm.recheckDate); lostDealTargetId = null"
+                  >
+                    确认并派发复查日程
                   </button>
                 </div>
               </div>
@@ -1085,10 +1176,14 @@ const dealStages: DealOpportunity['stage'][] = [
             <div class="form-grid-3">
               <label class="field">
                 <span>接手负责人</span>
-                <select v-model="transferForm.newOwner" class="crm-select">
+                <select v-model="transferForm.newOwner" class="crm-select" :disabled="!canTransferThisCompany">
                   <option disabled value="">请选择接手人</option>
-                  <option v-for="person in store.staffList" :key="person.id"
-                    :value="person.name" :disabled="person.name === company.ownerName">
+                  <option
+                    v-for="person in store.staffList.filter((p) => p.role !== 'auditor')"
+                    :key="person.id"
+                    :value="person.name"
+                    :disabled="person.name === company.ownerName"
+                  >
                     {{ person.name }} · {{ person.roleLabel }}
                   </option>
                 </select>
@@ -1102,7 +1197,7 @@ const dealStages: DealOpportunity['stage'][] = [
               <button
                 type="button"
                 class="crm-btn crm-btn-soft"
-                :disabled="!transferForm.newOwner || transferForm.newOwner === company.ownerName"
+                :disabled="!canTransferThisCompany || !transferForm.newOwner || transferForm.newOwner === company.ownerName"
                 @click="store.transferCompanyOwner(company.id, transferForm.newOwner, transferForm.reason)"
               >
                 确认转交客户及未结日程
@@ -1190,6 +1285,17 @@ const dealStages: DealOpportunity['stage'][] = [
   display: flex;
   align-items: center;
   gap: 10px;
+  font-size: 12.5px;
+}
+
+.readonly-banner {
+  background: #EFF6FF;
+  border-bottom: 1px solid #BFDBFE;
+  color: #1E40AF;
+  padding: 8px 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12.5px;
 }
 
@@ -1607,6 +1713,33 @@ const dealStages: DealOpportunity['stage'][] = [
   margin-top: 8px;
   font-size: 12.5px;
   color: var(--crm-text-secondary);
+}
+
+.audit-sim-bar {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--crm-border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sim-label {
+  font-size: 11.5px;
+  color: var(--crm-text-muted);
+}
+
+.lost-pill.current {
+  background: #991B1B;
+  border-color: #991B1B;
+}
+
+.lost-deal-box {
+  margin-top: 10px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .simple-list {

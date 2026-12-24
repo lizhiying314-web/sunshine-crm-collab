@@ -10,6 +10,8 @@ import {
   ExternalLink,
   AlertTriangle,
   ArrowUpRight,
+  Terminal,
+  Activity,
 } from 'lucide-vue-next'
 import type { ModuleMeta } from '../shared/types'
 import { notifyToast, useCrmStore } from '../shared/crmSharedStore'
@@ -24,17 +26,30 @@ const owner = computed(() => moduleOwner(props.meta.id))
 
 const aiPromptText = computed(() => {
   return `我正在参与 7 人团队的 SUNSHINE CRM 平台开发。
-我负责的模块是：【${props.meta.code} ${props.meta.name}】（负责人：${owner.value.name}）。
+我负责的模块是：【${props.meta.code} ${props.meta.name}】（负责人：${owner.value.name} · ${owner.value.roleLabel}）。
 
 请严格按照以下规范帮我生成并接入完整的可交互页面：
 1. 先阅读根目录的 \`AGENTS.md\`、\`.agents/skills/sunshine-crm-module-builder/SKILL.md\` 和 \`docs/MODULE_LOGIC_SPECS.md\`；
 2. 【零冲突红线】：只修改我专属文件夹 \`${props.folderPath}\` 内的文件（把当前占位组件替换为完整业务界面，也可在本目录下拆分子组件），不要修改其他人的模块目录；
-3. 【跨模块数据打通】：通过 \`import { useCrmStore } from '../../shared/crmSharedStore'\` 读写全局共享任务、客群、线索、公司档案与当前角色视角（支持点击公司直接调用 \`store.openCompanyDrawer(companyId)\` 查看李志颖负责的公司 360 档案）；
+3. 【标准组件与跨模块数据打通】：
+   - 直接复用共享标准组件：\`import { CrmPageHeader, CrmStatCard, CrmEmptyState } from '../../shared/ui'\` 及 \`src/styles/base.css\` 原子样式；
+   - 通过 \`import { useCrmStore, shouldMaskCompanyForUser } from '../../shared/crmSharedStore'\` 读写全局共享任务、客群、线索、公司档案与角色权限（点击公司调用 \`store.openCompanyDrawer(companyId)\` 滑出 360 档案；跨模块写操作调用 \`store.pushBusEvent(...)\` 记录联动脉冲）；
 4. 【必须落地的二级功能与业务规则】：
 ${props.meta.subFeatures.map((s, idx) => `   ${idx + 1}) ${s.title}（${s.subtitle}）：${s.rules.join('；')}`).join('\n')}
 ${props.meta.handwrittenNotes.length ? `5. 【会议手写最新拍板修订】：\n   - ${props.meta.handwrittenNotes.join('\n   - ')}` : ''}
-6. 开发完成后，把 \`${props.folderPath}module.meta.ts\` 中的 \`status\` 改为 \`'completed'\`、\`progressPercent\` 改为 \`100\`，并执行 \`npm run build\` 验证零 TypeScript 和打包报错。`
+6. 开发完成后，把 \`${props.folderPath}module.meta.ts\` 中的 \`status\` 改为 \`'completed'\`、\`progressPercent\` 改为 \`100\`，执行 \`npm run build\` 验证零报错后运行 \`npm run sync:push\` 同步至线上测试网。`
 })
+
+async function copyCloneCmd() {
+  const cmd = 'git clone https://github.com/lizhiying314-web/sunshine-crm-collab.git && cd sunshine-crm-collab && npm install && npm run dev'
+  await navigator.clipboard.writeText(cmd)
+  notifyToast('已复制首次克隆与本地启动命令！', 'info')
+}
+
+async function copyPushCmd() {
+  await navigator.clipboard.writeText('npm run sync:push')
+  notifyToast('已复制一键检查并推送更新命令 (npm run sync:push)！', 'info')
+}
 
 async function handleCopyPrompt() {
   await navigator.clipboard.writeText(aiPromptText.value)
@@ -84,7 +99,15 @@ function tagLabel(tag?: string) {
         <button type="button" class="crm-btn crm-btn-primary copy-big-btn" @click="handleCopyPrompt">
           <Copy :size="15" /> 一键复制 {{ owner.name }} 的专属 AI 开发指令
         </button>
-        <span class="cta-sub">支持 Codex / Cursor / Claude Code / Antigravity 直接读取内置 Skill 生成</span>
+        <div class="git-quick-btns">
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="copyCloneCmd">
+            <Terminal :size="12" /> 复制首次克隆命令
+          </button>
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="copyPushCmd">
+            <Terminal :size="12" /> 复制一键推送 (sync:push)
+          </button>
+        </div>
+        <span class="cta-sub">已内置防白屏容错舱、标准组件库 <code>src/shared/ui</code> 与开发 Skill</span>
       </div>
     </section>
 
@@ -262,6 +285,19 @@ function tagLabel(tag?: string) {
           <div class="dep-tags">
             <span class="dep-label">可用共享接口：</span>
             <code v-for="d in meta.sharedDependencies" :key="d" class="dep-code">{{ d }}</code>
+            <code class="dep-code">src/shared/ui (CrmPageHeader / CrmStatCard / CrmEmptyState)</code>
+          </div>
+
+          <!-- 实时跨模块事件总线脉冲流 -->
+          <div class="bus-feed-box">
+            <div class="bus-feed-title">
+              <Activity :size="13" />
+              <span>跨模块事件总线实时脉冲（最新 3 条联动轨迹）</span>
+            </div>
+            <div v-for="ev in store.busActivityLog.value.slice(0, 3)" :key="ev.id" class="bus-feed-item">
+              <span class="bf-route">{{ ev.sourceModule }} → {{ ev.targetModules }}</span>
+              <span class="bf-text">{{ ev.summary }}（{{ ev.actor }} · {{ ev.time }}）</span>
+            </div>
           </div>
         </section>
 
@@ -380,6 +416,46 @@ function tagLabel(tag?: string) {
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
+}
+
+.git-quick-btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bus-feed-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #F8FAFC;
+  border: 1px dashed var(--crm-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bus-feed-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--crm-teal);
+}
+
+.bus-feed-item {
+  font-size: 11.5px;
+  color: var(--crm-text-secondary);
+  display: flex;
+  flex-direction: column;
+}
+
+.bf-route {
+  font-family: var(--crm-font-mono);
+  font-weight: 600;
+  color: var(--crm-ink);
+  font-size: 11px;
 }
 
 .copy-big-btn {

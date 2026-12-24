@@ -1,12 +1,23 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { moduleOwner } from '../shared/mockSeedData'
-import { X, CheckCircle2, FolderGit2, Copy, ArrowRight, Sparkles } from 'lucide-vue-next'
+import { X, CheckCircle2, FolderGit2, Copy, ArrowRight, Sparkles, Terminal } from 'lucide-vue-next'
 import { CRM_MODULES, type RegisteredCrmModule } from './moduleRegistry'
 import { notifyToast, useCrmStore } from '../shared/crmSharedStore'
 import type { ModuleId } from '../shared/types'
 
 const emit = defineEmits<{ (e: 'close'): void }>()
 const store = useCrmStore()
+
+const overallProgress = computed(() => {
+  const sum = CRM_MODULES.reduce((acc, m) => acc + (m.meta.progressPercent || 0), 0)
+  return Math.round(sum / CRM_MODULES.length)
+})
+
+async function copyQuickCommand(cmd: string, label: string) {
+  await navigator.clipboard.writeText(cmd)
+  notifyToast(`已复制${label}！`, 'info')
+}
 
 function buildColleaguePrompt(mod: RegisteredCrmModule): string {
   return `你好！我们 7 个人正在协作开发 SUNSHINE CRM 平台。
@@ -15,7 +26,7 @@ function buildColleaguePrompt(mod: RegisteredCrmModule): string {
 请按以下步骤帮我完整开发我的模块：
 1. 先阅读项目根目录的 AGENTS.md、.agents/skills/sunshine-crm-module-builder/SKILL.md 以及 docs/MODULE_LOGIC_SPECS.md 中关于「${mod.meta.code} ${mod.meta.name}」的业务逻辑与会议手写修订要求；
 2. 严格遵守文件隔离红线：只允许新增或修改我专属目录 \`${mod.folderPath}\` 下的文件，绝对不要改动其他 6 位同事的目录或底层共享框架；
-3. 直接调用 \`src/shared/crmSharedStore.ts\` 中的 \`useCrmStore()\` 共享状态与跨模块方法（如打开公司详情 \`openCompanyDrawer\`、同步日程任务 \`upsertSharedTask\`、读取客群与统计口径），复用 \`src/styles/base.css\` 的统一企业级样式；
+3. 直接调用 \`src/shared/crmSharedStore.ts\` 中的 \`useCrmStore()\`、\`shouldMaskCompanyForUser\` 以及 \`src/shared/ui\` 标准组件（\`CrmPageHeader / CrmStatCard / CrmEmptyState\`），复用 \`src/styles/base.css\` 的统一企业级样式；
 4. 完整实现以下二级功能与业务规则：
 ${mod.meta.subFeatures.map((f) => `   - ${f.title}（${f.subtitle}）：${f.rules.join('；')}`).join('\n')}
 ${mod.meta.handwrittenNotes.length ? `5. 特别落实会议手写批注：${mod.meta.handwrittenNotes.join('；')}` : ''}
@@ -47,6 +58,35 @@ function jumpTo(id: ModuleId) {
       </div>
 
       <div class="drawer-body">
+        <!-- 全团队整体就绪度与一键 Git 同步条 -->
+        <div class="progress-overview crm-card">
+          <div class="po-top">
+            <div>
+              <strong>全平台就绪进度：框架底座 100% + 模块综合 {{ overallProgress }}%</strong>
+              <span class="po-sub">线上测试网：https://lizhiying314-web.github.io/sunshine-crm-collab/</span>
+            </div>
+            <div class="po-btns">
+              <button
+                type="button"
+                class="crm-btn crm-btn-outline crm-btn-sm"
+                @click="copyQuickCommand('npm run sync:pull', '拉取最新进度命令 (npm run sync:pull)')"
+              >
+                <Terminal :size="12" /> 复制拉取命令
+              </button>
+              <button
+                type="button"
+                class="crm-btn crm-btn-soft crm-btn-sm"
+                @click="copyQuickCommand('npm run sync:push', '一键检查并推送命令 (npm run sync:push)')"
+              >
+                <Terminal :size="12" /> 复制推送命令
+              </button>
+            </div>
+          </div>
+          <div class="po-track">
+            <div class="po-fill" :style="{ width: `${overallProgress}%` }"></div>
+          </div>
+        </div>
+
         <!-- 架构说明卡 -->
         <div class="arch-banner">
           <div class="arch-item">
@@ -177,6 +217,49 @@ function jumpTo(id: ModuleId) {
   grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   margin-bottom: 18px;
+}
+
+.progress-overview {
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.po-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.po-top strong {
+  display: block;
+  font-size: 13.5px;
+  color: var(--crm-ink);
+}
+
+.po-sub {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.po-btns {
+  display: flex;
+  gap: 8px;
+}
+
+.po-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #E2E8F0;
+  overflow: hidden;
+}
+
+.po-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--crm-brand), var(--crm-teal));
 }
 
 .arch-item {
