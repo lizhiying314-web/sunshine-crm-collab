@@ -1,13 +1,15 @@
 import type { ModuleId, UserRole } from '../../shared/types'
 
-export type AccountStatus = 'active' | 'disabled' | 'handover_done'
+export type AccountStatus = 'active' | 'disabled'
 
 export interface DepartmentGroup {
   id: string
+  deptCode: string
   deptName: string
   groupName: string
   leaderName: string
-  memberCount?: number
+  parentDept: string
+  status: 'active' | 'disabled'
   description: string
 }
 
@@ -22,10 +24,9 @@ export interface AdminAccountItem {
   role: UserRole
   roleLabel: string
   isSuperAdmin: boolean
+  isSystemSeed?: boolean
   status: AccountStatus
   lastLoginAt: string
-  handoverTo?: string
-  handoverAt?: string
 }
 
 export type DataVisibilityScope =
@@ -145,32 +146,28 @@ export interface CrmFieldConfig {
   group: FieldGroupCategory
   inputType: FieldInputType
   isPreset: boolean
-  coreLocked?: boolean // 主键核心字段不可隐藏/取消必填
+  coreLocked?: boolean
   visibleInForm: boolean
   visibleInTable: boolean
   required: boolean
   placeholder: string
-  options?: string[]   // 单选/多选标准字典值（如首次来源、展会场次、主营废料等）
+  options?: string[]
   sortOrder: number
   updatedAt: string
 }
 
 export interface RecycleRulesConfig {
-  // 会议手写 × 标记：支持首期“仅到期提醒不自动划转”或“开启自动移除”
   meetingExecutionMode: 'auto_recycle' | 'remind_only_paused'
-  // 线索移除规则（个人线索 -> 移除回总的线索库）
   leadRecycleEnabled: boolean
   leadNoFirstContactDays: number
   leadNoFollowUpDays: number
   leadWarnBeforeDays: number
   leadMaxHoldPerSales: number
-  // 公司客户移除规则（我的客户 -> 移除回公海）
   customerRecycleEnabled: boolean
   customerNoFirstContactDays: number
   customerNoContactDays: number
-  customerNoEffectiveCommDays: number // 基于 lastEffectiveCommAt，防止群发刷活跃
+  customerNoEffectiveCommDays: number
   customerWarnBeforeDays: number
-  // 强制豁免保护规则
   exemptActivePaidMembers: boolean
   exemptWithOpenTaskSchedule: boolean
   exemptSyncAnomalyRecords: boolean
@@ -215,7 +212,7 @@ export interface AdminAuditLogItem {
   actorRole: string
   moduleCode: string
   actionCategory:
-    | '组织与离职交接'
+    | '部门与账号管理'
     | '账号权限变更'
     | 'AI模型与脱敏配置'
     | '字段与字典设置'

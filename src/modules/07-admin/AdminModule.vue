@@ -43,7 +43,7 @@ const showMeetingNotes = ref(false)
 const navTabs = computed(() => [
   {
     key: 'org' as AdminTabKey,
-    label: '组织与账号',
+    label: '账号管理',
     icon: Users,
     badge: `${adminState.accounts.filter((a) => a.status === 'active').length}`,
   },
@@ -121,7 +121,7 @@ const kpiMetrics = computed(() => {
     <CrmPageHeader
       code="07"
       title="平台管理"
-      subtitle="管理组织部门与离职一键交接、按账号定制 01~07 模块细粒度权限、配置 DeepSeek/ChatGPT/Gemini 多模型与脱敏边界、维护线索/客户字段字典、超期移除规则及黑名单独立风控与全局审计日志。"
+      subtitle="管理部门架构与员工账号启停、按账号定制 01~07 模块细粒度权限、配置 DeepSeek/ChatGPT/Gemini 多模型与脱敏边界、维护线索/客户字段字典、超期移除规则及黑名单独立风控与全局审计日志。"
     >
       <template #badges>
         <span class="crm-badge crm-badge-brand">负责人：刘刚 · 总经理</span>
@@ -176,10 +176,10 @@ const kpiMetrics = computed(() => {
     <!-- 标准共享指标卡组件 CrmStatCard（点击直达对应子页签） -->
     <section class="admin-kpi-grid">
       <CrmStatCard
-        label="在编启用账号 / 组织组别"
+        label="在编启用账号 / 部门组别"
         :value="`${kpiMetrics.activeAcc} / ${kpiMetrics.totalAcc}`"
         unit="人"
-        :hint="`${adminState.departments.length} 个业务组 · 支持离职/调岗一键交接保留原承诺日期`"
+        :hint="`${adminState.departments.length} 个部门业务组 · 支持部门管理与员工账号启停维护`"
         tone="default"
         clickable
         :active="activeTab === 'org' || activeTab === 'permissions'"

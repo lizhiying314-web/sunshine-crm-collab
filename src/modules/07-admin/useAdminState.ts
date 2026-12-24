@@ -18,7 +18,7 @@ import type {
   RecycleRulesConfig,
 } from './adminTypes'
 
-const ADMIN_STORAGE_KEY = 'sunshine.crm.admin.v2'
+const ADMIN_STORAGE_KEY = 'sunshine.crm.admin.v3'
 
 const MODULE_LIST: { id: ModuleId; name: string; specialLabel: string }[] = [
   { id: '01-workbench', name: '01 My工作台', specialLabel: '代办改期与跨组督办' },
@@ -64,7 +64,6 @@ export function buildRoleDefaultModules(role: UserRole, isSuperAdmin = false): M
       }
     }
     if (role === 'auditor') {
-      // 规划稿 P14：审核岗只看审批资料且禁止认领线索或客户、禁止外联营销
       const canSee = m.id === '06-customers' || m.id === '04-dedup' || m.id === '07-admin'
       return {
         moduleId: m.id,
@@ -80,7 +79,6 @@ export function buildRoleDefaultModules(role: UserRole, isSuperAdmin = false): M
         canSpecial: false,
       }
     }
-    // 普通销售业务员
     const isSysAdmin = m.id === '07-admin'
     return {
       moduleId: m.id,
@@ -134,30 +132,42 @@ function createInitialAdminState() {
   const departments: DepartmentGroup[] = [
     {
       id: 'dept-1',
+      deptCode: 'DEPT-01',
       deptName: '平台总经办',
       groupName: '系统管理与经营决策组',
       leaderName: '刘刚',
-      description: '拥有全平台最高管理权限、规则配置、离职交接审批与黑名单解封权限',
+      parentDept: '正阳信息总部',
+      status: 'active',
+      description: '拥有全平台最高管理权限、规则配置、部门架构管理与黑名单解封权限',
     },
     {
       id: 'dept-2',
+      deptCode: 'DEPT-02',
       deptName: '国际业务一部',
       groupName: '北美与欧洲大客户组 (A组)',
       leaderName: '黄家宝',
+      parentDept: '平台总经办',
+      status: 'active',
       description: '负责欧美废金属/再生塑料采购商与供应商开发、会员续签及客群转化',
     },
     {
       id: 'dept-3',
+      deptCode: 'DEPT-03',
       deptName: '国际业务一部',
       groupName: '新兴市场与展会转化组 (B组)',
       leaderName: '李志颖',
+      parentDept: '平台总经办',
+      status: 'active',
       description: '负责中东、拉美、东南亚展会线索清洗、查重归并与体验会员激活',
     },
     {
       id: 'dept-4',
+      deptCode: 'DEPT-04',
       deptName: '风控审核组',
       groupName: '平台资质与店铺合规组',
       leaderName: '平台审核岗',
+      parentDept: '平台总经办',
+      status: 'active',
       description: '对接现有 SUNSHINE 后台审核企业认证与店铺视频，CRM 内仅阅审批禁止认领',
     },
   ]
@@ -169,11 +179,12 @@ function createInitialAdminState() {
       name: '刘刚',
       email: 'allan.liu@sunshinescrap.com',
       phone: '138-0013-8001',
-      department: '平台总经办 / 国际业务一部',
+      department: '平台总经办',
       groupName: '系统管理与经营决策组',
       role: 'admin',
       roleLabel: '总经理（系统最高管理员）',
       isSuperAdmin: true,
+      isSystemSeed: true,
       status: 'active',
       lastLoginAt: '2026-12-24 14:50',
     },
@@ -188,6 +199,7 @@ function createInitialAdminState() {
       role: 'manager',
       roleLabel: '业务组长',
       isSuperAdmin: false,
+      isSystemSeed: true,
       status: 'active',
       lastLoginAt: '2026-12-24 14:20',
     },
@@ -202,6 +214,7 @@ function createInitialAdminState() {
       role: 'sales',
       roleLabel: '业务员（框架总控）',
       isSuperAdmin: false,
+      isSystemSeed: true,
       status: 'active',
       lastLoginAt: '2026-12-24 14:35',
     },
@@ -216,6 +229,7 @@ function createInitialAdminState() {
       role: 'sales',
       roleLabel: '业务员',
       isSuperAdmin: false,
+      isSystemSeed: true,
       status: 'active',
       lastLoginAt: '2026-12-24 13:55',
     },
@@ -230,6 +244,7 @@ function createInitialAdminState() {
       role: 'sales',
       roleLabel: '业务员',
       isSuperAdmin: false,
+      isSystemSeed: true,
       status: 'active',
       lastLoginAt: '2026-12-24 11:40',
     },
@@ -244,6 +259,7 @@ function createInitialAdminState() {
       role: 'sales',
       roleLabel: '业务员',
       isSuperAdmin: false,
+      isSystemSeed: true,
       status: 'active',
       lastLoginAt: '2026-12-24 10:25',
     },
@@ -258,6 +274,7 @@ function createInitialAdminState() {
       role: 'sales',
       roleLabel: '业务员',
       isSuperAdmin: false,
+      isSystemSeed: true,
       status: 'active',
       lastLoginAt: '2026-12-24 11:12',
     },
@@ -272,6 +289,7 @@ function createInitialAdminState() {
       role: 'auditor',
       roleLabel: '审核专员（仅阅审批）',
       isSuperAdmin: false,
+      isSystemSeed: true,
       status: 'active',
       lastLoginAt: '2026-12-24 09:30',
     },
@@ -390,7 +408,6 @@ function createInitialAdminState() {
   ]
 
   const fields: CrmFieldConfig[] = [
-    // ================= 05 线索库字段 (Lead) =================
     {
       id: 'fld-l-1',
       entity: 'lead',
@@ -531,8 +548,6 @@ function createInitialAdminState() {
       sortOrder: 9,
       updatedAt: '2026-12-24',
     },
-
-    // ================= 06 公司客户字段 (Company) =================
     {
       id: 'fld-c-1',
       entity: 'company',

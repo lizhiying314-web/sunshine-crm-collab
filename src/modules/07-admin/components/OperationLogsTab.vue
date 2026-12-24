@@ -23,7 +23,7 @@ const riskFilter = ref<'all' | 'normal' | 'sensitive' | 'critical'>('all')
 const selectedLogDetail = ref<AdminAuditLogItem | null>(null)
 
 const categoryOptions = [
-  '组织与离职交接',
+  '部门与账号管理',
   '账号权限变更',
   'AI模型与脱敏配置',
   '字段与字典设置',
@@ -130,7 +130,7 @@ function exportAuditCsv() {
             全平台操作审计日志管理（不可篡改 · 敏感权限与数据流转全程留痕）
           </h3>
           <p>
-            自动汇聚员工离职交接、账号模块级权限调整、AI 脱敏模型变更、字段字典增删、客户移除公海、黑名单加解锁、批量导出与跨模块总线写操作。
+            自动汇聚部门与员工账号变更、账号模块级权限调整、AI 脱敏模型变更、字段字典增删、客户移除公海、黑名单加解锁、批量导出与跨模块总线写操作。
           </p>
         </div>
 
@@ -157,7 +157,7 @@ function exportAuditCsv() {
 
         <select v-model="riskFilter" class="crm-select">
           <option value="all">全部审计风险等级</option>
-          <option value="critical">高危风控（交接 / 拉黑解封）</option>
+          <option value="critical">高危风控（拉黑 / 解封禁联）</option>
           <option value="sensitive">敏感变更（权限 / 导出 / 规则）</option>
           <option value="normal">常规操作与跨模块联动</option>
         </select>
