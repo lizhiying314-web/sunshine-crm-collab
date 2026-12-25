@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
-  AlertTriangle,
+  CheckSquare,
   Crown,
   Eye,
   EyeOff,
   Lock,
+  Plus,
   Save,
   ShieldCheck,
+  Trash2,
+  X,
 } from 'lucide-vue-next'
-import type { UserRole } from '../../../shared/types'
 import {
   formatNowTimestamp,
   maskSensitiveText,
@@ -20,22 +22,23 @@ import type {
   AccountPermissionProfile,
   DataVisibilityScope,
   Level3CategoryPerm,
+  RolePermissionPreset,
 } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
+import { useModalEsc } from '../useModalEsc'
 
 const store = useCrmStore()
 const {
   adminState,
   appendAuditLog,
   buildPermissionProfileForAccount,
-  buildRoleDefaultLevel3Perms, syncModulesFromLevel3Perms,
+  syncModulesFromLevel3Perms,
   isCurrentUserAdmin,
   requireAdminAction,
 } = useAdminState()
 
 const selectedAccountId = ref<string>(adminState.accounts[0]?.id || 'staff-liu')
 
-// 当账号被删除或重置时，自动回退选中首个合法账号，杜绝悬空 ID
 watch(
   () => adminState.accounts.map((a) => a.id),
   (ids) => {
@@ -46,9 +49,12 @@ watch(
   { immediate: true }
 )
 
-const selectedAccount = computed(() =>
-  adminState.accounts.find((a) => a.id === selectedAccountId.value) || adminState.accounts[0]
+const selectedAccount = computed(
+  () => adminState.accounts.find((a) => a.id === selectedAccountId.value) || adminState.accounts[0]
 )
+
+// 仅唯一主管理员（刘刚 staff-liu）锁定最高权限，其余所有账号均支持单个模块独立微调
+const isPrimaryAdminLocked = computed(() => selectedAccount.value?.id === 'staff-liu')
 
 function ensureStoredProfile(accountId: string): AccountPermissionProfile | null {
   const acc = adminState.accounts.find((a) => a.id === accountId)
@@ -61,11 +67,20 @@ function ensureStoredProfile(accountId: string): AccountPermissionProfile | null
   return prof
 }
 
-function cloneProfile(p: AccountPermissionProfile): AccountPermissionProfile {
-  return JSON.parse(JSON.stringify(p)) as AccountPermissionProfile
+function normalizeLevel3(list: Level3CategoryPerm[]): Level3CategoryPerm[] {
+  return list.map((row) => ({
+    ...row,
+    canImport: typeof row.canImport === 'boolean' ? row.canImport : Boolean(row.canImportExport),
+    canExport: typeof row.canExport === 'boolean' ? row.canExport : Boolean(row.canImportExport),
+  }))
 }
 
-// 草稿隔离模式：所有界面勾选均作用于 draftProfile，非管理员或未点【保存权限生效】绝不静默篡改持久化状态
+function cloneProfile(p: AccountPermissionProfile): AccountPermissionProfile {
+  const copy = JSON.parse(JSON.stringify(p)) as AccountPermissionProfile
+  copy.level3Perms = normalizeLevel3(copy.level3Perms)
+  return copy
+}
+
 const draftProfile = ref<AccountPermissionProfile | null>(null)
 
 function syncDraftFromSelected() {
@@ -83,13 +98,13 @@ watch(
   { immediate: true }
 )
 
-const canEditPerm = computed(() => isCurrentUserAdmin() && Boolean(draftProfile.value && !draftProfile.value.isSuperAdmin))
+const canEditPerm = computed(() => isCurrentUserAdmin() && Boolean(draftProfile.value && !isPrimaryAdminLocked.value))
 
 const isDirty = computed(() => {
   if (!selectedAccount.value || !draftProfile.value) return false
   const stored = adminState.permissions.find((p) => p.accountId === selectedAccount.value.id)
   if (!stored) return true
-  return JSON.stringify(stored) !== JSON.stringify(draftProfile.value)
+  return JSON.stringify(cloneProfile(stored)) !== JSON.stringify(draftProfile.value)
 })
 
 const scopeOptions: {
@@ -99,33 +114,33 @@ const scopeOptions: {
 }[] = [
   {
     key: 'all_platform',
-    title: '全平台全部数据（最高权限）',
-    desc: '查看全公司所有部门线索、公司客户、公海池、黑名单与系统审计日志',
+    title: '全平台全部数据',
+    desc: '查看全公司所有部门线索、公司客户、公海池、黑名单与系统日志',
   },
   {
     key: 'department',
     title: '本部门数据 + 授权公海',
-    desc: '查看本部门全部成员名下客户/线索与公海池，默认免除同部门联系方式脱敏',
+    desc: '查看本部门全部成员名下客户/线索与公海池',
   },
   {
     key: 'group',
     title: '本业务组数据 + 授权公海',
-    desc: '组长级范围：查看所在业务小组成员跟进进度、逾期任务与授权公海',
+    desc: '组长级范围：查看本组跟进进度、逾期任务与授权公海',
   },
   {
     key: 'self_and_pool',
-    title: '仅本人名下 + 授权公海（公海脱敏）',
-    desc: '标准业务员范围：仅操作本人客户/线索；公海及他人名下联系方式强制脱敏保护',
+    title: '仅本人名下 + 授权公海',
+    desc: '标准业务员范围：仅操作本人客户/线索，公海可配置联系方式脱敏',
   },
   {
     key: 'audit_only',
-    title: '仅审批资料查阅（禁止认领与外联）',
-    desc: '风控审核岗专属：仅核验企业认证与店铺审核资料，严禁认领线索/客户或群发邮件',
+    title: '仅审批与风控资料',
+    desc: '风控审核视角：侧重企业认证、背调与查重风控查阅',
   },
 ]
 
 function onVisibilityScopeChange(nextScope: DataVisibilityScope) {
-  if (!draftProfile.value) return
+  if (!draftProfile.value || !canEditPerm.value) return
   draftProfile.value.visibilityScope = nextScope
   if (nextScope === 'all_platform') {
     draftProfile.value.maskUnclaimedPool = false
@@ -134,20 +149,6 @@ function onVisibilityScopeChange(nextScope: DataVisibilityScope) {
   }
 }
 
-const globalPermKeys = [
-  { key: 'canImportData', label: '数据批量导入', tag: '导入' },
-  { key: 'canExportData', label: '数据列表导出', tag: '高敏留痕' },
-  { key: 'canEditRecord', label: '档案编辑修改', tag: '写权限' },
-  { key: 'canDeleteRecord', label: '档案物理删除', tag: '高危管控' },
-  { key: 'canAssignLead', label: '05 线索指派/转交', tag: '调配' },
-  { key: 'canAssignCustomer', label: '06 客户指派/转交', tag: '调配' },
-  { key: 'canBatchMarketing', label: '客群批量营销发信', tag: '外联' },
-  { key: 'canShareSegment', label: '客群跨团队共享', tag: '协同' },
-  { key: 'canLiftBlacklist', label: '解除黑名单禁联', tag: '仅管理员' },
-  { key: 'canModifyPermissions', label: '修改账号与模块权限', tag: '最高权限' },
-] as const
-
-// 联动 store 真实公海/非本人公司演示脱敏规则，精准响应当前草稿可见范围与脱敏开关
 const liveMaskDemo = computed(() => {
   const prof = draftProfile.value
   const acc = selectedAccount.value
@@ -161,7 +162,7 @@ const liveMaskDemo = computed(() => {
 
   const shouldMask = Boolean(
     prof &&
-      !prof.isSuperAdmin &&
+      !isPrimaryAdminLocked.value &&
       prof.visibilityScope !== 'all_platform' &&
       prof.maskUnclaimedPool
   )
@@ -176,148 +177,170 @@ const liveMaskDemo = computed(() => {
   }
 })
 
-// 全面审核岗合规冲突检测（规划稿 P14）
-const auditorComplianceWarning = computed(() => {
-  const prof = draftProfile.value
-  if (!prof || selectedAccount.value?.role !== 'auditor') return ''
-  const hasGlobalViolation =
-    prof.visibilityScope !== 'audit_only' ||
-    prof.canImportData ||
-    prof.canModifyPermissions ||
-    prof.canShareSegment ||
-    prof.canLiftBlacklist ||
-    prof.canExportData ||
-    prof.canEditRecord ||
-    prof.canDeleteRecord ||
-    prof.canAssignLead ||
-    prof.canAssignCustomer ||
-    prof.canBatchMarketing
-  const hasModuleViolation = prof.level3Perms.some(m =>
-    m.canView && (m.canCreate || (m.canEdit && !m.code.startsWith('07-1-')) ||
-      m.canDelete || m.canImportExport || m.canAssign)
-  )
-  if (hasGlobalViolation || hasModuleViolation) {
-    return '合规预警（规划稿 P14）：当前账号为【审核专员】，规范要求审核岗只看审批资料且禁止认领线索/客户、导出或发起外联营销，建议点击套用「审核岗隔离」模板。'
-  }
-  return ''
-})
-
+// 全部细粒度权限（导入、导出、删除、编辑、指派等全部融入各一级分类下的不同模块）
 const columns = [
-  ['canView','查看'], ['canCreate','新建'], ['canEdit','编辑'],
-  ['canDelete','删除'], ['canImportExport','导入导出'], ['canAssign','指派'],
+  ['canView', '查看'],
+  ['canCreate', '新建'],
+  ['canEdit', '编辑'],
+  ['canDelete', '删除'],
+  ['canImport', '导入'],
+  ['canExport', '导出'],
+  ['canAssign', '指派'],
 ] as const
-const moduleFilter = ref('07-admin')
+
+type ColKey = (typeof columns)[number][0]
+
+const moduleFilter = ref<string>('06-customers')
 const search = ref('')
-const visibleRows = computed(() => draftProfile.value?.level3Perms.filter(row =>
-  (!moduleFilter.value || row.moduleId === moduleFilter.value) &&
-  (row.code + row.level2Name + row.level3Name).toLowerCase().includes(search.value.trim().toLowerCase())
-))
-function onViewChange(row: Level3CategoryPerm) {
-  if (!row.canView) for (const [key] of columns) row[key] = false
+
+const visibleRows = computed(() =>
+  draftProfile.value?.level3Perms.filter(
+    (row) =>
+      (!moduleFilter.value || row.moduleId === moduleFilter.value) &&
+      (row.code + row.level2Name + row.level3Name).toLowerCase().includes(search.value.trim().toLowerCase())
+  ) || []
+)
+
+function onCellChange(row: Level3CategoryPerm, key: ColKey) {
+  if (key === 'canView' && !row.canView) {
+    row.canCreate = false
+    row.canEdit = false
+    row.canDelete = false
+    row.canImport = false
+    row.canExport = false
+    row.canAssign = false
+  }
+  row.canImportExport = Boolean(row.canImport || row.canExport)
 }
 
-function applyPresetTemplate(preset: 'super_admin' | 'manager' | 'sales' | 'auditor') {
-  if (!requireAdminAction('套用账号权限模板')) return
+function batchToggleVisibleModule(grantAll: boolean) {
+  if (!canEditPerm.value) return
+  visibleRows.value.forEach((row) => {
+    row.canView = grantAll
+    row.canCreate = grantAll
+    row.canEdit = grantAll
+    row.canDelete = grantAll
+    row.canImport = grantAll
+    row.canExport = grantAll
+    row.canAssign = grantAll
+    row.canImportExport = grantAll
+  })
+}
+
+// ==================== 常用角色预设管理与快速套用 ====================
+function applyRolePreset(preset: RolePermissionPreset) {
+  if (!requireAdminAction('套用角色权限预设')) return
   const prof = draftProfile.value
   if (!prof) return
-  if (prof.isSuperAdmin && preset !== 'super_admin') {
-    notifyToast('最高管理员账号默认锁定最高全权，防止系统无人可管！如需定制普通权限请选择其他员工账号。', 'warning')
+  if (isPrimaryAdminLocked.value) {
+    notifyToast('主管理员账号（刘刚）默认锁定全平台最高权限，无需套用模板！', 'warning')
     return
   }
 
-  const roleMap: Record<typeof preset, UserRole> = {
-    super_admin: 'admin',
-    manager: 'manager',
-    sales: 'sales',
-    auditor: 'auditor',
-  }
-
-  prof.level3Perms = buildRoleDefaultLevel3Perms(roleMap[preset], preset === 'super_admin')
+  prof.visibilityScope = preset.visibilityScope
+  prof.maskUnclaimedPool = preset.maskUnclaimedPool
+  prof.level3Perms = normalizeLevel3(JSON.parse(JSON.stringify(preset.level3Perms)))
   prof.modules = syncModulesFromLevel3Perms(prof.modules, prof.level3Perms)
 
-  if (preset === 'super_admin') {
-    prof.visibilityScope = 'all_platform'
-    prof.maskUnclaimedPool = false
-    prof.canImportData = true
-    prof.canExportData = true
-    prof.canDeleteRecord = true
-    prof.canEditRecord = true
-    prof.canAssignLead = true
-    prof.canAssignCustomer = true
-    prof.canBatchMarketing = true
-    prof.canShareSegment = true
-    prof.canLiftBlacklist = true
-    prof.canModifyPermissions = true
-  } else if (preset === 'manager') {
-    prof.visibilityScope = 'department'
-    prof.maskUnclaimedPool = false
-    prof.canImportData = true
-    prof.canExportData = true
-    prof.canDeleteRecord = false
-    prof.canEditRecord = true
-    prof.canAssignLead = true
-    prof.canAssignCustomer = true
-    prof.canBatchMarketing = true
-    prof.canShareSegment = true
-    prof.canLiftBlacklist = false
-    prof.canModifyPermissions = false
-  } else if (preset === 'auditor') {
-    prof.visibilityScope = 'audit_only'
-    prof.maskUnclaimedPool = false
-    prof.canImportData = false
-    prof.canExportData = false
-    prof.canDeleteRecord = false
-    prof.canEditRecord = false
-    prof.canAssignLead = false
-    prof.canAssignCustomer = false
-    prof.canBatchMarketing = false
-    prof.canShareSegment = false
-    prof.canLiftBlacklist = false
-    prof.canModifyPermissions = false
-  } else {
-    prof.visibilityScope = 'self_and_pool'
-    prof.maskUnclaimedPool = true
-    prof.canImportData = true
-    prof.canExportData = false
-    prof.canDeleteRecord = false
-    prof.canEditRecord = true
-    prof.canAssignLead = false
-    prof.canAssignCustomer = false
-    prof.canBatchMarketing = true
-    prof.canShareSegment = false
-    prof.canLiftBlacklist = false
-    prof.canModifyPermissions = false
-  }
+  notifyToast(`已快速套用角色预设「${preset.name}」至草稿，可继续针对单个模块微调后点击【保存权限生效】！`, 'info')
+}
 
-  notifyToast(`已载入预设模板至编辑草稿，点击右上角【保存权限生效】即可正式落库留痕！`, 'info')
+const showSavePresetModal = ref(false)
+const presetForm = reactive({
+  name: '',
+  desc: '',
+})
+
+function openSavePresetModal() {
+  if (!requireAdminAction('新建常用角色预设')) return
+  presetForm.name = ''
+  presetForm.desc = ''
+  showSavePresetModal.value = true
+}
+
+function confirmSaveAsPreset() {
+  if (!requireAdminAction('保存常用角色预设')) return
+  const draft = draftProfile.value
+  if (!draft) return
+  const name = presetForm.name.trim()
+  if (!name) {
+    notifyToast('请填写常用角色预设名称', 'warning')
+    return
+  }
+  const newPreset: RolePermissionPreset = {
+    id: `preset-custom-${Date.now()}`,
+    name,
+    desc: presetForm.desc.trim() || `基于「${selectedAccount.value?.name}」当前模块权限保存的常用角色模板`,
+    isBuiltIn: false,
+    baseRole: selectedAccount.value?.role || 'sales',
+    visibilityScope: draft.visibilityScope,
+    maskUnclaimedPool: draft.maskUnclaimedPool,
+    level3Perms: normalizeLevel3(JSON.parse(JSON.stringify(draft.level3Perms))),
+  }
+  adminState.rolePresets.push(newPreset)
+  appendAuditLog({
+    actionCategory: '账号权限变更',
+    actionType: '修改权限',
+    targetEntity: '权限策略',
+    riskLevel: 'normal',
+    targetLabel: `角色预设：${name}`,
+    summary: `新增常用角色权限预设「${name}」`,
+  })
+  showSavePresetModal.value = false
+  notifyToast(`已保存新常用角色预设「${name}」，后续可一键套用到任意成员账号！`)
+}
+
+function removeCustomPreset(preset: RolePermissionPreset) {
+  if (!requireAdminAction('删除自定义角色预设')) return
+  if (preset.isBuiltIn) return
+  adminState.rolePresets = adminState.rolePresets.filter((p) => p.id !== preset.id)
+  notifyToast(`已删除自定义角色预设「${preset.name}」`, 'info')
+}
+
+function deriveCompatibilityFlags(p: AccountPermissionProfile) {
+  const l3 = p.level3Perms
+  p.canImportData = l3.some((r) => r.canView && r.canImport)
+  p.canExportData = l3.some((r) => r.canView && r.canExport)
+  p.canDeleteRecord = l3.some((r) => r.canView && r.canDelete)
+  p.canEditRecord = l3.some((r) => r.canView && r.canEdit)
+  p.canAssignLead = l3.some((r) => r.moduleId === '05-leads' && r.canView && r.canAssign)
+  p.canAssignCustomer = l3.some((r) => r.moduleId === '06-customers' && r.canView && r.canAssign)
+  p.canBatchMarketing = l3.some((r) => r.code === '03-2-2' && r.canView && (r.canCreate || r.canEdit))
+  p.canShareSegment = l3.some((r) => (r.code === '05-2-1' || r.code === '06-1-3') && r.canView && r.canAssign)
+  p.canLiftBlacklist = l3.some((r) => r.code === '07-6-2' && r.canView && (r.canEdit || r.canDelete))
+  p.canModifyPermissions = l3.some((r) => r.code === '07-2-3' && r.canView && r.canEdit)
 }
 
 function describeProfileSnapshot(p: AccountPermissionProfile): string {
   const enabledMods = p.modules.filter((m) => m.canView).length
-  return `可见范围=${p.visibilityScope} · 公海脱敏=${p.maskUnclaimedPool ? '开启' : '免脱敏'} · 启用模块=${enabledMods}/7 · 导出=${p.canExportData ? '允许' : '禁止'} · 删除=${p.canDeleteRecord ? '允许' : '禁止'} · 指派=${p.canAssignCustomer ? '允许' : '禁止'}`
+  const enabledL3 = p.level3Perms.filter((r) => r.canView).length
+  return `可见范围=${p.visibilityScope} · 公海脱敏=${p.maskUnclaimedPool ? '开启' : '关闭'} · 启用一级模块=${enabledMods}/7 · 启用子模块=${enabledL3}/${p.level3Perms.length}`
 }
 
 function saveAccountPermissions() {
-  if (!requireAdminAction('修改他人账号权限')) return
+  if (!requireAdminAction('修改账号权限')) return
   const draft = draftProfile.value
   const acc = selectedAccount.value
-  if (!draft || !acc) return
-  if (!canEditPerm.value) return
+  if (!draft || !acc || !canEditPerm.value) return
+
+  draft.level3Perms.forEach((r) => {
+    r.canImportExport = Boolean(r.canImport || r.canExport)
+  })
   draft.modules = syncModulesFromLevel3Perms(draft.modules, draft.level3Perms)
-  if (auditorComplianceWarning.value) {
-    notifyToast('审核岗仅能查阅审批资料，请先套用审核岗隔离模板。', 'warning')
-    return
-  }
+  deriveCompatibilityFlags(draft)
 
   const storedIdx = adminState.permissions.findIndex((p) => p.accountId === acc.id)
-  const beforeSnap = storedIdx >= 0 ? describeProfileSnapshot(adminState.permissions[storedIdx]) : '初始默认配置'
-  const previous = adminState.permissions[storedIdx]
-  const changes = draft.level3Perms.flatMap(row => {
-    const old = previous?.level3Perms.find(item => item.code === row.code)
-    const changed = columns.filter(([key]) => row[key] !== old?.[key])
-      .map(([key,label]) => (row[key] ? '+' : '−') + label)
-    return changed.length ? [row.level3Name + ' ' + changed.join(' ')] : []
+  const previous = storedIdx >= 0 ? cloneProfile(adminState.permissions[storedIdx]) : null
+  const beforeSnap = previous ? describeProfileSnapshot(previous) : '初始默认配置'
+
+  const changes = draft.level3Perms.flatMap((row) => {
+    const old = previous?.level3Perms.find((item) => item.code === row.code)
+    const changed = columns
+      .filter(([key]) => Boolean(row[key]) !== Boolean(old?.[key]))
+      .map(([key, label]) => (row[key] ? '+' : '−') + label)
+    return changed.length ? [`${row.level3Name}(${changed.join('/')})`] : []
   })
+
   draft.updatedAt = formatNowTimestamp()
   draft.updatedBy = store.currentUser.value.name
   const committed = cloneProfile(draft)
@@ -335,10 +358,11 @@ function saveAccountPermissions() {
   appendAuditLog({
     moduleCode: '07 平台管理',
     actionCategory: '账号权限变更',
-    actionType: '修改权限', targetEntity: '权限策略',
+    actionType: '修改权限',
+    targetEntity: '权限策略',
     riskLevel: 'sensitive',
     targetLabel: `${committed.accountName} (${acc.roleLabel})`,
-    summary: '更新账号可见范围与三级类目权限 ' + changes.join('，'),
+    summary: `更新账号「${committed.accountName}」可见范围与各模块权限${changes.length ? '：' + changes.slice(0, 6).join('；') : ''}`,
     beforeSnapshot: beforeSnap,
     afterSnapshot: afterSnap,
   })
@@ -347,20 +371,29 @@ function saveAccountPermissions() {
     '07 平台管理',
     '01~07 全模块权限网关',
     store.currentUser.value.name,
-    `更新账号「${committed.accountName}」独立可见范围与功能模块权限（启用 ${enabledModCount} 个模块）`
+    `更新账号「${committed.accountName}」模块权限（启用 ${enabledModCount} 个一级模块）`
   )
 
-  notifyToast(`已保存账号「${committed.accountName}」的专属可见范围与 7 大功能模块权限配置并写入审计日志！`)
+  notifyToast(`已保存账号「${committed.accountName}」的权限配置并写入系统日志！`)
 }
+
+useModalEsc([
+  () => {
+    if (showSavePresetModal.value) {
+      showSavePresetModal.value = false
+      return true
+    }
+    return false
+  },
+])
 </script>
 
 <template>
   <div class="perm-container-root">
-    <!-- 非管理员只读保护提示 -->
     <div v-if="!isCurrentUserAdmin()" class="readonly-guard-bar">
       <Lock :size="15" />
       <span>
-        当前视角为 <strong>{{ store.currentUser.value.name }}（{{ store.currentUser.value.roleLabel }}）</strong>，处于只读查阅模式；修改账号可见范围与功能模块权限须切换至系统最高管理员（刘刚）视角。
+        当前视角为 <strong>{{ store.currentUser.value.name }}（{{ store.currentUser.value.roleLabel }}）</strong>，处于只读查阅模式；调整成员权限须切换至系统最高管理员（刘刚）视角。
       </span>
     </div>
 
@@ -368,8 +401,8 @@ function saveAccountPermissions() {
       <!-- 左侧单账号选择器 -->
       <aside class="crm-card account-list-panel">
         <div class="alp-head">
-          <h3>按单个账号独立配置</h3>
-          <p>选择任意员工单独定制可见范围与每个模块的读写指派权限</p>
+          <h3>选择成员账号</h3>
+          <p>除主管理员外，所有成员均可快速套用预设角色或逐模块单独微调</p>
         </div>
 
         <div class="account-items">
@@ -383,9 +416,9 @@ function saveAccountPermissions() {
           >
             <div class="asi-top">
               <strong>{{ acc.name }}</strong>
-              <span v-if="acc.isSuperAdmin" class="crm-badge crm-badge-brand">
+              <span v-if="acc.id === 'staff-liu'" class="crm-badge crm-badge-brand">
                 <Crown :size="11" />
-                最高权限
+                主管理员
               </span>
               <span v-else class="role-mini">{{ acc.roleLabel }}</span>
             </div>
@@ -402,10 +435,10 @@ function saveAccountPermissions() {
         <section class="crm-card detail-header-card">
           <div class="dh-left">
             <div class="dh-title-line">
-              <h3>{{ selectedAccount.name }} 的专属权限策略</h3>
-              <span v-if="draftProfile.isSuperAdmin" class="crm-badge crm-badge-brand">
+              <h3>{{ selectedAccount.name }} 的模块权限配置</h3>
+              <span v-if="isPrimaryAdminLocked" class="crm-badge crm-badge-brand">
                 <Lock :size="12" />
-                管理员账号拥有全平台最高权限
+                主管理员默认锁定全平台最高权限
               </span>
               <span v-else class="crm-badge crm-badge-info">
                 {{ selectedAccount.department }} · {{ selectedAccount.roleLabel }}
@@ -413,54 +446,34 @@ function saveAccountPermissions() {
               <span v-if="isDirty" class="crm-badge crm-badge-warning">有未保存修改</span>
             </div>
             <p class="dh-meta tabular-nums">
-              上次授权更新：{{ draftProfile.updatedAt }} · 授权人：{{ draftProfile.updatedBy }}
+              上次更新：{{ draftProfile.updatedAt }} · 操作人：{{ draftProfile.updatedBy }}
             </p>
           </div>
 
           <div class="dh-actions">
-            <div class="preset-group">
-              <span class="preset-label">快捷基准：</span>
-              <button
-                class="crm-btn crm-btn-outline crm-btn-sm"
-                :disabled="!canEditPerm"
-                @click="applyPresetTemplate('super_admin')"
-              >
-                管理员全权
-              </button>
-              <button
-                class="crm-btn crm-btn-outline crm-btn-sm"
-                :disabled="!canEditPerm"
-                @click="applyPresetTemplate('manager')"
-              >
-                组长模板
-              </button>
-              <button
-                class="crm-btn crm-btn-outline crm-btn-sm"
-                :disabled="!canEditPerm"
-                @click="applyPresetTemplate('sales')"
-              >
-                业务员模板
-              </button>
-              <button
-                class="crm-btn crm-btn-outline crm-btn-sm"
-                :disabled="!canEditPerm"
-                @click="applyPresetTemplate('auditor')"
-              >
-                审核岗隔离
-              </button>
-            </div>
+            <button
+              v-if="isCurrentUserAdmin()"
+              type="button"
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="openSavePresetModal"
+            >
+              <Plus :size="14" />
+              存为常用角色预设
+            </button>
 
             <button
               v-if="isDirty"
-              class="crm-btn crm-btn-outline"
+              type="button"
+              class="crm-btn crm-btn-outline crm-btn-sm"
               @click="syncDraftFromSelected"
             >
               撤销改动
             </button>
 
             <button
+              type="button"
               class="crm-btn crm-btn-primary"
-              :disabled="!isCurrentUserAdmin() || draftProfile.isSuperAdmin"
+              :disabled="!canEditPerm"
               @click="saveAccountPermissions"
             >
               <Save :size="15" />
@@ -469,18 +482,54 @@ function saveAccountPermissions() {
           </div>
         </section>
 
-        <!-- 审核岗合规拦截提醒 -->
-        <div v-if="auditorComplianceWarning" class="compliance-alert">
-          <AlertTriangle :size="16" />
-          <span>{{ auditorComplianceWarning }}</span>
-        </div>
+        <!-- 区块 1：常用角色预设（快速套用 + 支持自定义保存） -->
+        <section class="crm-card perm-block">
+          <div class="pb-head">
+            <h4>
+              <ShieldCheck :size="16" />
+              1. 常用角色预设（快速一键套用，套用后仍可在下方按模块自由微调）
+            </h4>
+          </div>
 
-        <!-- 区块 A：单账号可见范围 & 公海脱敏实时联动预览 -->
+          <div class="preset-cards-grid">
+            <div
+              v-for="preset in adminState.rolePresets"
+              :key="preset.id"
+              class="preset-card"
+            >
+              <div class="pc-top">
+                <strong>{{ preset.name }}</strong>
+                <div class="pc-acts">
+                  <button
+                    type="button"
+                    class="crm-btn crm-btn-soft crm-btn-sm"
+                    :disabled="!canEditPerm"
+                    @click="applyRolePreset(preset)"
+                  >
+                    套用此角色
+                  </button>
+                  <button
+                    v-if="!preset.isBuiltIn && isCurrentUserAdmin()"
+                    type="button"
+                    class="icon-del-btn"
+                    title="删除自定义角色预设"
+                    @click="removeCustomPreset(preset)"
+                  >
+                    <Trash2 :size="13" />
+                  </button>
+                </div>
+              </div>
+              <p>{{ preset.desc }}</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- 区块 2：账号数据可见范围与公海脱敏 -->
         <section class="crm-card perm-block">
           <div class="pb-head">
             <h4>
               <Eye :size="16" />
-              1. 账号数据可见范围与公海脱敏保护（每个账号单独生效）
+              2. 数据可见范围与公海脱敏设置
             </h4>
             <label class="mask-toggle">
               <input
@@ -517,7 +566,6 @@ function saveAccountPermissions() {
             </label>
           </div>
 
-          <!-- 跨模块真实企业脱敏联动演示条 -->
           <div class="mask-demo-bar">
             <div class="mdb-left">
               <component :is="liveMaskDemo.shouldMask ? EyeOff : Eye" :size="15" />
@@ -530,12 +578,12 @@ function saveAccountPermissions() {
                 >
                   {{ liveMaskDemo.companyName }}
                 </button>
-                时的实时字段渲染效果：
+                实时预览：
               </span>
             </div>
             <div class="mdb-right tabular-nums">
               <span class="crm-badge" :class="liveMaskDemo.shouldMask ? 'crm-badge-warning' : 'crm-badge-teal'">
-                {{ liveMaskDemo.shouldMask ? '已自动脱敏保护' : '明文可见（已授权）' }}
+                {{ liveMaskDemo.shouldMask ? '已自动脱敏' : '明文可见' }}
               </span>
               <code>邮箱：{{ liveMaskDemo.emailDisplay }}</code>
               <code>电话：{{ liveMaskDemo.phoneDisplay }}</code>
@@ -543,437 +591,221 @@ function saveAccountPermissions() {
           </div>
         </section>
 
-        <!-- 区块 B：全局高敏业务操作单独授权 -->
-        <section class="crm-card perm-block">
-          <div class="pb-head">
-            <h4>
-              <ShieldCheck :size="16" />
-              2. 全局敏感操作权限开关（导入导出、删除编辑、线索/客户指派、权限修改与解封留痕）
-            </h4>
-          </div>
-
-          <div class="global-perm-grid">
-            <label
-              v-for="gp in globalPermKeys"
-              :key="gp.key"
-              class="gp-switch-item"
-              :class="{ checked: draftProfile[gp.key], disabled: !canEditPerm }"
-            >
-              <input
-                v-model="draftProfile[gp.key]"
-                type="checkbox"
-                :disabled="!canEditPerm"
-              />
-              <span class="gp-name">{{ gp.label }}</span>
-              <span class="gp-tag">{{ gp.tag }}</span>
-            </label>
-          </div>
-        </section>
-
+        <!-- 区块 3：按一级分类向下的不同模块细粒度权限（已整合原全部敏感动作权限） -->
         <section class="crm-card perm-block">
           <div class="category-tools">
-            <h4>三级类目权限</h4>
-            <select class="crm-select" v-model="moduleFilter" aria-label="权限模块">
-              <option value="">全部模块</option>
-              <option v-for="mod in draftProfile.modules" :key="mod.moduleId" :value="mod.moduleId">{{ mod.moduleName }}</option>
-            </select>
-            <input class="crm-input" v-model="search" placeholder="查找类目名称或编号" />
+            <h4>
+              <CheckSquare :size="16" />
+              3. 各一级分类及下属模块权限（查看 / 新建 / 编辑 / 删除 / 导入 / 导出 / 指派）
+            </h4>
+            <div class="cat-right-tools">
+              <input class="crm-input search-l3" v-model="search" placeholder="搜索模块或功能名称..." />
+              <button
+                type="button"
+                class="crm-btn crm-btn-outline crm-btn-sm"
+                :disabled="!canEditPerm"
+                @click="batchToggleVisibleModule(true)"
+              >
+                本页全开
+              </button>
+              <button
+                type="button"
+                class="crm-btn crm-btn-outline crm-btn-sm"
+                :disabled="!canEditPerm"
+                @click="batchToggleVisibleModule(false)"
+              >
+                本页全关
+              </button>
+            </div>
           </div>
-          <p>关闭查看会清除该类目其他权限。导入、导出等敏感操作还需开启对应全局权限。</p>
+
+          <!-- 一级分类快速切换胶囊栏 -->
+          <div class="l1-tabs-bar">
+            <button
+              type="button"
+              class="l1-tab-btn"
+              :class="{ active: moduleFilter === '' }"
+              @click="moduleFilter = ''"
+            >
+              全部模块 ({{ draftProfile.level3Perms.length }})
+            </button>
+            <button
+              v-for="mod in draftProfile.modules"
+              :key="mod.moduleId"
+              type="button"
+              class="l1-tab-btn"
+              :class="{ active: moduleFilter === mod.moduleId }"
+              @click="moduleFilter = mod.moduleId"
+            >
+              {{ mod.moduleName }}
+              <span class="l1-cnt tabular-nums">
+                {{ draftProfile.level3Perms.filter((r) => r.moduleId === mod.moduleId && r.canView).length }}/{{ draftProfile.level3Perms.filter((r) => r.moduleId === mod.moduleId).length }}
+              </span>
+            </button>
+          </div>
+
+          <p class="cat-hint">
+            所有查看、新建、编辑、删除、导入、导出及指派权限均直接按一级分类下各模块独立控制；关闭某模块的「查看」权限时，将自动同步取消该模块其余操作权限。
+          </p>
+
           <div class="crm-table-wrap">
             <table class="crm-table categories">
-              <thead><tr><th>二级 / 三级类目</th><th v-for="[key,label] in columns" :key="key">{{ label }}</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>二级分类 / 模块功能</th>
+                  <th v-for="[key, label] in columns" :key="key">{{ label }}</th>
+                </tr>
+              </thead>
               <tbody>
                 <tr v-for="row in visibleRows" :key="row.code">
-                  <td><small>{{ row.code }} · {{ row.level2Name }}</small>{{ row.level3Name }}</td>
-                  <td v-for="[key,label] in columns" :key="key">
-                    <input type="checkbox" :aria-label="row.level3Name + ' ' + label" v-model="row[key]"
+                  <td>
+                    <small>{{ row.code }} · {{ row.level2Name }}</small>
+                    <strong>{{ row.level3Name }}</strong>
+                  </td>
+                  <td v-for="[key, label] in columns" :key="key">
+                    <input
+                      type="checkbox"
+                      :aria-label="row.level3Name + ' ' + label"
+                      v-model="row[key]"
                       :disabled="!canEditPerm || (key !== 'canView' && !row.canView)"
-                      @change="key === 'canView' && onViewChange(row)" />
+                      @change="onCellChange(row, key)"
+                    />
                   </td>
                 </tr>
-                <tr v-if="!visibleRows?.length"><td colspan="7">没有匹配的类目</td></tr>
+                <tr v-if="!visibleRows.length">
+                  <td colspan="8" style="text-align: center; color: #78716C; padding: 20px">没有匹配的模块功能</td>
+                </tr>
               </tbody>
             </table>
           </div>
         </section>
       </div>
     </div>
+
+    <!-- 保存为常用角色预设弹窗 -->
+    <div v-if="showSavePresetModal" class="modal-backdrop" @click.self="showSavePresetModal = false">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="保存常用角色预设">
+        <button type="button" class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showSavePresetModal = false">
+          <X :size="14" />
+        </button>
+        <div class="modal-head">
+          <h3>保存为常用角色预设</h3>
+          <p>将当前页面已勾选的可见范围与 01~07 全模块权限保存为常用角色，方便后续快速分配给其他成员。</p>
+        </div>
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px; margin: 14px 0">
+          <label class="field-item">
+            <span>角色预设名称 *</span>
+            <input v-model="presetForm.name" class="crm-input" placeholder="如：资深外贸业务员 / 财务订单专员" />
+          </label>
+          <label class="field-item">
+            <span>适用岗位与权限说明</span>
+            <textarea v-model="presetForm.desc" rows="2" class="crm-textarea" placeholder="简要说明该角色覆盖的核心权限范围..." />
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showSavePresetModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="confirmSaveAsPreset">确认保存预设</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.perm-container-root {
-  container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
+.perm-container-root { display: flex; flex-direction: column; gap: 14px; }
 .readonly-guard-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: var(--crm-warning-soft);
-  border: 1px solid #f2d49b;
-  color: var(--crm-warning);
-  font-size: 12.5px;
+  display: flex; align-items: center; gap: 9px; padding: 10px 14px; border-radius: 9px;
+  background: var(--crm-warning-soft); border: 1px solid #eed7ae; color: var(--crm-warning); font-size: 12.5px;
 }
-
-.perm-layout {
-  display: grid;
-  grid-template-columns: 216px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.account-list-panel {
-  padding: 14px;
-}
-
-.alp-head h3 {
-  font-size: 14.5px;
-  color: var(--crm-ink);
-}
-
-.alp-head p {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--crm-text-muted);
-  line-height: 1.5;
-}
-
-.account-items {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
+.perm-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; }
+.account-list-panel { padding: 16px; position: sticky; top: 16px; }
+.alp-head h3 { font-size: 14.5px; color: #1C1917; }
+.alp-head p { margin-top: 4px; font-size: 12px; color: #78716C; line-height: 1.5; }
+.account-items { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
 .acc-select-item {
-  width: 100%;
-  text-align: left;
-  padding: 9px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--crm-border);
-  background: #fff;
-  transition: all 0.15s;
+  width: 100%; text-align: left; padding: 10px 11px; border-radius: 9px;
+  border: 1px solid #EAE6DF; background: #FAF9F6; cursor: pointer; transition: all 0.14s;
 }
+.acc-select-item:hover { border-color: #D6D3CD; background: #F5F2EC; }
+.acc-select-item.active { border-color: var(--crm-brand); background: #FFF5EC; }
+.asi-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.asi-top strong { font-size: 13.5px; color: #1C1917; }
+.role-mini { font-size: 11px; color: #78716C; }
+.asi-sub { margin-top: 3px; font-size: 11.5px; color: #78716C; }
 
-.acc-select-item:hover {
-  border-color: var(--crm-brand-border);
-  background: var(--crm-bg-subtle);
-}
-
-.acc-select-item.active {
-  border-color: var(--crm-brand);
-  background: var(--crm-brand-soft);
-}
-
-.asi-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.asi-top strong {
-  font-size: 13.5px;
-  color: var(--crm-ink);
-}
-
-.role-mini {
-  font-size: 11px;
-  color: var(--crm-text-secondary);
-}
-
-.asi-sub {
-  margin-top: 3px;
-  font-size: 11.5px;
-  color: var(--crm-text-muted);
-}
-
-.perm-detail-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-
+.perm-detail-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .detail-header-card {
-  padding: 16px 18px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
 }
+.dh-title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dh-title-line h3 { font-size: 15.5px; color: #1C1917; }
+.dh-meta { margin-top: 4px; font-size: 12px; color: #78716C; }
+.dh-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-.dh-title-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+.perm-block { padding: 18px 20px; }
+.pb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.pb-head h4, .category-tools h4 { display: flex; align-items: center; gap: 7px; font-size: 14.5px; color: #1C1917; }
+.mask-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #57534E; cursor: pointer; }
+
+.preset-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.preset-card {
+  padding: 12px 14px; border-radius: 9px; border: 1px solid #EAE6DF; background: #FAF9F6;
+  display: flex; flex-direction: column; gap: 6px;
 }
+.pc-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pc-top strong { font-size: 13.5px; color: #1C1917; }
+.pc-acts { display: flex; align-items: center; gap: 4px; }
+.preset-card p { font-size: 12px; color: #78716C; line-height: 1.5; }
+.icon-del-btn { border: 0; background: none; color: #A8A29E; cursor: pointer; padding: 4px; border-radius: 5px; }
+.icon-del-btn:hover { background: var(--crm-danger-soft); color: var(--crm-danger); }
 
-.dh-title-line h3 {
-  font-size: 16px;
-  color: var(--crm-ink);
-}
-
-.dh-meta {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--crm-text-muted);
-}
-
-.dh-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.preset-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.preset-label {
-  font-size: 12px;
-  color: var(--crm-text-muted);
-}
-
-.compliance-alert {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 16px;
-  border-radius: 10px;
-  background: var(--crm-warning-soft);
-  border: 1px solid #f2d49b;
-  color: var(--crm-warning);
-  font-size: 12.5px;
-}
-
-.perm-block {
-  padding: 16px 18px;
-}
-
-.pb-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.pb-head h4 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 14.5px;
-  color: var(--crm-ink);
-}
-
-.pb-hint {
-  font-size: 12px;
-  color: var(--crm-text-muted);
-}
-
-.mask-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--crm-ink);
-  cursor: pointer;
-}
-
-/* 自适应网格：在 1280×800 与 1440×900 三栏净宽下保持舒展可读，绝不挤压单字折行 */
-.scope-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 10px;
-}
-
+.scope-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .scope-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 11px 13px;
-  border-radius: 9px;
-  border: 1px solid var(--crm-border);
-  background: var(--crm-bg-subtle);
-  cursor: pointer;
+  display: flex; align-items: flex-start; gap: 8px; padding: 11px 12px; border-radius: 9px;
+  border: 1px solid #EAE6DF; background: #FAF9F6; cursor: pointer;
 }
-
-.scope-card.active {
-  border-color: var(--crm-brand);
-  background: var(--crm-brand-soft);
-}
-
-.scope-card.disabled {
-  opacity: 0.72;
-  cursor: not-allowed;
-}
-
-.scope-card strong {
-  display: block;
-  font-size: 12.5px;
-  color: var(--crm-ink);
-}
-
-.scope-card p {
-  margin-top: 3px;
-  font-size: 11.5px;
-  color: var(--crm-text-muted);
-  line-height: 1.45;
-}
+.scope-card.active { border-color: var(--crm-brand); background: #FFF5EC; }
+.scope-card.disabled { opacity: 0.72; cursor: not-allowed; }
+.scope-card strong { display: block; font-size: 13px; color: #1C1917; }
+.scope-card p { margin-top: 3px; font-size: 11.5px; color: #78716C; line-height: 1.45; }
 
 .mask-demo-bar {
-  margin-top: 12px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: var(--crm-bg-subtle);
-  border: 1px dashed var(--crm-border-strong);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: 12.5px;
+  margin-top: 12px; padding: 10px 14px; border-radius: 9px; background: #F5F2EC; border: 1px solid #E5E0D8;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px;
 }
+.mdb-left, .mdb-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mdb-right code { padding: 2px 6px; border-radius: 4px; background: #fff; border: 1px solid #E5E0D8; font-size: 11.5px; }
+.inline-company-link { border: 0; background: none; padding: 0; color: #D95C12; font-weight: 600; cursor: pointer; text-decoration: underline; }
 
-.mdb-left {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--crm-text-secondary);
-}
+.category-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.cat-right-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.search-l3 { width: 200px; height: 32px; }
 
-.inline-company-link {
-  border: 0;
-  background: none;
-  padding: 0 2px;
-  color: var(--crm-brand-active);
-  font-weight: 600;
-  text-decoration: underline;
+.l1-tabs-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.l1-tab-btn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 8px;
+  border: 1px solid #E5E0D8; background: #FAF9F6; color: #57534E; font-size: 12.5px; cursor: pointer;
 }
+.l1-tab-btn:hover { background: #F3EDE6; color: #1C1917; }
+.l1-tab-btn.active { background: #FFF5EC; border-color: var(--crm-brand); color: #C25311; font-weight: 600; }
+.l1-cnt { font-size: 11px; padding: 1px 5px; border-radius: 99px; background: rgba(0, 0, 0, 0.06); }
 
-.mdb-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
+.cat-hint { font-size: 12px; color: #78716C; margin-bottom: 12px; }
+.categories td small { display: block; font-size: 11px; color: #78716C; }
+.categories td strong { font-size: 13px; color: #1C1917; font-weight: 500; }
+.categories th:not(:first-child), .categories td:not(:first-child) { text-align: center; width: 64px; }
+.categories input[type='checkbox'] { width: 15px; height: 15px; accent-color: var(--crm-brand); cursor: pointer; }
 
-.mdb-right code {
-  font-family: var(--crm-font-mono);
-  font-size: 12px;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: #fff;
-  border: 1px solid var(--crm-border);
-}
+.modal-backdrop { position: fixed; inset: 0; z-index: 95; background: var(--crm-overlay); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal-card { position: relative; width: min(480px, 100%); padding: 22px 24px; }
+.close-modal { position: absolute; right: 16px; top: 16px; }
+.modal-head h3 { font-size: 16px; color: #1C1917; }
+.modal-head p { margin-top: 4px; font-size: 12.5px; color: #78716C; }
+.field-item { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #57534E; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
-.global-perm-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
-  gap: 9px;
+@media (max-width: 960px) {
+  .perm-layout { grid-template-columns: minmax(0, 1fr); }
+  .account-list-panel { position: static; }
 }
-
-.gp-switch-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 11px;
-  border-radius: 8px;
-  border: 1px solid var(--crm-border);
-  background: var(--crm-bg-subtle);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.gp-switch-item.checked {
-  background: #fff;
-  border-color: var(--crm-teal-border);
-}
-
-.gp-switch-item.disabled {
-  cursor: not-allowed;
-  opacity: 0.78;
-}
-
-.gp-name {
-  font-weight: 500;
-  color: var(--crm-ink);
-  flex: 1;
-  min-width: 0;
-}
-
-.gp-tag {
-  font-size: 10.5px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--crm-bg-hover);
-  color: var(--crm-text-muted);
-  white-space: nowrap;
-}
-
-.matrix-table th,
-.matrix-table td {
-  padding: 11px 10px;
-}
-
-.special-cell {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.row-mini-btns {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.mini-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  border: 0;
-  background: none;
-  padding: 2px 4px;
-  font-size: 12px;
-  color: var(--crm-brand-active);
-}
-
-.mini-link.muted {
-  color: var(--crm-text-muted);
-}
-
-@container (max-width: 780px) {
-  .perm-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .account-items {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  }
-}
-.category-tools {display:flex; gap:12px; flex-wrap:wrap; align-items:center}
-.category-tools input,.category-tools select {width:190px}
-.perm-block p,.categories small {display:block; color:#64748b; margin:6px 0; font-size:12px}
-.categories td:not(:first-child),.categories th:not(:first-child) {text-align:center; width:8%; padding:10px 7px}
-.categories td:first-child {white-space:normal; min-width:185px}
-.categories input {width:16px; height:16px; accent-color:var(--crm-brand)}
 </style>

@@ -66,9 +66,41 @@ watch(viewingOrder, (ord) => {
 const startDate = ref('')
 const endDate = ref('')
 const dateField = ref<'createdAt' | 'paidAt'>('createdAt')
+type TimeQuickPreset = 'all' | '7d' | '1m' | '3m' | '6m' | '1y' | 'custom'
+const timePreset = ref<TimeQuickPreset>('all')
+
+function formatIsoDate(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function applyTimePreset(preset: TimeQuickPreset) {
+  timePreset.value = preset
+  if (preset === 'all') {
+    startDate.value = ''
+    endDate.value = ''
+    return
+  }
+  if (preset === 'custom') return
+  const now = new Date()
+  const seedRef = new Date(2026, 11, 25)
+  const base = now.getTime() > seedRef.getTime() ? now : seedRef
+  const start = new Date(base.getTime())
+  if (preset === '7d') start.setDate(start.getDate() - 6)
+  else if (preset === '1m') start.setMonth(start.getMonth() - 1)
+  else if (preset === '3m') start.setMonth(start.getMonth() - 3)
+  else if (preset === '6m') start.setMonth(start.getMonth() - 6)
+  else if (preset === '1y') start.setFullYear(start.getFullYear() - 1)
+  startDate.value = formatIsoDate(start)
+  endDate.value = formatIsoDate(base)
+}
+
 function clearFilters() {
   startDate.value = endDate.value = keyword.value = ''
   dateField.value = 'createdAt'
+  timePreset.value = 'all'
   tierFilter.value = statusFilter.value = methodFilter.value = 'all'
 }
 
@@ -846,27 +878,27 @@ useModalEsc([
           </div>
         </div>
 
-        <!-- 多维筛选栏 -->
-        <div class="filter-strip">
-          <div class="search-box">
-            <Search :size="15" class="search-icon" />
+        <!-- 所有筛选项合并至单行：搜索 + 等级 + 状态 + 支付方式 + 订单时间/快速筛选(含自定义) + 重置 -->
+        <div class="order-single-filter-row">
+          <div class="search-box order-search-box">
+            <Search :size="14" class="search-icon" />
             <input
               v-model="keyword"
-              class="crm-input search-input"
-              placeholder="搜索订单号、公司名、操作人、PI号或支付流水..."
+              class="crm-input search-input compact-ctl"
+              placeholder="订单号 / 公司名 / 操作人"
             />
           </div>
 
-          <select v-model="tierFilter" class="crm-select">
-            <option value="all">全部会员等级</option>
-            <option value="Diamond">Diamond 钻石</option>
-            <option value="Gold">Gold 金牌</option>
-            <option value="Silver">Silver 银牌</option>
-            <option value="Bronze">Bronze 铜牌</option>
+          <select v-model="tierFilter" class="crm-select compact-ctl" aria-label="会员等级">
+            <option value="all">全部等级</option>
+            <option value="Diamond">Diamond</option>
+            <option value="Gold">Gold</option>
+            <option value="Silver">Silver</option>
+            <option value="Bronze">Bronze</option>
           </select>
 
-          <select v-model="statusFilter" class="crm-select">
-            <option value="all">全部支付状态</option>
+          <select v-model="statusFilter" class="crm-select compact-ctl" aria-label="支付状态">
+            <option value="all">全部状态</option>
             <option value="paid">已支付</option>
             <option value="pending_verify">水单待核销</option>
             <option value="unpaid">待支付</option>
@@ -874,25 +906,56 @@ useModalEsc([
             <option value="cancelled">已关闭</option>
           </select>
 
-          <select v-model="methodFilter" class="crm-select">
-            <option value="all">全部支付方式</option>
-            <option value="国际电汇 (T/T Wire)">国际电汇 (T/T Wire)</option>
-            <option value="Stripe 企业信用卡">Stripe 企业信用卡</option>
-            <option value="PayPal 跨境商户">PayPal 跨境商户</option>
-            <option value="人民币对公转账">人民币对公转账</option>
-            <option value="线下展会水单核销">线下展会水单核销</option>
+          <select v-model="methodFilter" class="crm-select compact-ctl" aria-label="支付方式">
+            <option value="all">全部方式</option>
+            <option value="国际电汇 (T/T Wire)">国际电汇</option>
+            <option value="Stripe 企业信用卡">Stripe 信用卡</option>
+            <option value="PayPal 跨境商户">PayPal</option>
+            <option value="人民币对公转账">人民币对公</option>
+            <option value="线下展会水单核销">展会水单</option>
           </select>
-        </div>
-        <div class="filter-strip">
-          <select class="crm-select" v-model="dateField" aria-label="筛选时间类型">
-            <option value="createdAt">下单时间</option><option value="paidAt">支付时间</option>
+
+          <select class="crm-select compact-ctl" v-model="dateField" aria-label="筛选时间类型">
+            <option value="createdAt">订单时间</option>
+            <option value="paidAt">支付时间</option>
           </select>
-          <input type="date" aria-label="开始日期" class="crm-input" v-model="startDate" :max="endDate" />
-          至
-          <input type="date" aria-label="结束日期" class="crm-input" v-model="endDate" :min="startDate" />
-          <button class="crm-btn crm-btn-outline" @click="clearFilters">重置筛选</button>
-          <span v-if="endDate && startDate > endDate" role="alert">结束日期不能早于开始日期</span>
+
+          <select
+            class="crm-select compact-ctl"
+            :value="timePreset"
+            aria-label="时间快速筛选"
+            @change="applyTimePreset(($event.target as HTMLSelectElement).value as TimeQuickPreset)"
+          >
+            <option value="all">全部时间</option>
+            <option value="7d">最近七天</option>
+            <option value="1m">最近一个月</option>
+            <option value="3m">最近三个月</option>
+            <option value="6m">最近半年</option>
+            <option value="1y">最近一年</option>
+            <option value="custom">自定义时间段</option>
+          </select>
+
+          <template v-if="timePreset === 'custom'">
+            <input
+              type="date"
+              aria-label="开始日期"
+              class="crm-input compact-ctl compact-date"
+              v-model="startDate"
+              :max="endDate"
+            />
+            <span class="date-sep">~</span>
+            <input
+              type="date"
+              aria-label="结束日期"
+              class="crm-input compact-ctl compact-date"
+              v-model="endDate"
+              :min="startDate"
+            />
+          </template>
+
+          <button type="button" class="crm-btn crm-btn-outline compact-btn" @click="clearFilters">重置</button>
         </div>
+        <div v-if="endDate && startDate > endDate" class="date-err-tip" role="alert">结束日期不能早于开始日期</div>
 
         <!-- 订单数据主表 -->
         <div v-if="filteredOrders.length" class="crm-table-wrap">
@@ -1749,6 +1812,57 @@ useModalEsc([
   .detail-cards-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.order-single-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 12px;
+}
+
+.order-search-box {
+  flex: 1 1 180px;
+  min-width: 150px;
+}
+
+.compact-ctl {
+  height: 34px;
+  font-size: 12.5px;
+  padding-inline: 8px;
+  flex-shrink: 0;
+}
+
+.order-search-box .search-input {
+  width: 100%;
+  padding-left: 30px;
+}
+
+.compact-date {
+  width: 128px;
+}
+
+.date-sep {
+  color: #78716C;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.compact-btn {
+  height: 34px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.date-err-tip {
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--crm-danger);
 }
 
 @media (max-width: 720px) {

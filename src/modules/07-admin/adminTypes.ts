@@ -39,8 +39,11 @@ export interface BoundMailboxItem {
   protocol: 'IMAP/SMTP (SSL)' | 'Exchange / OAuth2' | 'POP3/SMTP'
   serverHost: string
   bindStatus: BoundMailboxStatus
+  verified: boolean
+  enabled: boolean
   statusReason: string
   lastSyncAt: string
+  lastCheckedAt: string
   boundAt: string
 }
 
@@ -57,6 +60,7 @@ export interface SecondaryBoundEmail {
 export interface LoginDeviceSession {
   id: string
   deviceLabel: string
+  location?: string
   ipAddress: string
   loginMethod: '密码登录' | '测试快捷登录'
   loginAt: string
@@ -65,6 +69,10 @@ export interface LoginDeviceSession {
 }
 
 export interface PersonalNotificationPrefs {
+  desktopEnabled: boolean
+  newEmailNotice: boolean
+  newMessageNotice: boolean
+  importExportResultNotice: boolean
   taskDueRemind: boolean
   taskAdvanceMinutes: 15 | 30 | 60
   customerEffectiveReply: boolean
@@ -133,8 +141,21 @@ export interface Level3CategoryPerm {
   canCreate: boolean
   canEdit: boolean
   canDelete: boolean
+  canImport?: boolean
+  canExport?: boolean
   canImportExport: boolean
   canAssign: boolean
+}
+
+export interface RolePermissionPreset {
+  id: string
+  name: string
+  desc: string
+  isBuiltIn?: boolean
+  baseRole: UserRole
+  visibilityScope: DataVisibilityScope
+  maskUnclaimedPool: boolean
+  level3Perms: Level3CategoryPerm[]
 }
 
 export interface ModuleGranularPerm {
@@ -267,6 +288,30 @@ export interface CrmFieldConfig {
   updatedAt: string
 }
 
+export interface CustomRecycleRule {
+  id: string
+  name: string
+  targetEntity: 'company' | 'lead'
+  scopeLabel: string
+  noFirstContactDays: number
+  noContactDays: number
+  noEffectiveCommDays: number
+  warnBeforeDays: number
+  enabled: boolean
+  createdBy: string
+  updatedAt: string
+}
+
+export interface PublicPoolClaimLimitConfig {
+  enabled: boolean
+  maxClaimPerDay: number
+  maxPrivateCustomers: number
+  maxPrivateLeads: number
+  cooldownDaysAfterReturn: number
+  requireActiveSalesRole: boolean
+  manualReturnReasonRequired: boolean
+}
+
 export interface RecycleRulesConfig {
   meetingExecutionMode: 'auto_recycle' | 'remind_only_paused'
   leadRecycleEnabled: boolean
@@ -283,8 +328,21 @@ export interface RecycleRulesConfig {
   exemptWithOpenTaskSchedule: boolean
   exemptSyncAnomalyRecords: boolean
   exemptDisputePendingReview: boolean
+  whitelistAccountIds: string[]
+  customRules: CustomRecycleRule[]
+  poolClaimLimit: PublicPoolClaimLimitConfig
   updatedAt: string
   updatedBy: string
+}
+
+export interface ManualBlacklistRecord {
+  id: string
+  companyName: string
+  contactInfo: string
+  country: string
+  reason: string
+  addedBy: string
+  addedAt: string
 }
 
 export interface BlacklistPolicyConfig {
@@ -295,6 +353,7 @@ export interface BlacklistPolicyConfig {
   onlyAdminCanLiftBlacklist: boolean
   blockedDomains: string[]
   riskKeywords: string[]
+  manualBlacklistRecords?: ManualBlacklistRecord[]
   updatedAt: string
 }
 

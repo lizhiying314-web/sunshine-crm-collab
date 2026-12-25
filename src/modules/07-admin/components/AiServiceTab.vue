@@ -422,9 +422,9 @@ useModalEsc([
         <div>
           <h3>
             <Bot :size="17" />
-            模型接入
+            大模型服务配置
           </h3>
-          <p>每个功能可独立指定模型。主模型停用时优先使用已启用的备用模型。</p>
+          <p>管理 DeepSeek、ChatGPT、Gemini 等外部大模型服务接入；每个场景可独立指定模型，主模型停用时优先启用备用模型。</p>
         </div>
         <div class="head-actions">
           <button class="crm-btn crm-btn-outline" @click="openCreateModelModal">
@@ -572,6 +572,19 @@ useModalEsc([
 
     <!-- 区块 3：企业背调、S/A/B/C 信用预评、双语跟进建议 提示词模板与试运行 -->
     <section v-if="!props.mode || props.mode === 'prompts'" class="crm-card ai-card">
+      <div class="sec-head" style="margin-bottom: 12px">
+        <div>
+          <h3>
+            <Sparkles :size="17" />
+            AI服务场景设置
+          </h3>
+          <p>按具体业务场景分别配置启停开关、调用的大模型服务、适用岗位与系统提示词模板。</p>
+        </div>
+        <button class="crm-btn crm-btn-primary" @click="saveAiServiceAll">
+          <Save :size="15" />
+          保存场景设置
+        </button>
+      </div>
       <div class="prompt-card-top">
         <div class="scenario-tabs">
         <button
@@ -589,10 +602,6 @@ useModalEsc([
           </span>
         </button>
         </div>
-        <button class="crm-btn crm-btn-primary" @click="saveAiServiceAll">
-          <Save :size="15" />
-          保存提示词与权限
-        </button>
       </div>
 
       <div class="prompt-workbench">

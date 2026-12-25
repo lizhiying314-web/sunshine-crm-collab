@@ -7,12 +7,13 @@ import {
   Info,
   KeyRound,
   Laptop,
-  List,
   Lock,
   LogOut,
   Mail,
+  MapPin,
   Plus,
   QrCode,
+  RefreshCw,
   Save,
   ShieldCheck,
   Smartphone,
@@ -217,7 +218,85 @@ const nextPrimaryEmail = ref('')
 const primaryInputCode = ref('')
 const primaryVerifyTicket = ref<EmailVerifyTicket | null>(null)
 
+// 更换业务手机号弹窗（需校验当前密码 + 安全手机短信验证码）
+const showChangeContactPhoneModal = ref(false)
+const contactPhoneCurrentPwd = ref('')
+const nextContactPhone = ref('')
+const contactPhoneSmsInput = ref('')
+const contactPhoneSmsTicket = ref<{ code: string; targetPhone: string; expiresAt: number } | null>(null)
+
+function openChangeContactPhoneModal() {
+  const prof = currentProfile.value
+  if (!prof?.securityPhoneVerified) {
+    notifyToast('更换手机号须通过安全手机获取验证码，请先绑定并验证安全手机', 'warning')
+    showPhone.value = true
+    return
+  }
+  contactPhoneCurrentPwd.value = ''
+  nextContactPhone.value = ''
+  contactPhoneSmsInput.value = ''
+  contactPhoneSmsTicket.value = null
+  showChangeContactPhoneModal.value = true
+}
+
+function sendContactPhoneSmsCode() {
+  const prof = currentProfile.value
+  if (!prof?.securityPhoneVerified) return notifyToast('请先绑定安全手机', 'warning')
+  if (!contactPhoneCurrentPwd.value || contactPhoneCurrentPwd.value !== prof.passwordPlain) {
+    return notifyToast('请先输入正确的当前登录密码', 'warning')
+  }
+  const phone = nextContactPhone.value.trim()
+  if (!/^\+?[\d ()-]+$/.test(phone) || !/^\d{7,16}$/.test(phone.replace(/\D/g, ''))) {
+    return notifyToast('请输入有效的新手机号码（7~16 位数字）', 'warning')
+  }
+  contactPhoneSmsTicket.value = {
+    code: String(Math.floor(100000 + Math.random() * 900000)),
+    targetPhone: phone,
+    expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
+  }
+  contactPhoneSmsInput.value = ''
+  notifyToast(`6 位短信验证码已发往安全手机 ${maskPhoneDisplay(prof.securityPhone)}`, 'info')
+}
+
+function confirmChangeContactPhone() {
+  const acc = currentAccount.value
+  const prof = currentProfile.value
+  if (!acc || !prof) return
+  if (!contactPhoneCurrentPwd.value || contactPhoneCurrentPwd.value !== prof.passwordPlain) {
+    return notifyToast('当前登录密码验证未通过', 'warning')
+  }
+  const t = contactPhoneSmsTicket.value
+  const phone = nextContactPhone.value.trim()
+  if (!t || Date.now() > t.expiresAt) {
+    contactPhoneSmsTicket.value = null
+    return notifyToast('请先向安全手机获取有效短信验证码', 'warning')
+  }
+  if (t.targetPhone !== phone) {
+    return notifyToast('新手机号已修改，请重新获取验证码', 'warning')
+  }
+  if (contactPhoneSmsInput.value.trim() !== t.code) {
+    return notifyToast('短信验证码不正确，请重新核对', 'warning')
+  }
+  const oldPhone = acc.phone
+  acc.phone = phone
+  prof.updatedAt = formatNowTimestamp()
+  writePersonalAuditLog(
+    `通过安全手机短信核验更换手机号：${maskPhoneDisplay(oldPhone)} → ${maskPhoneDisplay(phone)}`,
+    'sensitive',
+    maskPhoneDisplay(oldPhone),
+    maskPhoneDisplay(phone)
+  )
+  showChangeContactPhoneModal.value = false
+  notifyToast(`手机号已成功更换为 ${phone}！`)
+}
+
 function openPrimaryEmailModal() {
+  const prof = currentProfile.value
+  if (!prof?.securityPhoneVerified) {
+    notifyToast('更换登录账号邮箱须通过安全手机获取验证码，请先绑定并验证安全手机', 'warning')
+    showPhone.value = true
+    return
+  }
   primaryCurrentPwd.value = ''
   nextPrimaryEmail.value = ''
   primaryInputCode.value = ''
@@ -258,6 +337,10 @@ function checkEmailConflictReason(candidateLower: string): string | null {
 function sendPrimaryVerifyCode() {
   const prof = currentProfile.value
   if (!prof) return
+  if (!prof.securityPhoneVerified) {
+    notifyToast('请先绑定并验证安全手机后再更换登录账号', 'warning')
+    return
+  }
   if (!primaryCurrentPwd.value || primaryCurrentPwd.value !== prof.passwordPlain) {
     notifyToast('请先输入正确的当前登录密码以核验本人身份', 'warning')
     return
@@ -279,7 +362,7 @@ function sendPrimaryVerifyCode() {
     expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
   }
   primaryInputCode.value = ''
-  notifyToast(`验证码已发送至 ${mail}（5 分钟内且仅对该邮箱有效）`, 'info')
+  notifyToast(`6 位安全手机验证码已发送至 ${maskPhoneDisplay(prof.securityPhone)}（5 分钟内有效）`, 'info')
 }
 
 function confirmChangePrimaryEmail() {
@@ -500,12 +583,74 @@ function revokeAllOtherSessions() {
   notifyToast(`已一键下线其余 ${others.length} 台登录设备！`)
 }
 
+// 电脑桌面通知权限状态与测试弹框
+const desktopPermState = ref<'default' | 'granted' | 'denied' | 'unsupported'>(
+  typeof window !== 'undefined' && 'Notification' in window
+    ? (window.Notification.permission as 'default' | 'granted' | 'denied')
+    : 'unsupported'
+)
+
+async function requestDesktopNotificationPermission() {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    notifyToast('当前浏览器环境不支持系统桌面通知 API，已切换为站内浮窗提醒', 'info')
+    return
+  }
+  try {
+    const res = await window.Notification.requestPermission()
+    desktopPermState.value = res
+    notifyToast(
+      res === 'granted' ? '已获得电脑系统桌面通知授权！' : '桌面通知授权未开启，请在浏览器地址栏设置中允许通知',
+      res === 'granted' ? 'success' : 'warning'
+    )
+  } catch {
+    notifyToast('无法调起浏览器桌面通知授权框', 'warning')
+  }
+}
+
+function sendTestDesktopNotification() {
+  if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'granted') {
+    new window.Notification('SUNSHINE CRM · 桌面系统通知测试', {
+      body: '您已开启电脑系统通知弹框：收到新邮件、新消息或数据导入完成时将第一时间提醒。',
+    })
+    notifyToast('已向电脑系统发送测试通知弹框！')
+    return
+  }
+  notifyToast('【系统通知弹框预览】收到 1 封海外买家新邮件回复，点击可直达会话查看！', 'info')
+}
+
+function toggleMailboxEnabled(boxId: string) {
+  const prof = currentProfile.value
+  if (!prof) return
+  const target = prof.boundMailboxes.find((b) => b.id === boxId)
+  if (!target) return
+  target.enabled = !target.enabled
+  prof.updatedAt = formatNowTimestamp()
+  writePersonalAuditLog(`${target.enabled ? '启用' : '停用'}已绑定邮箱：${target.email}`)
+  notifyToast(`邮箱 ${target.email} 已${target.enabled ? '启用' : '停用'}`)
+}
+
+function recheckMailboxStatus(boxId: string) {
+  const prof = currentProfile.value
+  if (!prof) return
+  const target = prof.boundMailboxes.find((b) => b.id === boxId)
+  if (!target) return
+  const now = formatNowTimestamp()
+  target.lastCheckedAt = now
+  target.lastSyncAt = now
+  if (target.bindStatus === 'normal') {
+    target.verified = true
+    notifyToast(`检测通过：${target.email}（${target.protocol}）收发通道正常！`)
+  } else {
+    notifyToast(`检测完成：${target.email} 授权异常，请前往【03 邮件】重新验证授权码`, 'warning')
+  }
+}
+
 function saveNotificationSettings() {
   const prof = currentProfile.value
   if (!prof) return
   prof.updatedAt = formatNowTimestamp()
-  writePersonalAuditLog('更新个人消息与工作台日程通知提醒偏好')
-  notifyToast('消息通知设置已保存生效！')
+  writePersonalAuditLog('更新个人电脑系统通知弹框触发状态配置')
+  notifyToast('电脑系统通知弹框设置已保存生效！')
 }
 
 
@@ -514,7 +659,7 @@ watch([showPhone, showPwdModal, targetAccountId], () => {
   inputCode.value = newPhone.value = phonePassword.value = ''
   pwdForm.oldPassword = pwdForm.newPassword = pwdForm.confirmPassword = ''
 })
-const dialogs = [showBasicEditModal, showPhone, showPwdModal, showPrimaryEmailModal, showTotpBindModal]
+const dialogs = [showBasicEditModal, showPhone, showPwdModal, showPrimaryEmailModal, showChangeContactPhoneModal, showTotpBindModal]
 watch([activeSubTab, targetAccountId], () => dialogs.forEach(dialog => { dialog.value = false }))
 useModalEsc(dialogs.map(dialog => () => {
   if (!dialog.value) return false
@@ -635,7 +780,7 @@ useModalEsc(dialogs.map(dialog => () => {
               <div class="kv-row">
                 <span class="kv-label">手机</span>
                 <span class="kv-val tabular-nums">{{ currentAccount.phone }}</span>
-                <button type="button" class="action-link-btn" @click="canEditPersonal && (showBasicEditModal = true)">
+                <button type="button" class="action-link-btn" @click="openChangeContactPhoneModal">
                   更换
                 </button>
               </div>
@@ -734,15 +879,15 @@ useModalEsc(dialogs.map(dialog => () => {
             </div>
           </section>
 
-          <!-- 在线登录设备与会话管理 -->
+          <!-- 登录设备管理 -->
           <section class="session-card">
             <div class="subpage-head">
               <div>
                 <h3>
                   <Laptop :size="17" />
-                  登录设备与活跃会话管理（{{ currentProfile.sessions.length }}）
+                  登录设备管理（{{ currentProfile.sessions.length }}）
                 </h3>
-                <p>仅展示真实登录签发的活跃会话终端；退出登录、改密或账号停用时均会自动清理对应会话。</p>
+                <p>查看当前账号目前在哪些终端与地点有登录记录，可随时在后台点击「强制退出」下线指定设备。</p>
               </div>
               <button
                 type="button"
@@ -751,7 +896,7 @@ useModalEsc(dialogs.map(dialog => () => {
                 @click="revokeAllOtherSessions"
               >
                 <LogOut :size="14" />
-                一键下线其他全部设备
+                一键下线其他设备
               </button>
             </div>
 
@@ -769,53 +914,145 @@ useModalEsc(dialogs.map(dialog => () => {
                 <div class="sess-info">
                   <div class="sess-title-line">
                     <strong>{{ sess.deviceLabel }}</strong>
-                    <span v-if="sess.isCurrent" class="crm-badge crm-badge-success">当前终端</span>
+                    <span v-if="sess.isCurrent" class="crm-badge crm-badge-success">当前设备</span>
                     <span class="crm-badge crm-badge-neutral">{{ sess.loginMethod }}</span>
                   </div>
                   <div class="sess-meta tabular-nums">
-                    <span>IP：{{ sess.ipAddress }}</span>
+                    <span class="sess-loc"><MapPin :size="12" /> {{ sess.location || '中国 · 正阳信息办公网' }}</span>
+                    <span>· IP：{{ sess.ipAddress }}</span>
                     <span>· 登录时间：{{ sess.loginAt }}</span>
                     <span>· 最近活跃：{{ sess.lastActiveAt }}</span>
                   </div>
                 </div>
                 <div class="sess-act">
                   <button
-                    v-if="!sess.isCurrent"
                     type="button"
                     class="crm-btn crm-btn-danger crm-btn-sm"
                     @click="revokeDeviceSession(sess.id, sess.deviceLabel)"
                   >
-                    强制下线
+                    <LogOut :size="13" />
+                    {{ sess.isCurrent ? '强制退出本机' : '强制退出' }}
                   </button>
-                  <span v-else class="current-tag-hint">本机已认证在线</span>
                 </div>
               </div>
             </div>
             <div v-else class="empty-hint">
-              当前账号尚未建立正式登录会话（处于测试沙盒浏览态）；通过【平台登录页】登录后将在此记录实时在线终端。
+              当前账号暂无在线登录设备记录；通过【平台登录页】登录后将实时显示登录地点与设备终端。
             </div>
           </section>
         </fieldset>
-        <!-- ==================== 子分类 2：消息通知设置 ==================== -->
+        <!-- ==================== 子分类 2：消息通知设置（电脑系统通知弹框） ==================== -->
         <fieldset v-else-if="activeSubTab === 'notification_prefs'" :disabled="!canEditPersonal" class="subpage-sheet">
           <div class="subpage-head">
             <div>
               <h3>
                 <Bell :size="17" />
-                消息通知设置
+                消息通知设置（电脑系统通知弹框）
               </h3>
-              <p>配置 01 工作台日程提醒、客户实质回信、30 天会员到期及平台审核状态变更提醒开关。</p>
+              <p>选择在哪些业务状态下向电脑桌面推送系统通知弹框（如收到新邮件、新消息、批量导入/导出结果、日程到期等）。</p>
             </div>
-            <button type="button" class="crm-btn crm-btn-primary" @click="saveNotificationSettings">
-              <Save :size="14" />
-              保存通知设置
-            </button>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap">
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="sendTestDesktopNotification">
+                测试桌面弹框
+              </button>
+              <button type="button" class="crm-btn crm-btn-primary" @click="saveNotificationSettings">
+                <Save :size="14" />
+                保存通知设置
+              </button>
+            </div>
+          </div>
+
+          <!-- 电脑桌面通知授权状态条 -->
+          <div class="desktop-perm-bar">
+            <div class="dpb-left">
+              <strong>电脑系统桌面通知总开关</strong>
+              <span class="s-muted-note">
+                浏览器权限：{{
+                  desktopPermState === 'granted'
+                    ? '已授权允许弹窗'
+                    : desktopPermState === 'denied'
+                      ? '已被浏览器拦截（请在地址栏解锁）'
+                      : '尚未授权'
+                }}
+              </span>
+            </div>
+            <div class="dpb-right">
+              <button
+                v-if="desktopPermState !== 'granted'"
+                type="button"
+                class="crm-btn crm-btn-soft crm-btn-sm"
+                @click="requestDesktopNotificationPermission"
+              >
+                开启桌面通知授权
+              </button>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="currentProfile.notificationPrefs.desktopEnabled"
+                class="ios-switch"
+                :class="{ on: currentProfile.notificationPrefs.desktopEnabled }"
+                @click="currentProfile.notificationPrefs.desktopEnabled = !currentProfile.notificationPrefs.desktopEnabled"
+              >
+                <span class="ios-knob"></span>
+              </button>
+            </div>
           </div>
 
           <div class="notify-rows">
             <div class="s-row">
               <div class="s-row-left">
-                <strong>工作台待办日程到期提醒</strong>
+                <strong>新邮件到达弹框</strong>
+                <span class="s-muted-note">已绑定工作邮箱收到新邮件或海外买家实质回信时弹出电脑系统通知</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="currentProfile.notificationPrefs.newEmailNotice"
+                class="ios-switch"
+                :class="{ on: currentProfile.notificationPrefs.newEmailNotice }"
+                @click="currentProfile.notificationPrefs.newEmailNotice = !currentProfile.notificationPrefs.newEmailNotice"
+              >
+                <span class="ios-knob"></span>
+              </button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>新消息与即时会话弹框</strong>
+                <span class="s-muted-note">收到站内协作消息、WhatsApp 或官网 Direct Chat 询盘消息时即时弹窗提醒</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="currentProfile.notificationPrefs.newMessageNotice"
+                class="ios-switch"
+                :class="{ on: currentProfile.notificationPrefs.newMessageNotice }"
+                @click="currentProfile.notificationPrefs.newMessageNotice = !currentProfile.notificationPrefs.newMessageNotice"
+              >
+                <span class="ios-knob"></span>
+              </button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>导入 / 导出结果通知弹框</strong>
+                <span class="s-muted-note">批量导入线索/客户查重报告生成、或报表导出完成与异常拦截时弹出结果通知</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="currentProfile.notificationPrefs.importExportResultNotice"
+                class="ios-switch"
+                :class="{ on: currentProfile.notificationPrefs.importExportResultNotice }"
+                @click="currentProfile.notificationPrefs.importExportResultNotice = !currentProfile.notificationPrefs.importExportResultNotice"
+              >
+                <span class="ios-knob"></span>
+              </button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>工作台待办日程到期弹框</strong>
                 <span class="s-muted-note">提前提醒时长：</span>
                 <select
                   v-model.number="currentProfile.notificationPrefs.taskAdvanceMinutes"
@@ -840,42 +1077,8 @@ useModalEsc(dialogs.map(dialog => () => {
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>客户实质回信与有效询盘即时提醒</strong>
-                <span class="s-muted-note">当海外买家回复邮件或发起 Direct Chat 时推送通知</span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="currentProfile.notificationPrefs.customerEffectiveReply"
-                class="ios-switch"
-                :class="{ on: currentProfile.notificationPrefs.customerEffectiveReply }"
-                @click="currentProfile.notificationPrefs.customerEffectiveReply = !currentProfile.notificationPrefs.customerEffectiveReply"
-              >
-                <span class="ios-knob"></span>
-              </button>
-            </div>
-
-            <div class="s-row">
-              <div class="s-row-left">
-                <strong>名下付费会员 30 天到期续签预警</strong>
-                <span class="s-muted-note">提前 30 天标记待续费客户并同步至工作台提醒</span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="currentProfile.notificationPrefs.membershipExpire30d"
-                class="ios-switch"
-                :class="{ on: currentProfile.notificationPrefs.membershipExpire30d }"
-                @click="currentProfile.notificationPrefs.membershipExpire30d = !currentProfile.notificationPrefs.membershipExpire30d"
-              >
-                <span class="ios-knob"></span>
-              </button>
-            </div>
-
-            <div class="s-row">
-              <div class="s-row-left">
-                <strong>企业认证补件重交与店铺审核结果通知</strong>
-                <span class="s-muted-note">当现有平台后台推送审核通过或驳回缺项时即时提醒</span>
+                <strong>会员到期续签与平台审核变更弹框</strong>
+                <span class="s-muted-note">30 天会员到期预警、企业认证补件或店铺审核结果同步时弹出系统通知</span>
               </div>
               <button
                 type="button"
@@ -891,8 +1094,8 @@ useModalEsc(dialogs.map(dialog => () => {
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>线索 / 客户超期未联系移除前预警</strong>
-                <span class="s-muted-note">在触发公海或总线索库回收阈值前发送保护提醒</span>
+                <strong>线索 / 客户超期回收前预警弹框</strong>
+                <span class="s-muted-note">在触发公海或总线索库回收阈值前发送电脑桌面预警弹框</span>
               </div>
               <button
                 type="button"
@@ -908,34 +1111,97 @@ useModalEsc(dialogs.map(dialog => () => {
           </div>
         </fieldset>
 
+        <!-- ==================== 子分类 3：邮箱绑定（完整字段表格） ==================== -->
         <section v-else-if="activeSubTab === 'email_settings'" class="subpage-sheet">
           <div class="subpage-head">
-            <div><h3><Mail :size="17" /> 已绑定邮箱</h3><p>查看当前账号的收发状态。添加邮箱请前往邮件模块。</p></div>
+            <div>
+              <h3><Mail :size="17" /> 邮箱绑定</h3>
+              <p>展示当前账号所有已绑定邮箱的连接状态、绑定协议形式、验证与启用开关及最近检测时间；新增邮箱请前往【03 邮件】模块。</p>
+            </div>
             <button class="crm-btn crm-btn-primary" @click="openMailboxBinding"><Plus :size="15" />新增绑定</button>
           </div>
-          <div v-for="box in currentProfile.boundMailboxes" :key="box.id" class="mail-row">
-            <div><strong>{{ box.email }}</strong><p>{{ box.label }} · {{ box.protocol }}</p></div>
-            <span class="crm-badge" :class="box.bindStatus === 'normal' ? 'crm-badge-success' : 'crm-badge-danger'">{{ box.bindStatus === 'normal' ? '正常' : '异常' }}</span>
-            <div>{{ box.statusReason }}<p>最近同步 {{ box.lastSyncAt }}</p></div>
+
+          <div v-if="currentProfile.boundMailboxes.length" class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th>邮箱</th>
+                  <th>是否正常</th>
+                  <th>绑定的形式</th>
+                  <th>是否验证</th>
+                  <th>是否启用</th>
+                  <th>最近检测时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="box in currentProfile.boundMailboxes" :key="box.id">
+                  <td>
+                    <div class="mail-cell-main">
+                      <strong>{{ box.email }}</strong>
+                      <span v-if="box.isPrimary" class="crm-badge crm-badge-brand">主邮箱</span>
+                    </div>
+                    <div class="s-muted-note">{{ box.label }}</div>
+                  </td>
+                  <td>
+                    <span class="crm-badge" :class="box.bindStatus === 'normal' ? 'crm-badge-success' : 'crm-badge-danger'">
+                      {{ box.bindStatus === 'normal' ? '正常' : '异常' }}
+                    </span>
+                    <div class="mail-reason-note">{{ box.statusReason }}</div>
+                  </td>
+                  <td>
+                    <span class="proto-pill">{{ box.protocol }}</span>
+                  </td>
+                  <td>
+                    <span class="crm-badge" :class="box.verified ? 'crm-badge-teal' : 'crm-badge-warning'">
+                      {{ box.verified ? '已验证' : '未验证' }}
+                    </span>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      role="switch"
+                      :aria-checked="box.enabled"
+                      class="ios-switch"
+                      :class="{ on: box.enabled }"
+                      @click="toggleMailboxEnabled(box.id)"
+                    >
+                      <span class="ios-knob"></span>
+                    </button>
+                  </td>
+                  <td class="tabular-nums">{{ box.lastCheckedAt || box.lastSyncAt }}</td>
+                  <td>
+                    <button
+                      type="button"
+                      class="crm-btn crm-btn-outline crm-btn-sm"
+                      @click="recheckMailboxStatus(box.id)"
+                    >
+                      <RefreshCw :size="12" />
+                      重新检测
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <CrmEmptyState v-if="!currentProfile.boundMailboxes.length" title="尚未绑定邮箱" />
+          <CrmEmptyState v-else title="尚未绑定邮箱" />
         </section>
       </div>
     </div>
 
     <AccountEditor v-if="showBasicEditModal && currentAccount" :account="currentAccount" @close="showBasicEditModal = false" />
-    <!-- ==================== 弹窗 2：更换主登录邮箱（验当前密码 + 目标邮箱 5 分钟验证码） ==================== -->
-    <div v-if="showPrimaryEmailModal && currentAccount" class="p-modal-mask" @click.self="showPrimaryEmailModal = false">
+    <!-- ==================== 弹窗 2：更换主登录邮箱（验当前密码 + 安全手机 6 位验证码） ==================== -->
+    <div v-if="showPrimaryEmailModal && currentAccount && currentProfile" class="p-modal-mask" @click.self="showPrimaryEmailModal = false">
       <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="更换主登录邮箱">
         <div class="p-modal-head">
-          <h4>更换主登录企业邮箱</h4>
+          <h4>更换登录账号邮箱</h4>
           <button type="button" class="icon-close-btn" @click="showPrimaryEmailModal = false">
             <X :size="15" />
           </button>
         </div>
         <div class="p-modal-body">
           <label class="field-item">
-            <span>当前主登录邮箱</span>
+            <span>当前登录账号</span>
             <input :value="currentAccount.email" disabled class="crm-input is-readonly" />
           </label>
           <label class="field-item">
@@ -958,26 +1224,85 @@ useModalEsc(dialogs.map(dialog => () => {
                 placeholder="输入新的企业主邮箱地址"
               />
               <button type="button" class="crm-btn crm-btn-soft" @click="sendPrimaryVerifyCode">
-                发送验证码
+                获取安全手机验证码
               </button>
             </div>
           </label>
           <label class="field-item">
-            <span>6 位邮箱验证码（5 分钟内且仅对该目标邮箱有效） *</span>
+            <span>安全手机 6 位短信验证码（{{ maskPhoneDisplay(currentProfile.securityPhone) }}） *</span>
             <input
               v-model="primaryInputCode"
               maxlength="6"
               class="crm-input tabular-nums"
-              placeholder="输入 6 位验证码"
+              placeholder="输入 6 位短信验证码"
             />
           </label>
           <p v-if="primaryVerifyTicket" class="sim-code-tip tabular-nums">
-            测试环境模拟发往 <span>{{ primaryVerifyTicket.targetEmail }}</span> 的验证码：<strong>{{ primaryVerifyTicket.code }}</strong>
+            测试环境模拟发往安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ primaryVerifyTicket.code }}</strong>
           </p>
         </div>
         <div class="p-modal-foot">
           <button type="button" class="crm-btn crm-btn-outline" @click="showPrimaryEmailModal = false">取消</button>
-          <button type="button" class="crm-btn crm-btn-primary" @click="confirmChangePrimaryEmail">确认改绑主邮箱</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="confirmChangePrimaryEmail">确认更换邮箱</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 弹窗 2B：更换手机号（验当前密码 + 安全手机 6 位验证码） ==================== -->
+    <div v-if="showChangeContactPhoneModal && currentAccount && currentProfile" class="p-modal-mask" @click.self="showChangeContactPhoneModal = false">
+      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="更换手机号">
+        <div class="p-modal-head">
+          <h4>更换手机号</h4>
+          <button type="button" class="icon-close-btn" @click="showChangeContactPhoneModal = false">
+            <X :size="15" />
+          </button>
+        </div>
+        <div class="p-modal-body">
+          <label class="field-item">
+            <span>当前手机号</span>
+            <input :value="currentAccount.phone" disabled class="crm-input is-readonly tabular-nums" />
+          </label>
+          <label class="field-item">
+            <span>当前登录密码（核验本人身份） *</span>
+            <input
+              v-model="contactPhoneCurrentPwd"
+              type="password"
+              autocomplete="current-password"
+              class="crm-input"
+              placeholder="输入当前登录密码"
+            />
+          </label>
+          <label class="field-item">
+            <span>新的手机号码 *</span>
+            <div class="inline-send-row">
+              <input
+                v-model="nextContactPhone"
+                type="tel"
+                class="crm-input tabular-nums"
+                placeholder="输入新的手机号码"
+              />
+              <button type="button" class="crm-btn crm-btn-soft" @click="sendContactPhoneSmsCode">
+                获取安全手机验证码
+              </button>
+            </div>
+          </label>
+          <label class="field-item">
+            <span>安全手机 6 位短信验证码（{{ maskPhoneDisplay(currentProfile.securityPhone) }}） *</span>
+            <input
+              v-model="contactPhoneSmsInput"
+              maxlength="6"
+              inputmode="numeric"
+              class="crm-input tabular-nums"
+              placeholder="输入 6 位短信验证码"
+            />
+          </label>
+          <p v-if="contactPhoneSmsTicket" class="sim-code-tip tabular-nums">
+            测试环境模拟发往安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ contactPhoneSmsTicket.code }}</strong>
+          </p>
+        </div>
+        <div class="p-modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showChangeContactPhoneModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="confirmChangeContactPhone">确认更换手机号</button>
         </div>
       </div>
     </div>
@@ -1877,6 +2202,21 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.mail-row { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1.2fr); gap:20px; align-items:center; padding:20px 0; border-bottom:1px solid var(--crm-divider); overflow-wrap:anywhere; font-size:13px }
-.mail-row p { margin:6px 0 0; color:#64748b }
+.desktop-perm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  border-radius: 10px;
+  background: #F5F2EC;
+  border: 1px solid #E5E0D8;
+}
+.dpb-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; color: #1C1917; }
+.dpb-right { display: flex; align-items: center; gap: 10px; }
+.sess-loc { display: inline-flex; align-items: center; gap: 3px; color: #57534E; font-weight: 500; }
+.mail-cell-main { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mail-reason-note { margin-top: 4px; font-size: 11.5px; color: #78716C; max-width: 280px; line-height: 1.45; }
+.proto-pill { font-size: 11.5px; padding: 2px 8px; border-radius: 5px; background: #F5F2EC; border: 1px solid #E5E0D8; color: #57534E; white-space: nowrap; }
 </style>

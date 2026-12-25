@@ -4,18 +4,23 @@ import {
   AlertTriangle,
   Ban,
   Clock,
+  Edit3,
   ExternalLink,
   Plus,
   RotateCcw,
   Save,
+  Search,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   Unlock,
+  UserCheck,
   X,
 } from 'lucide-vue-next'
 import type { CompanyAccount, SharedLeadSummary } from '../../../shared/types'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
-import { useAdminState } from '../useAdminState'
+import type { CustomRecycleRule, ManualBlacklistRecord } from '../adminTypes'
+import { canAccountPerform, useAdminState } from '../useAdminState'
 import { useModalEsc } from '../useModalEsc'
 
 const props = defineProps<{
@@ -25,7 +30,6 @@ const props = defineProps<{
 const store = useCrmStore()
 const { adminState, appendAuditLog, isCurrentUserAdmin, requireAdminAction } = useAdminState()
 
-// 支持由中间二级菜单分别独立打开「客户与线索回收规则」与「黑名单设置」
 const internalZone = ref<'recycle_rules' | 'blacklist_center'>('recycle_rules')
 const subZone = computed({
   get: () => props.mode || internalZone.value,
@@ -34,8 +38,162 @@ const subZone = computed({
   },
 })
 
-const draft = reactive({ ...adminState.recycleRules, exemptSyncAnomalyRecords: true })
+// 有权限人员（管理员或被授予 07-6-1 创建/编辑权限的账号）可创建和维护回收规则
+const canEditRecycle = computed(() => {
+  const uid = store.currentUser.value.id
+  return (
+    isCurrentUserAdmin() ||
+    canAccountPerform(uid, '07-6-1', 'canEdit') ||
+    canAccountPerform(uid, '07-6-1', 'canCreate')
+  )
+})
+
+function requireRecyclePermission(actionLabel: string): boolean {
+  if (canEditRecycle.value) return true
+  notifyToast(`当前账号（${store.currentUser.value.name}）没有「${actionLabel}」权限，请联系管理员授权！`, 'warning')
+  return false
+}
+
+const draft = reactive({
+  ...adminState.recycleRules,
+  exemptSyncAnomalyRecords: true,
+  whitelistAccountIds: [...(adminState.recycleRules.whitelistAccountIds || [])],
+  poolClaimLimit: { ...adminState.recycleRules.poolClaimLimit },
+})
 const form = ref<HTMLFormElement | null>(null)
+
+function toggleWhitelistAccount(accountId: string) {
+  if (!requireRecyclePermission('设置回收白名单账号')) return
+  const idx = draft.whitelistAccountIds.indexOf(accountId)
+  if (idx >= 0) draft.whitelistAccountIds.splice(idx, 1)
+  else draft.whitelistAccountIds.push(accountId)
+}
+
+const whitelistAccountNames = computed(() => {
+  const ids = new Set(adminState.recycleRules.whitelistAccountIds || [])
+  return new Set(adminState.accounts.filter((a) => ids.has(a.id)).map((a) => a.name))
+})
+
+// ==================== 自定义回收规则创建与管理 ====================
+const showRuleModal = ref(false)
+const editingRuleId = ref<string | null>(null)
+const ruleForm = reactive({
+  name: '',
+  targetEntity: 'company' as 'company' | 'lead',
+  scopeLabel: '全平台非付费客户',
+  noFirstContactDays: 7,
+  noContactDays: 30,
+  noEffectiveCommDays: 45,
+  warnBeforeDays: 5,
+  enabled: true,
+})
+
+function openCreateRuleModal() {
+  if (!requireRecyclePermission('创建回收规则')) return
+  editingRuleId.value = null
+  ruleForm.name = ''
+  ruleForm.targetEntity = 'company'
+  ruleForm.scopeLabel = '国际业务一部 · 非付费客户'
+  ruleForm.noFirstContactDays = 7
+  ruleForm.noContactDays = 30
+  ruleForm.noEffectiveCommDays = 45
+  ruleForm.warnBeforeDays = 5
+  ruleForm.enabled = true
+  showRuleModal.value = true
+}
+
+function openEditRuleModal(r: CustomRecycleRule) {
+  if (!requireRecyclePermission('编辑回收规则')) return
+  editingRuleId.value = r.id
+  ruleForm.name = r.name
+  ruleForm.targetEntity = r.targetEntity
+  ruleForm.scopeLabel = r.scopeLabel
+  ruleForm.noFirstContactDays = r.noFirstContactDays
+  ruleForm.noContactDays = r.noContactDays
+  ruleForm.noEffectiveCommDays = r.noEffectiveCommDays
+  ruleForm.warnBeforeDays = r.warnBeforeDays
+  ruleForm.enabled = r.enabled
+  showRuleModal.value = true
+}
+
+function saveCustomRule() {
+  if (!requireRecyclePermission('保存回收规则')) return
+  if (!ruleForm.name.trim()) {
+    notifyToast('请填写回收规则名称', 'warning')
+    return
+  }
+  const now = formatNowTimestamp()
+  if (editingRuleId.value) {
+    const target = adminState.recycleRules.customRules.find((x) => x.id === editingRuleId.value)
+    if (!target) return
+    Object.assign(target, {
+      name: ruleForm.name.trim(),
+      targetEntity: ruleForm.targetEntity,
+      scopeLabel: ruleForm.scopeLabel.trim() || '全平台',
+      noFirstContactDays: ruleForm.noFirstContactDays,
+      noContactDays: ruleForm.noContactDays,
+      noEffectiveCommDays: ruleForm.noEffectiveCommDays,
+      warnBeforeDays: ruleForm.warnBeforeDays,
+      enabled: ruleForm.enabled,
+      updatedAt: now,
+    })
+    appendAuditLog({
+      actionCategory: '客户回收规则',
+      actionType: '系统与AI配置',
+      targetLabel: target.name,
+      summary: `更新回收规则「${target.name}」（${target.targetEntity === 'company' ? '客户回公海' : '线索回总库'}：${target.noFirstContactDays}天未首联 / ${target.noContactDays}天未联系）`,
+    })
+    notifyToast(`已更新回收规则「${target.name}」！`)
+  } else {
+    const created: CustomRecycleRule = {
+      id: `rule-${Date.now()}`,
+      name: ruleForm.name.trim(),
+      targetEntity: ruleForm.targetEntity,
+      scopeLabel: ruleForm.scopeLabel.trim() || '全平台',
+      noFirstContactDays: ruleForm.noFirstContactDays,
+      noContactDays: ruleForm.noContactDays,
+      noEffectiveCommDays: ruleForm.noEffectiveCommDays,
+      warnBeforeDays: ruleForm.warnBeforeDays,
+      enabled: ruleForm.enabled,
+      createdBy: store.currentUser.value.name,
+      updatedAt: now,
+    }
+    adminState.recycleRules.customRules.unshift(created)
+    appendAuditLog({
+      actionCategory: '客户回收规则',
+      actionType: '系统与AI配置',
+      targetLabel: created.name,
+      summary: `新建回收规则「${created.name}」（${created.targetEntity === 'company' ? '公司客户→公海' : '个人线索→总线索库'}）`,
+    })
+    notifyToast(`已创建新回收规则「${created.name}」！`)
+  }
+  showRuleModal.value = false
+}
+
+function toggleCustomRule(r: CustomRecycleRule) {
+  if (!requireRecyclePermission('启停回收规则')) return
+  r.enabled = !r.enabled
+  r.updatedAt = formatNowTimestamp()
+  appendAuditLog({
+    actionCategory: '客户回收规则',
+    actionType: '系统与AI配置',
+    targetLabel: r.name,
+    summary: `${r.enabled ? '启用' : '停用'}回收规则「${r.name}」`,
+  })
+}
+
+function deleteCustomRule(r: CustomRecycleRule) {
+  if (!requireRecyclePermission('删除回收规则')) return
+  adminState.recycleRules.customRules = adminState.recycleRules.customRules.filter((x) => x.id !== r.id)
+  appendAuditLog({
+    actionCategory: '客户回收规则',
+    actionType: '删除记录',
+    riskLevel: 'sensitive',
+    targetLabel: r.name,
+    summary: `删除回收规则「${r.name}」`,
+  })
+  notifyToast(`已删除回收规则「${r.name}」`, 'info')
+}
 
 function daysSinceDateStr(dateStr: string | null): number | null {
   if (!dateStr) return null
@@ -43,14 +201,12 @@ function daysSinceDateStr(dateStr: string | null): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null
   const [y, m, d] = clean.split('-').map(Number)
   const targetUtc = Date.UTC(y, m - 1, d)
-  // 动态兼容真实当前日期与 2026-12-24 种子演示日期，防止产生负数或新跟进失真
   const now = new Date()
   const nowUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
   const refUtc = Math.max(nowUtc, Date.UTC(2026, 11, 24))
   return Math.max(0, Math.round((refUtc - targetUtc) / 86400000))
 }
 
-// 实时扫描当前私海公司客户的回收命中与豁免保护状态
 const companyRecycleInspection = computed(() => {
   const rules = adminState.recycleRules
   const isPausedByMeeting = rules.meetingExecutionMode === 'remind_only_paused'
@@ -69,6 +225,7 @@ const companyRecycleInspection = computed(() => {
         (c.followUpCount === 0 || c.followUpStage === 'pending_first') &&
         daysNoContact >= rules.customerNoFirstContactDays
       const isDisputed = Boolean(c.currentObstacle && /争议|复核|投诉/.test(c.currentObstacle))
+      const inAccountWhitelist = Boolean(c.ownerName && whitelistAccountNames.value.has(c.ownerName))
 
       const overThreshold =
         rules.customerRecycleEnabled &&
@@ -77,16 +234,18 @@ const companyRecycleInspection = computed(() => {
           daysNoEffective >= rules.customerNoEffectiveCommDays)
 
       let exemptReason = ''
-      if (!rules.customerRecycleEnabled) {
-        exemptReason = '客户移除规则已暂停'
+      if (inAccountWhitelist) {
+        exemptReason = `账号白名单豁免（${c.ownerName}）`
+      } else if (!rules.customerRecycleEnabled) {
+        exemptReason = '客户回收规则已暂停'
       } else if (c.syncStatus === 'anomaly') {
         exemptReason = '同步异常保护 (syncStatus=anomaly)'
       } else if (rules.exemptActivePaidMembers && isPaidInTerm) {
         exemptReason = `在期付费会员豁免 (${c.currentTier})`
       } else if (rules.exemptWithOpenTaskSchedule && hasOpenTask) {
-        exemptReason = '已有未结明确回访日程豁免'
+        exemptReason = '已有未结回访日程豁免'
       } else if (rules.exemptDisputePendingReview && isDisputed) {
-        exemptReason = '争议复核保护需主管审批'
+        exemptReason = '争议复核保护'
       }
 
       return {
@@ -101,7 +260,7 @@ const companyRecycleInspection = computed(() => {
         ),
         exemptReason,
         isPausedByMeeting,
-        canReleaseNow: overThreshold && !exemptReason && !isPausedByMeeting,
+        canAutoRelease: overThreshold && !exemptReason && !isPausedByMeeting,
       }
     })
 })
@@ -110,148 +269,195 @@ const privateLeadsInspection = computed(() => {
   const rules = adminState.recycleRules
   const isPausedByMeeting = rules.meetingExecutionMode === 'remind_only_paused'
   return store.state.leads
-    .filter(l => l.ownerName !== null && !l.convertedCompanyId)
+    .filter((l) => l.ownerName !== null && !l.convertedCompanyId)
     .map((l) => {
       const daysHeld = daysSinceDateStr(l.createdAt) ?? 0
       const hasOpenTask = store.state.tasks.some(
         (t) => t.targetType === 'lead' && t.targetId === l.id && t.status !== 'completed'
       )
-      // 共享线索摘要可能只有建档日期。缺少联系记录时仅显示待核实提示。
+      const inAccountWhitelist = Boolean(l.ownerName && whitelistAccountNames.value.has(l.ownerName))
       const history = l as SharedLeadSummary & { lastContactAt?: string | null; claimedAt?: string }
       const contacted = Boolean(history.lastContactAt)
       const elapsed = daysSinceDateStr(history.lastContactAt ?? history.claimedAt ?? l.createdAt)
       const limit = contacted ? rules.leadNoFollowUpDays : rules.leadNoFirstContactDays
       const remaining = elapsed === null ? null : limit - elapsed
       const unknown = history.lastContactAt === undefined || elapsed === null
-      const protectedLead = hasOpenTask || !rules.leadRecycleEnabled
+      const protectedLead = inAccountWhitelist || hasOpenTask || !rules.leadRecycleEnabled
       return {
-        lead: l, daysHeld, hasOpenTask, unknown, remaining, contacted, isPausedByMeeting,
+        lead: l,
+        daysHeld,
+        hasOpenTask,
+        inAccountWhitelist,
+        unknown,
+        remaining,
+        contacted,
+        isPausedByMeeting,
         shouldReturnToLeadPool: !protectedLead && !unknown && remaining !== null && remaining <= 0 && !isPausedByMeeting,
       }
     })
 })
 
-function releaseCompanyToPublicPool(comp: CompanyAccount, manualReason: string) {
-  if (!requireAdminAction('执行客户释放回公海')) return
-  const inspection = companyRecycleInspection.value.find(item => item.company.id === comp.id)
-  if (!inspection?.canReleaseNow) return
-  const prevOwner = comp.ownerName || '未知'
-  comp.ownerName = null
-  comp.department = '公海池（国际业务授权可见）'
-  comp.followUpStage = 'public_pool'
+// ==================== 手动移入公海（必填移入原因） ====================
+const manualPoolTarget = ref<{ type: 'company' | 'lead'; company?: CompanyAccount; lead?: SharedLeadSummary } | null>(null)
+const manualPoolReason = ref('')
+const quickPoolReasons = [
+  '客户长期无回应，释放给其他业务同事跟进',
+  '客户当前暂无采购/合作意向，暂退回公海沉淀',
+  '业务区域或主营品类调整，移回公海重新分配',
+  '联系信息失联待二次清洗',
+]
 
-  // 归档原负责人名下该企业的未结任务，防止公海客户任务残留在原业务员日程中
-  store.state.tasks.forEach((t) => {
-    if (t.targetType === 'company' && t.targetId === comp.id && t.status !== 'completed') {
-      t.status = 'completed'
-      t.note = `${t.note} | [客户已释放至公海池，原跟进待办自动结案]`
-    }
-  })
-
-  store.state.timelineEvents.unshift({
-    id: `tl-pool-${Date.now()}`,
-    companyId: comp.id,
-    occurredAt: formatNowTimestamp(),
-    category: 'org_merge',
-    direction: 'system',
-    actor: store.currentUser.value.name,
-    title: '客户超期移除至公司公海池',
-    summary: `原负责人：${prevOwner} · 触发依据：${manualReason}。联系方式已对非主管业务员恢复自动脱敏。`,
-  })
-
-  appendAuditLog({
-    moduleCode: '07 平台管理 / 06 公司客户',
-    actionCategory: '客户回收规则',
-    riskLevel: 'sensitive',
-    targetLabel: `${comp.name} (${comp.companyCode})`,
-    summary: `按客户移除规则将「${comp.name}」从 ${prevOwner} 私海移入公司公海池`,
-    beforeSnapshot: `ownerName = ${prevOwner}`,
-    afterSnapshot: 'ownerName = null (公海可认领)',
-  })
-
-  store.pushBusEvent(
-    '07 平台管理',
-    '06 公司客户 (公海池)',
-    store.currentUser.value.name,
-    `按客户移除规则将「${comp.name}」从 ${prevOwner} 名下释放回公司公海`
-  )
-  notifyToast(`已将「${comp.name}」移除回【06 公司客户 · 公海池】！`)
+function openManualPoolModal(target: { type: 'company' | 'lead'; company?: CompanyAccount; lead?: SharedLeadSummary }) {
+  if (!requireRecyclePermission('手动移入公海')) return
+  manualPoolTarget.value = target
+  manualPoolReason.value = ''
 }
 
-function releaseLeadToTotalLeadPool(lead: SharedLeadSummary) {
-  if (!requireAdminAction('执行线索移除回总线索库')) return
-  const inspection = privateLeadsInspection.value.find(item => item.lead.id === lead.id)
-  if (!inspection || inspection.hasOpenTask || lead.convertedCompanyId || !lead.ownerName) return
-  if (!inspection.shouldReturnToLeadPool && !window.confirm(`请确认已核实「${lead.name}」的跟进情况，仍要手工移回总线索库？`)) return
-  const prevOwner = lead.ownerName
-  lead.ownerName = null
-  appendAuditLog({
-    moduleCode: '07 平台管理 / 05 线索库',
-    actionCategory: '客户回收规则',
-    riskLevel: 'normal',
-    targetLabel: `${lead.name} (${lead.leadCode})`,
-    summary: `按线索超期规则将个人线索「${lead.name}（${lead.companyName}）」从 ${prevOwner} 名下移除回总的线索库公海`,
-    beforeSnapshot: `ownerName = ${prevOwner}`,
-    afterSnapshot: 'ownerName = null (总线索库待认领)',
-  })
-  store.pushBusEvent(
-    '07 平台管理',
-    '05 线索库 (总线索库)',
-    store.currentUser.value.name,
-    `个人线索「${lead.name}」超期未转化，已移除回总的线索库`
-  )
-  notifyToast(`已将线索「${lead.name}」从 ${prevOwner} 私海移除回【05 总线索库】！`)
+function confirmManualReleaseToPool() {
+  if (!requireRecyclePermission('手动移入公海')) return
+  const target = manualPoolTarget.value
+  if (!target) return
+  const reason = manualPoolReason.value.trim()
+  if (!reason) {
+    notifyToast('手动移入公海必须填写移入原因！', 'warning')
+    return
+  }
+
+  if (target.type === 'company' && target.company) {
+    const comp = target.company
+    const prevOwner = comp.ownerName || '未知'
+    comp.ownerName = null
+    comp.department = '公海池（国际业务授权可见）'
+    comp.followUpStage = 'public_pool'
+
+    store.state.tasks.forEach((t) => {
+      if (t.targetType === 'company' && t.targetId === comp.id && t.status !== 'completed') {
+        t.status = 'completed'
+        t.note = `${t.note} | [手动移入公海：${reason}]`
+      }
+    })
+
+    store.state.timelineEvents.unshift({
+      id: `tl-pool-${Date.now()}`,
+      companyId: comp.id,
+      occurredAt: formatNowTimestamp(),
+      category: 'org_merge',
+      direction: 'system',
+      actor: store.currentUser.value.name,
+      title: '手动移入公司公海池',
+      summary: `原负责人：${prevOwner} · 移入原因：${reason}`,
+    })
+
+    appendAuditLog({
+      moduleCode: '07 平台管理 / 06 公司客户',
+      actionCategory: '客户回收规则',
+      actionType: '认领/退回公海',
+      riskLevel: 'sensitive',
+      targetLabel: `${comp.name} (${comp.companyCode})`,
+      summary: `手动将客户「${comp.name}」从 ${prevOwner} 移入公海池，移入原因：${reason}`,
+      beforeSnapshot: `ownerName = ${prevOwner}`,
+      afterSnapshot: `ownerName = null (公海) · 原因=${reason}`,
+    })
+
+    store.pushBusEvent(
+      '07 平台管理',
+      '06 公司客户 (公海池)',
+      store.currentUser.value.name,
+      `手动将「${comp.name}」移入公海（原因：${reason}）`
+    )
+    notifyToast(`已将「${comp.name}」移入【06 客户公海】并记录移入原因！`)
+  } else if (target.type === 'lead' && target.lead) {
+    const lead = target.lead
+    const prevOwner = lead.ownerName || '未知'
+    lead.ownerName = null
+    appendAuditLog({
+      moduleCode: '07 平台管理 / 05 线索库',
+      actionCategory: '客户回收规则',
+      actionType: '认领/退回公海',
+      riskLevel: 'normal',
+      targetLabel: `${lead.name} (${lead.leadCode})`,
+      summary: `手动将线索「${lead.name}（${lead.companyName}）」从 ${prevOwner} 移回总线索库，移入原因：${reason}`,
+      beforeSnapshot: `ownerName = ${prevOwner}`,
+      afterSnapshot: `ownerName = null (总线索库) · 原因=${reason}`,
+    })
+    store.pushBusEvent(
+      '07 平台管理',
+      '05 线索库 (总线索库)',
+      store.currentUser.value.name,
+      `手动将线索「${lead.name}」移回总线索库（原因：${reason}）`
+    )
+    notifyToast(`已将线索「${lead.name}」移回【05 总线索库】并记录原因！`)
+  }
+
+  manualPoolTarget.value = null
 }
 
 function saveRecycleRules() {
-  if (!requireAdminAction('保存客户与线索移除规则')) return
+  if (!requireRecyclePermission('保存回收规则与公海限制')) return
   if (!form.value?.reportValidity()) return
-  Object.assign(adminState.recycleRules, draft, { exemptSyncAnomalyRecords: true })
+  Object.assign(adminState.recycleRules, {
+    ...draft,
+    exemptSyncAnomalyRecords: true,
+    whitelistAccountIds: [...draft.whitelistAccountIds],
+    poolClaimLimit: { ...draft.poolClaimLimit },
+  })
   adminState.recycleRules.updatedAt = formatNowTimestamp()
   adminState.recycleRules.updatedBy = store.currentUser.value.name
   const r = adminState.recycleRules
 
   appendAuditLog({
     actionCategory: '客户回收规则',
+    actionType: '系统与AI配置',
     riskLevel: 'sensitive',
-    targetLabel: '线索移除总线索库 & 客户移除公海规则',
-    summary: `保存回收规则（模式=${r.meetingExecutionMode === 'auto_recycle' ? '按阈值确认移除' : '周二早会待定·仅到期提醒'}）：线索 ${r.leadNoFirstContactDays}天未首联/${r.leadNoFollowUpDays}天未跟进回总线索库；客户 ${r.customerNoContactDays}天未联系/${r.customerNoEffectiveCommDays}天无实质沟通回公海`,
+    targetLabel: '回收规则、白名单与公海领取限制',
+    summary: `保存回收配置：白名单账号 ${r.whitelistAccountIds.length} 人；公海领取限制=${r.poolClaimLimit.enabled ? `每日限${r.poolClaimLimit.maxClaimPerDay}次/上限${r.poolClaimLimit.maxPrivateCustomers}家/冷却${r.poolClaimLimit.cooldownDaysAfterReturn}天` : '无限制'}`,
   })
 
   store.pushBusEvent(
     '07 平台管理',
-    '05 线索库 / 06 公司客户 / 01 My工作台',
+    '05 线索库 / 06 公司客户',
     store.currentUser.value.name,
-    `更新线索与客户超期移除规则（客户 ${r.customerNoEffectiveCommDays} 天无有效沟通回公海，含 3 项豁免保护）`
+    `更新回收规则、账号白名单（${r.whitelistAccountIds.length}人）与公海领取限制`
   )
-  notifyToast('线索与客户超期移除规则及豁免白名单已保存生效！')
+  notifyToast('回收规则、账号白名单与公海领取限制已保存生效！')
 }
 
-// ================== 独立黑名单风控管理专区 ==================
-const blacklistedCompanies = computed(() =>
-  store.state.companies.filter((c) => c.isBlacklisted)
+// ================== 独立黑名单管理专区 ==================
+const blacklistSearch = ref('')
+
+const blacklistedCompanies = computed(() => {
+  const q = blacklistSearch.value.trim().toLowerCase()
+  return store.state.companies.filter((c) => {
+    if (!c.isBlacklisted) return false
+    if (!q) return true
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.companyCode.toLowerCase().includes(q) ||
+      c.country.toLowerCase().includes(q) ||
+      (c.blacklistReason || '').toLowerCase().includes(q)
+    )
+  })
+})
+
+const manualBlacklistList = computed<ManualBlacklistRecord[]>(() => {
+  const q = blacklistSearch.value.trim().toLowerCase()
+  const list = adminState.blacklistPolicy.manualBlacklistRecords || []
+  if (!q) return list
+  return list.filter(
+    (item) =>
+      item.companyName.toLowerCase().includes(q) ||
+      item.contactInfo.toLowerCase().includes(q) ||
+      item.reason.toLowerCase().includes(q)
+  )
+})
+
+const totalBlacklistCount = computed(
+  () => store.state.companies.filter((c) => c.isBlacklisted).length + (adminState.blacklistPolicy.manualBlacklistRecords?.length || 0)
 )
 
 const normalCompaniesForBlacklist = computed(() =>
   store.state.companies.filter((c) => !c.isBlacklisted)
 )
-
-const unsubscribedContactsSummary = computed(() => {
-  const list: { companyId: string; companyName: string; contactName: string; email: string }[] = []
-  store.state.companies.forEach((c) => {
-    c.contacts.forEach((ct) => {
-      if (ct.mailStatus === 'unsubscribed') {
-        list.push({
-          companyId: c.id,
-          companyName: c.name,
-          contactName: ct.name,
-          email: ct.email,
-        })
-      }
-    })
-  })
-  return list
-})
 
 const newDomainInput = ref('')
 const newKeywordInput = ref('')
@@ -263,19 +469,17 @@ function addBlockedDomain() {
   if (!adminState.blacklistPolicy.blockedDomains.includes(d)) {
     adminState.blacklistPolicy.blockedDomains.push(d)
     newDomainInput.value = ''
-    notifyToast(`已添加禁联高危邮箱域名：@${d}`)
+    notifyToast(`已添加禁联邮箱域名：@${d}`)
   }
 }
 
 function removeBlockedDomain(d: string) {
   if (!requireAdminAction('移除禁联邮箱域名')) return
-  adminState.blacklistPolicy.blockedDomains = adminState.blacklistPolicy.blockedDomains.filter(
-    (x) => x !== d
-  )
+  adminState.blacklistPolicy.blockedDomains = adminState.blacklistPolicy.blockedDomains.filter((x) => x !== d)
 }
 
 function addRiskKeyword() {
-  if (!requireAdminAction('维护风控欺诈特征词')) return
+  if (!requireAdminAction('维护风控特征词')) return
   const kw = newKeywordInput.value.trim()
   if (!kw) return
   if (!adminState.blacklistPolicy.riskKeywords.includes(kw)) {
@@ -286,98 +490,154 @@ function addRiskKeyword() {
 }
 
 function removeRiskKeyword(kw: string) {
-  if (!requireAdminAction('移除风控欺诈特征词')) return
-  adminState.blacklistPolicy.riskKeywords = adminState.blacklistPolicy.riskKeywords.filter(
-    (x) => x !== kw
-  )
+  if (!requireAdminAction('移除风控特征词')) return
+  adminState.blacklistPolicy.riskKeywords = adminState.blacklistPolicy.riskKeywords.filter((x) => x !== kw)
 }
 
-// 新增企业拉黑弹窗
+// 添加黑名单弹窗（支持：选择现有客户加入 / 手工录入外部企业或邮箱加入）
 const showAddBlacklistModal = ref(false)
+const addBlacklistMode = ref<'existing' | 'manual'>('existing')
 const blacklistForm = reactive({
   companyId: '',
+  manualCompanyName: '',
+  manualContactInfo: '',
+  manualCountry: '境外',
   reason: '',
-  manager: '',
-  auditor: '',
 })
 
 function openAddBlacklistModal() {
-  if (!requireAdminAction('新增整企黑名单禁联')) return
-  Object.assign(blacklistForm, { companyId: '', reason: '', manager: '', auditor: '' })
+  if (!requireAdminAction('添加黑名单')) return
+  addBlacklistMode.value = 'existing'
+  Object.assign(blacklistForm, {
+    companyId: '',
+    manualCompanyName: '',
+    manualContactInfo: '',
+    manualCountry: '境外',
+    reason: '',
+  })
   showAddBlacklistModal.value = true
 }
 
 function confirmAddBlacklist() {
-  if (!requireAdminAction('执行整企黑名单禁联')) return
-  const comp = store.state.companies.find((c) => c.id === blacklistForm.companyId)
-  if (!comp) {
-    notifyToast('请选择要加入黑名单的企业', 'warning')
+  if (!requireAdminAction('添加黑名单')) return
+  const reason = blacklistForm.reason.trim()
+  if (!reason) {
+    notifyToast('请填写加入黑名单的原因', 'warning')
     return
   }
-  if (!blacklistForm.reason.trim()) {
-    notifyToast('请填写拉黑禁联原因以备合规审计', 'warning')
-    return
-  }
-  const { manager, auditor } = blacklistForm
-  if (!manager || !auditor || manager === auditor) {
-    notifyToast('请记录完成复核的主管与审核人员。', 'warning')
-    return
-  }
-  comp.isBlacklisted = true
-  comp.blacklistReason = blacklistForm.reason.trim()
-  comp.blacklistApprovedBy = manager + ' / ' + auditor
-  comp.followUpStage = 'closed'
 
-  // 自动关闭该企业未结外联待办日程，防止误触达
-  let frozenTasks = 0
-  store.state.tasks.forEach((t) => {
-    if (t.targetType === 'company' && t.targetId === comp.id && t.status !== 'completed') {
-      t.status = 'completed'
-      t.note = `${t.note} | [整企黑名单禁联自动终止外联待办]`
-      frozenTasks += 1
+  if (addBlacklistMode.value === 'existing') {
+    const comp = store.state.companies.find((c) => c.id === blacklistForm.companyId)
+    if (!comp) {
+      notifyToast('请选择要加入黑名单的客户企业', 'warning')
+      return
     }
-  })
+    comp.isBlacklisted = true
+    comp.blacklistReason = reason
+    comp.blacklistApprovedBy = store.currentUser.value.name
+    comp.followUpStage = 'closed'
 
-  store.state.timelineEvents.unshift({
-    id: `tl-blk-${Date.now()}`,
-    companyId: comp.id,
-    occurredAt: formatNowTimestamp(),
-    category: 'org_merge',
-    direction: 'system',
-    actor: store.currentUser.value.name,
-    title: '列入【整企黑名单禁联】',
-    summary: `禁联原因：${comp.blacklistReason} · 复核人：${comp.blacklistApprovedBy}（已自动拦截邮件群发、客群派单并冻结 ${frozenTasks} 条未结任务）`,
-  })
+    // 同步清理该公司在线索库中的关联线索（大前提：黑名单客户不在线索与客户列表显示，仅在客户查重可搜到）
+    store.state.leads = store.state.leads.filter(
+      (l) => l.convertedCompanyId !== comp.id && l.companyName.toLowerCase() !== comp.name.toLowerCase()
+    )
 
-  appendAuditLog({
-    moduleCode: '07 平台管理 / 06 公司客户',
-    actionCategory: '黑名单风控加解锁',
-    riskLevel: 'critical',
-    targetLabel: `${comp.name} (${comp.companyCode})`,
-    summary: `执行整企拉黑禁联：${comp.blacklistReason}（同步终止 ${frozenTasks} 条未结外联任务）`,
-    beforeSnapshot: 'isBlacklisted = false',
-    afterSnapshot: `isBlacklisted = true · 审批=${comp.blacklistApprovedBy}`,
-  })
+    let frozenTasks = 0
+    store.state.tasks.forEach((t) => {
+      if (t.targetType === 'company' && t.targetId === comp.id && t.status !== 'completed') {
+        t.status = 'completed'
+        t.note = `${t.note} | [列入黑名单自动终止待办]`
+        frozenTasks += 1
+      }
+    })
 
-  store.pushBusEvent(
-    '07 平台管理',
-    '06 公司客户 / 03 邮件 / 01 My工作台',
-    store.currentUser.value.name,
-    `将「${comp.name}」列入整企黑名单禁联，全链路拦截发信与派单`
-  )
+    store.state.timelineEvents.unshift({
+      id: `tl-blk-${Date.now()}`,
+      companyId: comp.id,
+      occurredAt: formatNowTimestamp(),
+      category: 'org_merge',
+      direction: 'system',
+      actor: store.currentUser.value.name,
+      title: '加入黑名单（从线索与客户列表隐藏，仅查重可见）',
+      summary: `原因：${reason} · 操作人：${store.currentUser.value.name}（同步终止 ${frozenTasks} 条未结任务）`,
+    })
 
-  notifyToast(`已将「${comp.name}」列入整企黑名单并全链路冻结外联！`, 'warning')
+    appendAuditLog({
+      moduleCode: '07 平台管理 / 06 公司客户',
+      actionCategory: '黑名单风控加解锁',
+      actionType: '黑名单风控',
+      riskLevel: 'critical',
+      targetLabel: `${comp.name} (${comp.companyCode})`,
+      summary: `将客户「${comp.name}」加入黑名单（原因：${reason}），已从线索及客户列表隐藏，仅客户查重可命中`,
+    })
+
+    store.pushBusEvent(
+      '07 平台管理',
+      '04 客户查重 / 05 线索库 / 06 公司客户',
+      store.currentUser.value.name,
+      `将「${comp.name}」加入黑名单：线索与客户列表隐藏，查重保留命中`
+    )
+    notifyToast(`已将「${comp.name}」加入黑名单！该客户已从线索/客户列表隐藏，在客户查重中仍可搜到。`, 'warning')
+  } else {
+    const name = blacklistForm.manualCompanyName.trim()
+    const contact = blacklistForm.manualContactInfo.trim()
+    if (!name) {
+      notifyToast('请填写要拉黑的企业或对象名称', 'warning')
+      return
+    }
+    if (!adminState.blacklistPolicy.manualBlacklistRecords) {
+      adminState.blacklistPolicy.manualBlacklistRecords = []
+    }
+    const rec: ManualBlacklistRecord = {
+      id: `mblk-${Date.now()}`,
+      companyName: name,
+      contactInfo: contact || '未登记邮箱/域名',
+      country: blacklistForm.manualCountry.trim() || '境外',
+      reason,
+      addedBy: store.currentUser.value.name,
+      addedAt: formatNowTimestamp(),
+    }
+    adminState.blacklistPolicy.manualBlacklistRecords.unshift(rec)
+    // 如果填写了邮箱或域名，自动同步写入禁联域名库
+    const domainMatch = contact.match(/@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/)
+    const dom = domainMatch ? domainMatch[1].toLowerCase() : (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(contact) ? contact.toLowerCase() : '')
+    if (dom && !adminState.blacklistPolicy.blockedDomains.includes(dom)) {
+      adminState.blacklistPolicy.blockedDomains.push(dom)
+    }
+    appendAuditLog({
+      moduleCode: '07 平台管理',
+      actionCategory: '黑名单风控加解锁',
+      actionType: '黑名单风控',
+      riskLevel: 'critical',
+      targetLabel: name,
+      summary: `手工添加外部黑名单「${name}」（${contact || '无邮箱'} · 原因：${reason}）`,
+    })
+    notifyToast(`已添加「${name}」至黑名单列表！`)
+  }
   showAddBlacklistModal.value = false
 }
 
-// 解除黑名单限制（仅授权管理员可操作 — PDF P11/P17 铁律）
+function removeManualBlacklist(rec: ManualBlacklistRecord) {
+  if (!requireAdminAction('移出黑名单')) return
+  adminState.blacklistPolicy.manualBlacklistRecords = (adminState.blacklistPolicy.manualBlacklistRecords || []).filter(
+    (x) => x.id !== rec.id
+  )
+  appendAuditLog({
+    actionCategory: '黑名单风控加解锁',
+    actionType: '黑名单风控',
+    riskLevel: 'sensitive',
+    targetLabel: rec.companyName,
+    summary: `将「${rec.companyName}」移出黑名单列表`,
+  })
+  notifyToast(`已将「${rec.companyName}」移出黑名单`, 'info')
+}
+
 const liftingCompany = ref<CompanyAccount | null>(null)
 const liftReason = ref('')
 
 function openLiftModal(comp: CompanyAccount) {
-  // 严格执行 MODULE_LOGIC_SPECS 第 6 条铁律：解除黑名单限制仅限授权最高管理员操作，不可绕过
   if (!isCurrentUserAdmin()) {
-    notifyToast('风控拦截：解除企业黑名单限制仅限系统最高管理员（请切换为刘刚视角操作）！', 'warning')
+    notifyToast('解除黑名单限制仅限系统管理员操作！', 'warning')
     return
   }
   liftReason.value = ''
@@ -385,7 +645,7 @@ function openLiftModal(comp: CompanyAccount) {
 }
 
 function confirmLiftBlacklist() {
-  if (!requireAdminAction('解除整企黑名单禁联')) return
+  if (!requireAdminAction('解除黑名单')) return
   const comp = liftingCompany.value
   if (!comp) return
   if (!liftReason.value.trim()) {
@@ -395,7 +655,7 @@ function confirmLiftBlacklist() {
 
   comp.isBlacklisted = false
   comp.followUpStage = comp.ownerName ? 'paused' : 'public_pool'
-  const prevReason = comp.blacklistReason || '历史风控禁联'
+  const prevReason = comp.blacklistReason || '历史黑名单记录'
   comp.blacklistReason = undefined
 
   store.state.timelineEvents.unshift({
@@ -405,32 +665,40 @@ function confirmLiftBlacklist() {
     category: 'org_merge',
     direction: 'system',
     actor: store.currentUser.value.name,
-    title: '管理员授权解除【整企黑名单禁联】',
-    summary: `解封复核依据：${liftReason.value.trim()}（原禁联记录归档留存）`,
+    title: '管理员解除黑名单限制',
+    summary: `解封依据：${liftReason.value.trim()}（原原因：${prevReason}）`,
   })
 
   appendAuditLog({
     moduleCode: '07 平台管理 / 06 公司客户',
     actionCategory: '黑名单风控加解锁',
+    actionType: '黑名单风控',
     riskLevel: 'critical',
     targetLabel: `${comp.name} (${comp.companyCode})`,
-    summary: `管理员授权解除整企黑名单限制：${liftReason.value.trim()}`,
+    summary: `解除「${comp.name}」黑名单限制：${liftReason.value.trim()}`,
     beforeSnapshot: `isBlacklisted = true (${prevReason})`,
-    afterSnapshot: `isBlacklisted = false · 状态恢复为 ${comp.followUpStage}`,
+    afterSnapshot: `isBlacklisted = false · 恢复至 ${comp.followUpStage}`,
   })
 
-  store.pushBusEvent(
-    '07 平台管理',
-    '06 公司客户 / 03 邮件',
-    store.currentUser.value.name,
-    `管理员解除「${comp.name}」黑名单禁联限制并留痕`
-  )
-
-  notifyToast(`已授权解除「${comp.name}」黑名单限制并完成高敏审计留痕！`)
+  notifyToast(`已解除「${comp.name}」黑名单限制！`)
   liftingCompany.value = null
 }
 
 useModalEsc([
+  () => {
+    if (manualPoolTarget.value) {
+      manualPoolTarget.value = null
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showRuleModal.value) {
+      showRuleModal.value = false
+      return true
+    }
+    return false
+  },
   () => {
     if (liftingCompany.value) {
       liftingCompany.value = null
@@ -450,7 +718,7 @@ useModalEsc([
 
 <template>
   <div class="rules-tab-wrap">
-    <!-- 顶部双专区独立切换栏（仅在未由中间二级菜单直接指定 mode 时展示） -->
+    <!-- 顶部双专区切换 -->
     <div v-if="!props.mode" class="zone-switcher crm-card">
       <button
         type="button"
@@ -460,8 +728,8 @@ useModalEsc([
       >
         <Clock :size="16" />
         <div>
-          <strong>线索与客户超期移除规则</strong>
-          <span>线索移除回总的线索库 · 客户移除回公海 · 豁免白名单</span>
+          <strong>客户与线索回收规则</strong>
+          <span>创建回收规则 · 账号白名单 · 公海领取限制 · 手动移入填原因</span>
         </div>
       </button>
 
@@ -473,215 +741,203 @@ useModalEsc([
       >
         <Ban :size="16" />
         <div>
-          <strong>黑名单风控设置（独立专区）</strong>
-          <span>整企禁联单独管控 ({{ blacklistedCompanies.length }} 家) · 全链路发信/派单拦截</span>
+          <strong>黑名单设置（独立专区）</strong>
+          <span>黑名单客户不在线索与客户列表展示，仅客户查重可搜到（共 {{ totalBlacklistCount }} 条）</span>
         </div>
       </button>
     </div>
 
-    <!-- ==================== 专区 A：线索与客户超期移除规则 ==================== -->
+    <!-- ==================== 专区 A：回收规则、白名单与公海领取限制 ==================== -->
     <form v-if="subZone === 'recycle_rules'" ref="form" @submit.prevent="saveRecycleRules">
-      <!-- 会议手写 × 标记可开关策略提醒横幅 -->
-      <section class="meeting-note-card crm-card">
-        <div class="mn-left">
-          <span class="crm-badge crm-badge-warning">会议手写 × 标记拍板开关</span>
-          <div>
-            <strong>周二早会确认项：首期是否保留到期提醒，待团队确认</strong>
-            <p>
-              扫描结果按已保存规则计算。测试环境由管理员确认移除，不在后台自动回收。
-            </p>
-          </div>
-        </div>
-        <div class="mn-right">
-          <select
-            v-model="draft.meetingExecutionMode"
-            class="crm-select"
-            :disabled="!isCurrentUserAdmin()"
-          >
-            <option value="auto_recycle">超期扫描 · 确认后移除</option>
-            <option value="remind_only_paused">仅到期提醒 · 暂缓规则回收</option>
-          </select>
-          <button type="submit" class="crm-btn crm-btn-primary" :disabled="!isCurrentUserAdmin()">
-            <Save :size="15" />
-            保存规则生效
-          </button>
-        </div>
-      </section>
-
-      <!-- 双主档移除阈值并排设置：05 线索 -> 总线索库 vs 06 客户 -> 公海 -->
-      <div class="dual-rules-grid">
-        <!-- 左：05 线索移除回总线索库 -->
-        <section class="crm-card rule-card">
-          <div class="rc-head">
-            <div>
-              <span class="crm-badge crm-badge-info">个人主档 · 05 线索库</span>
-              <h3>线索超期移除规则（移除回「总的线索库」）</h3>
-            </div>
-            <label class="switch-pill">
-              <input v-model="draft.leadRecycleEnabled" type="checkbox" />
-              <span>{{ draft.leadRecycleEnabled ? '规则开启' : '已暂停' }}</span>
-            </label>
-          </div>
-
-          <p class="rc-desc">
-            销售认领或获分配进入「我的线索」后，若超期未首联或持续未跟进且尚未转化为公司客户，管理员核实后可移回<strong>05 总的线索库</strong>供其他同事重新认领。
-          </p>
-
-          <div class="threshold-list tabular-nums">
-            <div class="th-row">
-              <span>认领后超过多久<strong>未首次联系</strong>移回总线索库：</span>
-              <div class="num-unit">
-                <input
-                  required v-model.number="draft.leadNoFirstContactDays"
-                  type="number"
-                  min="1"
-                  max="90"
-                  class="crm-input num-input"
-                />
-                <span>天</span>
-              </div>
-            </div>
-
-            <div class="th-row">
-              <span>跟进中超过多久<strong>无新跟进记录</strong>移回总线索库：</span>
-              <div class="num-unit">
-                <input
-                  required v-model.number="draft.leadNoFollowUpDays"
-                  type="number"
-                  min="3"
-                  max="180"
-                  class="crm-input num-input"
-                />
-                <span>天</span>
-              </div>
-            </div>
-
-            <div class="th-row">
-              <span>即将移除前提前多少天显示预警提醒：</span>
-              <div class="num-unit">
-                <input
-                  required v-model.number="draft.leadWarnBeforeDays"
-                  type="number"
-                  min="1"
-                  max="15"
-                  class="crm-input num-input"
-                />
-                <span>天</span>
-              </div>
-            </div>
-
-            <div class="th-row">
-              <span>单名业务员私海同时持有未转化线索上限：</span>
-              <div class="num-unit">
-                <input
-                  required v-model.number="draft.leadMaxHoldPerSales"
-                  type="number"
-                  min="20"
-                  max="2000"
-                  class="crm-input num-input"
-                />
-                <span>人</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- 右：06 公司客户移除回公海 -->
-        <section class="crm-card rule-card">
-          <div class="rc-head">
-            <div>
-              <span class="crm-badge crm-badge-brand">企业主档 · 06 公司客户</span>
-              <h3>公司客户超期移除规则（移除回「客户公海」）</h3>
-            </div>
-            <label class="switch-pill">
-              <input v-model="draft.customerRecycleEnabled" type="checkbox" />
-              <span>{{ draft.customerRecycleEnabled ? '规则开启' : '已暂停' }}</span>
-            </label>
-          </div>
-
-          <p class="rc-desc">
-            严格区分<strong>最近联系时间（单向发信）</strong>与<strong>最近有效沟通时间（客户实质回复）</strong>双时间戳，防止靠群发营销邮件刷假活跃占压优质客户资源。
-          </p>
-
-          <div class="threshold-list tabular-nums">
-            <div class="th-row">
-              <span>公海认领后超过多久<strong>未完成首联</strong>移回公海：</span>
-              <div class="num-unit">
-                <input
-                  required v-model.number="draft.customerNoFirstContactDays"
-                  type="number"
-                  min="1"
-                  max="60"
-                  class="crm-input num-input"
-                />
-                <span>天</span>
-              </div>
-            </div>
-
-            <div class="th-row">
-              <span>超过多久<strong>完全未联系 (lastContactAt)</strong> 移回公海：</span>
-              <div class="num-unit">
-                <input
-                  required v-model.number="draft.customerNoContactDays"
-                  type="number"
-                  min="7"
-                  max="180"
-                  class="crm-input num-input"
-                />
-                <span>天</span>
-              </div>
-            </div>
-
-            <div class="th-row">
-              <span>超过多久<strong>无客户实质回复 (lastEffectiveCommAt)</strong> 移回公海：</span>
-              <div class="num-unit">
-                <input
-                  required v-model.number="draft.customerNoEffectiveCommDays"
-                  type="number"
-                  min="14"
-                  max="365"
-                  class="crm-input num-input"
-                />
-                <span>天</span>
-              </div>
-            </div>
-
-            <div class="th-row">
-              <span>移入公海前提前多少天显示预警：</span>
-              <div class="num-unit">
-                <input
-                  required v-model.number="draft.customerWarnBeforeDays"
-                  type="number"
-                  min="1"
-                  max="30"
-                  class="crm-input num-input"
-                />
-                <span>天</span>
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <!-- 强制回收豁免白名单规则 + 实时沙盒检测与一键释放演练 -->
+      <!-- 1. 自定义回收规则列表（有权限人员可创建/编辑/启停/删除） -->
       <section class="crm-card rule-card">
         <div class="rc-head">
           <div>
             <h3>
-              <ShieldCheck :size="17" style="vertical-align: -3px; color: var(--crm-teal)" />
-              超期回收豁免保护条件 & 当前在库数据实时扫描验证
+              <Clock :size="17" />
+              回收规则配置（共 {{ adminState.recycleRules.customRules.length }} 条规则）
             </h3>
             <p class="rc-desc" style="margin: 4px 0 0">
-              对在期付费会员、已有明确未结回访日程或数据同步异常的客户自动予以保护豁免，绝不误踢回公海。
+              有权限人员可按公司客户或个人线索分别创建回收规则；满足超期条件且不在白名单/豁免范围内的客户将移入公海，线索移回总线索库。
             </p>
+          </div>
+          <div class="mn-right">
+            <button type="button" class="crm-btn crm-btn-outline" :disabled="!canEditRecycle" @click="openCreateRuleModal">
+              <Plus :size="15" />
+              创建回收规则
+            </button>
+            <button type="submit" class="crm-btn crm-btn-primary" :disabled="!canEditRecycle">
+              <Save :size="15" />
+              保存全局规则与限制
+            </button>
           </div>
         </div>
 
-        <div class="exempt-bar">
-          <label><input v-model="draft.exemptActivePaidMembers" type="checkbox" /> 在期付费会员（Bronze~Diamond）自动豁免</label>
-          <label><input v-model="draft.exemptWithOpenTaskSchedule" type="checkbox" /> 已有未结明确回访日程约定自动豁免</label>
-          <label><input :checked="true" disabled type="checkbox" /> 平台同步异常 (syncStatus=anomaly) 强制豁免</label>
-          <label><input v-model="draft.exemptDisputePendingReview" type="checkbox" /> 归属争议复核中客户需主管审批</label>
+        <div class="crm-table-wrap" style="margin-top: 14px">
+          <table class="crm-table">
+            <thead>
+              <tr>
+                <th>规则名称</th>
+                <th>适用对象 & 移回目标</th>
+                <th>适用范围</th>
+                <th>触发条件（未首联 / 未联系 / 无有效沟通）</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="rule in adminState.recycleRules.customRules" :key="rule.id">
+                <td>
+                  <strong>{{ rule.name }}</strong>
+                  <div class="sub-code">创建人：{{ rule.createdBy }} · 更新于 {{ rule.updatedAt }}</div>
+                </td>
+                <td>
+                  <span class="crm-badge" :class="rule.targetEntity === 'company' ? 'crm-badge-brand' : 'crm-badge-info'">
+                    {{ rule.targetEntity === 'company' ? '公司客户 → 客户公海' : '个人线索 → 总线索库' }}
+                  </span>
+                </td>
+                <td>{{ rule.scopeLabel }}</td>
+                <td class="tabular-nums">
+                  {{ rule.noFirstContactDays }}天未首联 / {{ rule.noContactDays }}天未联系 / {{ rule.noEffectiveCommDays }}天无实质回复（提前 {{ rule.warnBeforeDays }} 天预警）
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    class="crm-badge"
+                    style="border: 0; cursor: pointer"
+                    :class="rule.enabled ? 'crm-badge-success' : 'crm-badge-neutral'"
+                    @click="toggleCustomRule(rule)"
+                  >
+                    {{ rule.enabled ? '已启用' : '已暂停' }}
+                  </button>
+                </td>
+                <td>
+                  <div style="display: flex; gap: 6px">
+                    <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" :disabled="!canEditRecycle" @click="openEditRuleModal(rule)">
+                      <Edit3 :size="12" /> 编辑
+                    </button>
+                    <button type="button" class="crm-btn crm-btn-danger crm-btn-sm" :disabled="!canEditRecycle" @click="deleteCustomRule(rule)">
+                      <Trash2 :size="12" /> 删除
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 2. 账号白名单 + 公海领取限制条件（双栏并排） -->
+      <div class="dual-rules-grid">
+        <!-- 左：免回收账号白名单 -->
+        <section class="crm-card rule-card">
+          <div class="rc-head">
+            <div>
+              <h3>
+                <UserCheck :size="17" style="color: var(--crm-teal)" />
+                免回收账号白名单（已选 {{ draft.whitelistAccountIds.length }} 人）
+              </h3>
+              <p class="rc-desc" style="margin: 4px 0 10px">
+                勾选加入白名单的成员账号，其名下所有公司客户与个人线索均<strong>不受自动回收规则约束</strong>，不会因超期被系统移入公海。
+              </p>
+            </div>
+          </div>
+
+          <div class="whitelist-grid">
+            <label
+              v-for="acc in adminState.accounts"
+              :key="acc.id"
+              class="wl-item"
+              :class="{ active: draft.whitelistAccountIds.includes(acc.id) }"
+            >
+              <input
+                type="checkbox"
+                :checked="draft.whitelistAccountIds.includes(acc.id)"
+                :disabled="!canEditRecycle"
+                @change="toggleWhitelistAccount(acc.id)"
+              />
+              <span>
+                <strong>{{ acc.name }}</strong>
+                <small>{{ acc.department }} · {{ acc.roleLabel }}</small>
+              </span>
+              <em v-if="draft.whitelistAccountIds.includes(acc.id)" class="wl-tag">白名单</em>
+            </label>
+          </div>
+        </section>
+
+        <!-- 右：公海领取限制规则 -->
+        <section class="crm-card rule-card">
+          <div class="rc-head">
+            <div>
+              <h3>
+                <ShieldCheck :size="17" style="color: var(--crm-brand)" />
+                公海领取限制条件
+              </h3>
+              <p class="rc-desc" style="margin: 4px 0 10px">
+                配置成员从公海池领取客户/线索是否存在数量、冷却期与岗位限制；关闭总开关则表示公海领取无限制。
+              </p>
+            </div>
+            <label class="switch-pill">
+              <input v-model="draft.poolClaimLimit.enabled" type="checkbox" :disabled="!canEditRecycle" />
+              <span>{{ draft.poolClaimLimit.enabled ? '开启领取限制' : '公海领取无限制' }}</span>
+            </label>
+          </div>
+
+          <div class="threshold-list tabular-nums" :class="{ 'is-dim': !draft.poolClaimLimit.enabled }">
+            <div class="th-row">
+              <span>单人每日从公海最多领取数量：</span>
+              <div class="num-unit">
+                <input v-model.number="draft.poolClaimLimit.maxClaimPerDay" :disabled="!draft.poolClaimLimit.enabled || !canEditRecycle" type="number" min="1" max="200" class="crm-input num-input" />
+                <span>家/天</span>
+              </div>
+            </div>
+            <div class="th-row">
+              <span>单人私海公司客户最大持有上限：</span>
+              <div class="num-unit">
+                <input v-model.number="draft.poolClaimLimit.maxPrivateCustomers" :disabled="!draft.poolClaimLimit.enabled || !canEditRecycle" type="number" min="10" max="2000" class="crm-input num-input" />
+                <span>家</span>
+              </div>
+            </div>
+            <div class="th-row">
+              <span>单人私海个人线索最大持有上限：</span>
+              <div class="num-unit">
+                <input v-model.number="draft.poolClaimLimit.maxPrivateLeads" :disabled="!draft.poolClaimLimit.enabled || !canEditRecycle" type="number" min="10" max="5000" class="crm-input num-input" />
+                <span>人</span>
+              </div>
+            </div>
+            <div class="th-row">
+              <span>退回公海后原负责人冷却禁止重领期：</span>
+              <div class="num-unit">
+                <input v-model.number="draft.poolClaimLimit.cooldownDaysAfterReturn" :disabled="!draft.poolClaimLimit.enabled || !canEditRecycle" type="number" min="0" max="90" class="crm-input num-input" />
+                <span>天</span>
+              </div>
+            </div>
+            <label class="th-check">
+              <input v-model="draft.poolClaimLimit.requireActiveSalesRole" :disabled="!draft.poolClaimLimit.enabled || !canEditRecycle" type="checkbox" />
+              <span>仅限在职业务员/主管岗位领取（风控审核岗禁止从公海认领）</span>
+            </label>
+            <label class="th-check">
+              <input :checked="true" disabled type="checkbox" />
+              <span><strong>手动移入公海强制填写移入原因</strong>（记入客户 360 时间线与系统日志）</span>
+            </label>
+          </div>
+        </section>
+      </div>
+
+      <!-- 3. 默认兜底阈值 + 豁免保护 + 实时扫描与手动移入公海（必填原因） -->
+      <section class="crm-card rule-card">
+        <div class="rc-head">
+          <div>
+            <h3>在库私海客户 / 线索实时扫描 & 手动移入公海</h3>
+            <p class="rc-desc" style="margin: 4px 0 0">
+              自动核验白名单账号与付费/日程豁免条件；点击「移入公海 / 移回总线索库」手动移入时须填写移入原因。
+            </p>
+          </div>
+          <div class="exempt-inline">
+            <label><input v-model="draft.exemptActivePaidMembers" type="checkbox" :disabled="!canEditRecycle" /> 在期付费会员豁免</label>
+            <label><input v-model="draft.exemptWithOpenTaskSchedule" type="checkbox" :disabled="!canEditRecycle" /> 未结回访日程豁免</label>
+            <label><input v-model="draft.exemptDisputePendingReview" type="checkbox" :disabled="!canEditRecycle" /> 争议复核保护</label>
+          </div>
         </div>
 
         <div class="crm-table-wrap" style="margin-top: 14px">
@@ -691,54 +947,45 @@ useModalEsc([
                 <th>对象类型 & 名称</th>
                 <th>当前负责人</th>
                 <th>距上次联系 / 有效回复</th>
-                <th>规则扫描判定结果</th>
-                <th>验证与档案穿透</th>
+                <th>回收规则扫描状态</th>
+                <th>手动移入操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="item in companyRecycleInspection" :key="item.company.id">
                 <td>
                   <span class="crm-badge crm-badge-brand">公司客户</span>
-                  <button
-                    type="button"
-                    class="link-btn"
-                    @click="store.openCompanyDrawer(item.company.id)"
-                  >
+                  <button type="button" class="link-btn" @click="store.openCompanyDrawer(item.company.id)">
                     {{ item.company.name }}
                     <ExternalLink :size="12" />
                   </button>
                 </td>
                 <td>{{ item.company.ownerName }}</td>
                 <td class="tabular-nums">
-                  <span v-if="item.company.syncStatus === 'anomaly'">未知 · 待核实</span>
+                  <span v-if="item.company.syncStatus === 'anomaly'">未知 · 同步异常</span>
                   <template v-else>未联系 {{ item.daysNoContact }} 天 · 无实质回复 {{ item.daysNoEffective }} 天</template>
                 </td>
                 <td>
                   <span v-if="item.exemptReason" class="crm-badge crm-badge-teal">
-                    豁免保护：{{ item.exemptReason }}
+                    {{ item.exemptReason }}
                   </span>
-                  <span v-else-if="item.overThreshold && item.isPausedByMeeting" class="crm-badge crm-badge-info">
-                    仅到期预警（早会暂缓自动移除）
-                  </span>
-                  <span v-else-if="item.canReleaseNow" class="crm-badge crm-badge-warning">
-                    已触达超期阈值 · 待移入公海
+                  <span v-else-if="item.canAutoRelease" class="crm-badge crm-badge-warning">
+                    已达超期阈值 · 可移入公海
                   </span>
                   <span v-else-if="item.remaining <= adminState.recycleRules.customerWarnBeforeDays" class="crm-badge crm-badge-info">
                     距到期 {{ item.remaining }} 天
                   </span>
-                  <span v-else class="crm-badge crm-badge-neutral">
-                    正常活跃跟进周期内
-                  </span>
+                  <span v-else class="crm-badge crm-badge-neutral">正常活跃跟进中</span>
                 </td>
                 <td>
                   <button
                     class="crm-btn crm-btn-outline crm-btn-sm"
                     type="button"
-                    :disabled="!item.canReleaseNow"
-                    @click="releaseCompanyToPublicPool(item.company, '达到已保存的超期阈值')"
+                    :disabled="!canEditRecycle"
+                    @click="openManualPoolModal({ type: 'company', company: item.company })"
                   >
                     <RotateCcw :size="13" />
-                    移入客户公海
+                    手动移入公海
                   </button>
                 </td>
               </tr>
@@ -752,26 +999,22 @@ useModalEsc([
                 <td>{{ lItem.lead.ownerName }}</td>
                 <td class="tabular-nums">建档跟进已 {{ lItem.daysHeld }} 天</td>
                 <td>
-                  <span v-if="lItem.hasOpenTask" class="crm-badge crm-badge-teal">
-                    已有未结首联日程保护
+                  <span v-if="lItem.inAccountWhitelist" class="crm-badge crm-badge-teal">
+                    账号白名单豁免（{{ lItem.lead.ownerName }}）
                   </span>
-                  <span v-else-if="!adminState.recycleRules.leadRecycleEnabled">规则已暂停</span>
-                  <span v-else-if="lItem.unknown" class="crm-badge crm-badge-info">缺少联系记录 · 待人工核实</span>
-                  <span v-else-if="lItem.remaining !== null && lItem.remaining <= 0" class="crm-badge crm-badge-warning">
-                    {{ lItem.contacted ? '跟进超期' : '首联超期' }} · {{ lItem.isPausedByMeeting ? '仅提醒' : '可回总线索库' }}
-                  </span>
-                  <span v-else-if="lItem.remaining !== null && lItem.remaining <= adminState.recycleRules.leadWarnBeforeDays">距到期 {{ lItem.remaining }} 天</span>
-                  <span v-else class="crm-badge crm-badge-neutral">跟进保护期内</span>
+                  <span v-else-if="lItem.hasOpenTask" class="crm-badge crm-badge-teal">未结首联日程保护</span>
+                  <span v-else-if="lItem.shouldReturnToLeadPool" class="crm-badge crm-badge-warning">超期 · 可移回总线索库</span>
+                  <span v-else class="crm-badge crm-badge-neutral">正常跟进保护期内</span>
                 </td>
                 <td>
                   <button
                     class="crm-btn crm-btn-outline crm-btn-sm"
                     type="button"
-                    :disabled="lItem.hasOpenTask"
-                    @click="releaseLeadToTotalLeadPool(lItem.lead)"
+                    :disabled="!canEditRecycle"
+                    @click="openManualPoolModal({ type: 'lead', lead: lItem.lead })"
                   >
                     <RotateCcw :size="13" />
-                    移回总线索库
+                    手动移回总库
                   </button>
                 </td>
               </tr>
@@ -781,92 +1024,37 @@ useModalEsc([
       </section>
     </form>
 
-    <!-- ==================== 专区 B：独立黑名单风控设置中心 ==================== -->
+    <!-- ==================== 专区 B：独立黑名单管理中心 ==================== -->
     <template v-else>
-      <!-- 双层拦截机制对比与全局风控开关 -->
-      <section class="crm-card blacklist-policy-card">
-        <div class="sec-head">
+      <!-- 黑名单核心大前提说明横幅 -->
+      <section class="crm-card blacklist-premise-banner">
+        <div class="bp-left">
+          <ShieldAlert :size="20" style="color: var(--crm-danger); flex-shrink: 0" />
           <div>
-            <h3>
-              <ShieldAlert :size="18" style="color: var(--crm-danger)" />
-              企业级黑名单全局拦截策略（单独隔离放置 · 全链路强制阻断）
-            </h3>
+            <strong>黑名单生效大前提（全平台统一拦截准则）</strong>
             <p>
-              严格执行 PDF P11 & P17 双层拦截准则：<strong>企业级黑名单 (`isBlacklisted = true`)</strong> 整家企业全链路禁联；<strong>个人级邮件退订 (`mailStatus = unsubscribed`)</strong> 仅排除该邮箱群发，不影响同企业其他联系人正常业务跟进。
+              凡处于黑名单中的客户或线索，将<strong>自动从「05 线索库」与「06 公司客户」常规列表中隐藏移除</strong>，且拦截群发、认领与派单；但在<strong>「04 客户查重」中仍可精准搜索命中</strong>并高亮提示【黑名单禁联】，防止重复建档与误联。
             </p>
           </div>
-          <button class="crm-btn crm-btn-danger" @click="openAddBlacklistModal">
-            <Plus :size="15" />
-            新增拉黑禁联企业
-          </button>
         </div>
-
-        <div class="policy-switches">
-          <label><input :checked="true" type="checkbox" disabled /> 04/05 批量导入命中黑名单域名自动拦截</label>
-          <label><input :checked="true" type="checkbox" disabled /> 03/06 客群营销群发邮件强制剔除禁联企业</label>
-          <label><input :checked="true" type="checkbox" disabled /> 05/06 公海认领与批量派单强制冻结</label>
-          <label><input :checked="true" type="checkbox" disabled /> 欺诈风控拉黑须组长 + 审核岗双人复核</label>
-          <label><input :checked="true" type="checkbox" disabled /> 仅系统最高管理员可解除黑名单限制（核心风控铁律锁定）</label>
-        </div>
-
-        <!-- 禁联高危域名库 & 欺诈特征词配置 -->
-        <div class="domain-kw-grid">
-          <div class="dk-box">
-            <h4>高危邮箱域名黑名单（导入与注册自动预警拦截）</h4>
-            <div class="tag-list">
-              <span
-                v-for="dom in adminState.blacklistPolicy.blockedDomains"
-                :key="dom"
-                class="danger-tag"
-              >
-                @{{ dom }}
-                <button type="button" @click="removeBlockedDomain(dom)">×</button>
-              </span>
-            </div>
-            <div class="add-inline">
-              <input
-                v-model="newDomainInput"
-                class="crm-input"
-                placeholder="输入禁联域名，如 scam-metals.org"
-                @keyup.enter="addBlockedDomain"
-              />
-              <button class="crm-btn crm-btn-outline crm-btn-sm" @click="addBlockedDomain">添加域名</button>
-            </div>
-          </div>
-
-          <div class="dk-box">
-            <h4>贸易欺诈风险特征词（触发风控复核工单）</h4>
-            <div class="tag-list">
-              <span
-                v-for="kw in adminState.blacklistPolicy.riskKeywords"
-                :key="kw"
-                class="warn-tag"
-              >
-                {{ kw }}
-                <button type="button" @click="removeRiskKeyword(kw)">×</button>
-              </span>
-            </div>
-            <div class="add-inline">
-              <input
-                v-model="newKeywordInput"
-                class="crm-input"
-                placeholder="输入风控特征词..."
-                @keyup.enter="addRiskKeyword"
-              />
-              <button class="crm-btn crm-btn-outline crm-btn-sm" @click="addRiskKeyword">添加特征词</button>
-            </div>
-          </div>
-        </div>
+        <button type="button" class="crm-btn crm-btn-danger" @click="openAddBlacklistModal">
+          <Plus :size="15" />
+          添加黑名单
+        </button>
       </section>
 
-      <!-- 整企黑名单实时管控表（与 06 公司客户共享同一底层列表） -->
+      <!-- 黑名单主列表 -->
       <section class="crm-card rule-card">
-        <div class="rc-head">
+        <div class="rc-head" style="margin-bottom: 12px">
           <div>
-            <h3>当前整企黑名单禁联名录（共 {{ blacklistedCompanies.length }} 家，计客户总量时单独剥离单列）</h3>
+            <h3>黑名单列表（共 {{ totalBlacklistCount }} 条）</h3>
             <p class="rc-desc" style="margin: 4px 0 0">
-              点击企业名称可滑出 360 档案核查历史证据；解除黑名单须验证管理员身份并强制记录解封审批依据。
+              包含从客户库拉黑的企业与手工录入的外部禁联名单；点击企业名称可滑出 360 档案核查历史记录，解除黑名单仅限管理员操作。
             </p>
+          </div>
+          <div class="blk-search-box">
+            <Search :size="14" class="blk-s-icon" />
+            <input v-model="blacklistSearch" class="crm-input blk-s-input" placeholder="搜索黑名单企业、编号、邮箱或原因..." />
           </div>
         </div>
 
@@ -874,126 +1062,273 @@ useModalEsc([
           <table class="crm-table">
             <thead>
               <tr>
-                <th>禁联企业 / 编号</th>
-                <th>国家与类型</th>
-                <th>封禁原因与风控证据说明</th>
-                <th>审批复核记录</th>
-                <th>管理员管控操作</th>
+                <th>黑名单企业 / 识别信息</th>
+                <th>来源类型</th>
+                <th>国家 / 地区</th>
+                <th>加入黑名单原因</th>
+                <th>操作人 / 记录</th>
+                <th>管理操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="comp in blacklistedCompanies" :key="comp.id">
                 <td>
                   <div class="blk-name">
-                    <span class="crm-badge crm-badge-danger">整企禁联</span>
-                    <button
-                      type="button"
-                      class="link-btn"
-                      @click="store.openCompanyDrawer(comp.id)"
-                    >
+                    <span class="crm-badge crm-badge-danger">黑名单</span>
+                    <button type="button" class="link-btn" @click="store.openCompanyDrawer(comp.id)">
                       {{ comp.name }}
                       <ExternalLink :size="12" />
                     </button>
                   </div>
                   <div class="sub-code tabular-nums">{{ comp.companyCode }} · {{ comp.website }}</div>
                 </td>
-                <td>{{ comp.country }} · {{ comp.companyType }}</td>
+                <td><span class="crm-badge crm-badge-neutral">库内客户拉黑</span></td>
+                <td>{{ comp.country }}</td>
                 <td class="reason-cell">{{ comp.blacklistReason || '涉嫌虚假单据风控封禁' }}</td>
-                <td>{{ comp.blacklistApprovedBy || '风控双人审批' }}</td>
+                <td>{{ comp.blacklistApprovedBy || '管理员风控' }}</td>
                 <td>
-                  <button class="crm-btn crm-btn-outline crm-btn-sm" @click="openLiftModal(comp)">
+                  <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="openLiftModal(comp)">
                     <Unlock :size="13" />
-                    授权解除禁联
+                    解除黑名单
                   </button>
                 </td>
+              </tr>
+
+              <tr v-for="rec in manualBlacklistList" :key="rec.id">
+                <td>
+                  <div class="blk-name">
+                    <span class="crm-badge crm-badge-danger">黑名单</span>
+                    <strong>{{ rec.companyName }}</strong>
+                  </div>
+                  <div class="sub-code">{{ rec.contactInfo }}</div>
+                </td>
+                <td><span class="crm-badge crm-badge-info">手工添加</span></td>
+                <td>{{ rec.country }}</td>
+                <td class="reason-cell">{{ rec.reason }}</td>
+                <td class="tabular-nums">{{ rec.addedBy }} · {{ rec.addedAt }}</td>
+                <td>
+                  <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="removeManualBlacklist(rec)">
+                    <Unlock :size="13" />
+                    移出黑名单
+                  </button>
+                </td>
+              </tr>
+
+              <tr v-if="!blacklistedCompanies.length && !manualBlacklistList.length">
+                <td colspan="6" style="text-align: center; color: #78716C; padding: 24px">暂无匹配的黑名单记录</td>
               </tr>
             </tbody>
           </table>
         </div>
+      </section>
 
-        <!-- 附：个人级邮件退订独立对照清单（区分整企拉黑与单个邮箱退订） -->
-        <div v-if="unsubscribedContactsSummary.length" class="unsub-contrast-box">
-          <div class="uc-title">
-            <AlertTriangle :size="14" />
-            对照隔离：个人级营销邮件退订名单（非黑名单！仅排除该联系人邮箱群发，同公司其他联系人正常跟进）
+      <!-- 禁联域名与风控特征词辅助配置 -->
+      <section class="crm-card blacklist-policy-card">
+        <div class="domain-kw-grid">
+          <div class="dk-box">
+            <h4>黑名单邮箱域名库（导入与查重自动命中拦截）</h4>
+            <div class="tag-list">
+              <span v-for="dom in adminState.blacklistPolicy.blockedDomains" :key="dom" class="danger-tag">
+                @{{ dom }}
+                <button type="button" @click="removeBlockedDomain(dom)">×</button>
+              </span>
+            </div>
+            <div class="add-inline">
+              <input v-model="newDomainInput" class="crm-input" placeholder="输入禁联域名，如 scam-metals.org" @keyup.enter="addBlockedDomain" />
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="addBlockedDomain">添加域名</button>
+            </div>
           </div>
-          <div class="uc-items">
-            <span v-for="u in unsubscribedContactsSummary" :key="u.email" class="uc-pill">
-              <strong>{{ u.contactName }}</strong> ({{ u.email }}) — 所属企业：
-              <button type="button" class="link-btn" @click="store.openCompanyDrawer(u.companyId)">
-                {{ u.companyName }}
-              </button>
-            </span>
+
+          <div class="dk-box">
+            <h4>贸易欺诈风险特征词（自动预警提示）</h4>
+            <div class="tag-list">
+              <span v-for="kw in adminState.blacklistPolicy.riskKeywords" :key="kw" class="warn-tag">
+                {{ kw }}
+                <button type="button" @click="removeRiskKeyword(kw)">×</button>
+              </span>
+            </div>
+            <div class="add-inline">
+              <input v-model="newKeywordInput" class="crm-input" placeholder="输入风控特征词..." @keyup.enter="addRiskKeyword" />
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="addRiskKeyword">添加特征词</button>
+            </div>
           </div>
         </div>
       </section>
     </template>
 
-    <!-- 新增企业拉黑弹窗 -->
-    <div v-if="showAddBlacklistModal" class="modal-backdrop" @click.self="showAddBlacklistModal = false">
-      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="新增整企黑名单禁联">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="showAddBlacklistModal = false">
+    <!-- 弹窗 1：创建 / 编辑回收规则 -->
+    <div v-if="showRuleModal" class="modal-backdrop" @click.self="showRuleModal = false">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="回收规则配置">
+        <button type="button" class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showRuleModal = false">
           <X :size="14" />
         </button>
         <div class="modal-head">
-          <h3>新增整企黑名单禁联管控</h3>
-          <p>列入黑名单后，该企业在 06 公司客户、03 邮件群发、客群回访派单与公海认领中将被全链路强制冻结拦截。</p>
+          <h3>{{ editingRuleId ? '编辑回收规则' : '创建新回收规则' }}</h3>
+          <p>按客户或线索维度自定义超期回收条件；处于账号白名单中的成员不受此规则影响。</p>
         </div>
-        <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
+        <div class="modal-body form-grid-2" style="margin: 14px 0">
+          <label class="field-item full-span">
+            <span>规则名称 *</span>
+            <input v-model="ruleForm.name" class="crm-input" placeholder="如：新认领公海客户 7 天未首联自动回收" />
+          </label>
           <label class="field-item">
-            <span>选择目标公司客户 *</span>
-            <select v-model="blacklistForm.companyId" class="crm-select">
-              <option value="" disabled>请选择目标公司</option>
-              <option v-for="c in normalCompaniesForBlacklist" :key="c.id" :value="c.id">
-                {{ c.name }} ({{ c.companyCode }} · {{ c.country }} · 负责人: {{ c.ownerName || '公海' }})
-              </option>
+            <span>适用对象 *</span>
+            <select v-model="ruleForm.targetEntity" class="crm-select">
+              <option value="company">公司客户（移入客户公海）</option>
+              <option value="lead">个人线索（移回总线索库）</option>
             </select>
           </label>
           <label class="field-item">
-            <span>风控封禁原因与证据工单说明 *</span>
-            <textarea v-model="blacklistForm.reason" rows="3" class="crm-textarea" />
+            <span>适用部门 / 范围说明</span>
+            <input v-model="ruleForm.scopeLabel" class="crm-input" placeholder="如：国际业务一部 · 非付费客户" />
           </label>
           <label class="field-item">
-            <span>已完成复核的主管 *</span>
-            <select v-model="blacklistForm.manager" class="crm-select">
-              <option value="" disabled>按外部审核记录选择主管</option>
-              <option v-for="a in adminState.accounts.filter(a => a.status === 'active' && ['manager', 'admin'].includes(a.role))" :key="a.id" :value="a.name">{{ a.name }}</option>
-            </select>
+            <span>未首次联系天数 *</span>
+            <input v-model.number="ruleForm.noFirstContactDays" type="number" min="1" max="180" class="crm-input tabular-nums" />
           </label>
           <label class="field-item">
-            <span>已完成复核的审核人员 *</span>
-            <select v-model="blacklistForm.auditor" class="crm-select">
-              <option value="" disabled>按外部审核记录选择审核人员</option>
-              <option v-for="a in adminState.accounts.filter(a => a.status === 'active' && a.role === 'auditor')" :key="a.id" :value="a.name">{{ a.name }}</option>
-            </select>
+            <span>持续未联系天数 *</span>
+            <input v-model.number="ruleForm.noContactDays" type="number" min="3" max="365" class="crm-input tabular-nums" />
+          </label>
+          <label class="field-item">
+            <span>无客户实质回复天数 *</span>
+            <input v-model.number="ruleForm.noEffectiveCommDays" type="number" min="5" max="365" class="crm-input tabular-nums" />
+          </label>
+          <label class="field-item">
+            <span>提前预警提醒天数</span>
+            <input v-model.number="ruleForm.warnBeforeDays" type="number" min="1" max="30" class="crm-input tabular-nums" />
           </label>
         </div>
         <div class="modal-foot">
-          <button class="crm-btn crm-btn-outline" @click="showAddBlacklistModal = false">取消</button>
-          <button class="crm-btn crm-btn-danger" @click="confirmAddBlacklist">确认执行整企禁联</button>
+          <button type="button" class="crm-btn crm-btn-outline" @click="showRuleModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="saveCustomRule">保存规则</button>
         </div>
       </div>
     </div>
 
-    <!-- 管理员授权解除黑名单弹窗 -->
-    <div v-if="liftingCompany" class="modal-backdrop" @click.self="liftingCompany = null">
-      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="管理员授权解除黑名单禁联">
-        <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="liftingCompany = null">
+    <!-- 弹窗 2：手动移入公海 / 总线索库（必须填写移入原因） -->
+    <div v-if="manualPoolTarget" class="modal-backdrop" @click.self="manualPoolTarget = null">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="手动移入公海原因">
+        <button type="button" class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="manualPoolTarget = null">
           <X :size="14" />
         </button>
         <div class="modal-head">
-          <h3>管理员授权解除黑名单禁联：{{ liftingCompany.name }}</h3>
-          <p>此操作属于高危敏感权限变更，解封依据将永久写入客户 360 档案时间线与平台操作审计日志。</p>
+          <h3>
+            手动移入{{ manualPoolTarget.type === 'company' ? '客户公海' : '总线索库' }}：
+            {{ manualPoolTarget.type === 'company' ? manualPoolTarget.company?.name : manualPoolTarget.lead?.name }}
+          </h3>
+          <p>手动移入公海必须填写移入原因，原因将永久同步至客户 360 时间线与系统日志。</p>
         </div>
-        <div class="modal-body">
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 10px; margin: 14px 0">
+          <div class="quick-reason-tags">
+            <button
+              v-for="qr in quickPoolReasons"
+              :key="qr"
+              type="button"
+              class="qr-chip"
+              @click="manualPoolReason = qr"
+            >
+              {{ qr }}
+            </button>
+          </div>
           <label class="field-item">
-            <span>解封复核依据与证明材料编号 *</span>
-            <textarea v-model="liftReason" rows="3" class="crm-textarea" />
+            <span>移入原因（必填） *</span>
+            <textarea
+              v-model="manualPoolReason"
+              rows="3"
+              class="crm-textarea"
+              placeholder="请填写将此客户/线索手动移入公海的具体原因..."
+            />
           </label>
         </div>
         <div class="modal-foot">
-          <button class="crm-btn crm-btn-outline" @click="liftingCompany = null">取消</button>
-          <button class="crm-btn crm-btn-primary" @click="confirmLiftBlacklist">确认解除限制并留痕</button>
+          <button type="button" class="crm-btn crm-btn-outline" @click="manualPoolTarget = null">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="confirmManualReleaseToPool">确认移入并记录原因</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗 3：添加黑名单（支持选库内客户 或 直接录入外部对象） -->
+    <div v-if="showAddBlacklistModal" class="modal-backdrop" @click.self="showAddBlacklistModal = false">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="添加黑名单">
+        <button type="button" class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showAddBlacklistModal = false">
+          <X :size="14" />
+        </button>
+        <div class="modal-head">
+          <h3>添加黑名单</h3>
+          <p>加入黑名单后将从线索与客户常规列表中隐藏，在【04 客户查重】中仍可搜索命中拦截。</p>
+        </div>
+
+        <div class="mode-switch-tabs">
+          <button type="button" :class="{ active: addBlacklistMode === 'existing' }" @click="addBlacklistMode = 'existing'">
+            从现有客户库选择
+          </button>
+          <button type="button" :class="{ active: addBlacklistMode === 'manual' }" @click="addBlacklistMode = 'manual'">
+            手工录入外部企业 / 邮箱
+          </button>
+        </div>
+
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px; margin: 12px 0">
+          <template v-if="addBlacklistMode === 'existing'">
+            <label class="field-item">
+              <span>选择公司客户 *</span>
+              <select v-model="blacklistForm.companyId" class="crm-select">
+                <option value="" disabled>请选择要加入黑名单的客户</option>
+                <option v-for="c in normalCompaniesForBlacklist" :key="c.id" :value="c.id">
+                  {{ c.name }} ({{ c.companyCode }} · {{ c.country }} · {{ c.ownerName || '公海' }})
+                </option>
+              </select>
+            </label>
+          </template>
+
+          <template v-else>
+            <label class="field-item">
+              <span>企业 / 对象名称 *</span>
+              <input v-model="blacklistForm.manualCompanyName" class="crm-input" placeholder="如：Shadow Alloys Trading Co." />
+            </label>
+            <div class="form-grid-2">
+              <label class="field-item">
+                <span>关联邮箱 / 域名 / 电话</span>
+                <input v-model="blacklistForm.manualContactInfo" class="crm-input" placeholder="如：fraud@scam.org" />
+              </label>
+              <label class="field-item">
+                <span>国家 / 地区</span>
+                <input v-model="blacklistForm.manualCountry" class="crm-input" placeholder="如：印度 / 迪拜" />
+              </label>
+            </div>
+          </template>
+
+          <label class="field-item">
+            <span>加入黑名单原因 *</span>
+            <textarea v-model="blacklistForm.reason" rows="3" class="crm-textarea" placeholder="填写欺诈风险、虚假单据、恶意骚扰等具体原因..." />
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showAddBlacklistModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-danger" @click="confirmAddBlacklist">确认加入黑名单</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗 4：管理员解除黑名单 -->
+    <div v-if="liftingCompany" class="modal-backdrop" @click.self="liftingCompany = null">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="解除黑名单">
+        <button type="button" class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="liftingCompany = null">
+          <X :size="14" />
+        </button>
+        <div class="modal-head">
+          <h3>解除黑名单：{{ liftingCompany.name }}</h3>
+          <p>解除后该企业将恢复在客户列表中展示，解封记录将写入系统日志。</p>
+        </div>
+        <div class="modal-body" style="margin: 14px 0">
+          <label class="field-item">
+            <span>解除原因与复核依据 *</span>
+            <textarea v-model="liftReason" rows="3" class="crm-textarea" placeholder="填写核实依据..." />
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="liftingCompany = null">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="confirmLiftBlacklist">确认解除</button>
         </div>
       </div>
     </div>
@@ -1002,406 +1337,111 @@ useModalEsc([
 
 <style scoped>
 .rules-tab-wrap > form { display: contents; }
-
-.rules-tab-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.zone-switcher {
-  padding: 10px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
+.rules-tab-wrap { display: flex; flex-direction: column; gap: 16px; }
+.zone-switcher { padding: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .zone-btn {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--crm-border);
-  background: var(--crm-bg-subtle);
-  text-align: left;
-  transition: all 0.15s;
+  display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 10px;
+  border: 1px solid #EAE6DF; background: #FAF9F6; text-align: left; cursor: pointer;
 }
+.zone-btn strong { display: block; font-size: 14px; color: #1C1917; }
+.zone-btn span { display: block; margin-top: 2px; font-size: 12px; color: #78716C; }
+.zone-btn.active { border-color: var(--crm-brand); background: #FFF5EC; }
+.zone-btn.danger-zone.active { border-color: #e48b87; background: var(--crm-danger-soft); }
 
-.zone-btn strong {
-  display: block;
-  font-size: 14px;
-  color: var(--crm-ink);
-}
+.dual-rules-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.rule-card, .blacklist-policy-card { padding: 20px 22px; }
+.rc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.rc-head h3 { font-size: 15.5px; color: #1C1917; display: flex; align-items: center; gap: 7px; }
+.rc-desc { font-size: 12.5px; color: #78716C; line-height: 1.6; }
+.mn-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-.zone-btn span {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--crm-text-muted);
+.whitelist-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.wl-item {
+  display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 8px;
+  border: 1px solid #EAE6DF; background: #FAF9F6; cursor: pointer; font-size: 12px;
 }
-
-.zone-btn.active {
-  border-color: var(--crm-brand);
-  background: var(--crm-brand-soft);
-}
-
-.zone-btn.danger-zone.active {
-  border-color: #e48b87;
-  background: var(--crm-danger-soft);
-}
-
-.zone-btn.danger-zone.active strong {
-  color: var(--crm-danger);
-}
-
-.meeting-note-card {
-  padding: 16px 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  background: #fffdf8;
-  border-color: #f2d49b;
-}
-
-.mn-left {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  flex: 1;
-  min-width: 280px;
-}
-
-.mn-left strong {
-  font-size: 13.5px;
-  color: var(--crm-ink);
-}
-
-.mn-left p {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--crm-text-secondary);
-}
-
-.mn-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.dual-rules-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.rule-card,
-.blacklist-policy-card {
-  padding: 20px 22px;
-}
-
-.rc-head,
-.sec-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.rc-head h3,
-.sec-head h3 {
-  margin-top: 6px;
-  font-size: 15.5px;
-  color: var(--crm-ink);
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.sec-head p,
-.rc-desc {
-  margin: 10px 0 14px;
-  font-size: 12.5px;
-  color: var(--crm-text-muted);
-  line-height: 1.6;
-}
+.wl-item.active { border-color: var(--crm-teal); background: var(--crm-teal-soft); }
+.wl-item span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.wl-item strong { color: #1C1917; font-size: 13px; }
+.wl-item small { color: #78716C; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-tag { font-style: normal; font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--crm-teal); color: #fff; }
 
 .switch-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 99px;
-  background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 99px;
+  background: #F5F2EC; border: 1px solid #E5E0D8; font-size: 12.5px; font-weight: 500; cursor: pointer;
 }
-
-.threshold-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.th-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-divider);
-  font-size: 12.5px;
-}
-
-.num-unit {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.num-input {
-  width: 74px;
-  height: 32px;
-  text-align: center;
-  font-weight: 600;
-}
-
-.exempt-bar,
-.policy-switches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 20px;
-  padding: 12px 14px;
-  border-radius: 9px;
-  background: var(--crm-teal-soft);
-  border: 1px solid var(--crm-teal-border);
-  font-size: 12.5px;
-}
-
-.policy-switches {
-  background: var(--crm-danger-soft);
-  border-color: #f4c2bf;
-}
-
-.exempt-bar label,
-.policy-switches label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  font-weight: 500;
-}
+.threshold-list { display: flex; flex-direction: column; gap: 10px; }
+.threshold-list.is-dim { opacity: 0.55; }
+.th-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: #292524; }
+.num-unit { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.num-input { width: 76px; height: 32px; text-align: center; }
+.th-check { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: #57534E; cursor: pointer; }
+.exempt-inline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: #57534E; }
+.exempt-inline label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 
 .link-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 6px;
-  border: 0;
-  background: none;
-  padding: 0;
-  font-weight: 600;
-  color: var(--crm-brand-active);
-  cursor: pointer;
+  border: 0; background: none; padding: 0; margin-left: 6px; display: inline-flex; align-items: center; gap: 4px;
+  color: #D95C12; font-weight: 600; cursor: pointer;
 }
+.link-btn:hover { text-decoration: underline; }
+.muted-company { color: #78716C; font-size: 12px; }
+.sub-code { margin-top: 3px; font-size: 11.5px; color: #78716C; }
 
-.link-btn:hover {
-  text-decoration: underline;
+.blacklist-premise-banner {
+  padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  background: #FEF7F6; border: 1px solid #F2C9C5;
 }
+.bp-left { display: flex; align-items: flex-start; gap: 12px; flex: 1; min-width: 280px; }
+.bp-left strong { font-size: 14px; color: var(--crm-danger); }
+.bp-left p { margin-top: 4px; font-size: 12.5px; color: #57534E; line-height: 1.6; }
 
-.muted-company {
-  font-size: 12px;
-  color: var(--crm-text-muted);
-}
+.blk-search-box { position: relative; width: 280px; }
+.blk-s-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #A8A29E; }
+.blk-s-input { width: 100%; padding-left: 30px; height: 34px; }
+.blk-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.reason-cell { max-width: 300px; font-size: 12.5px; line-height: 1.5; color: #292524; }
 
-.domain-kw-grid {
-  margin-top: 14px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+.domain-kw-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.dk-box { padding: 14px 16px; border-radius: 10px; background: #FAF9F6; border: 1px solid #EAE6DF; display: flex; flex-direction: column; gap: 10px; }
+.dk-box h4 { font-size: 13.5px; color: #1C1917; }
+.tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.danger-tag, .warn-tag {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 99px; font-size: 12px;
 }
+.danger-tag { background: var(--crm-danger-soft); color: var(--crm-danger); border: 1px solid #f3ceca; }
+.warn-tag { background: var(--crm-warning-soft); color: var(--crm-warning); border: 1px solid #eed7ae; }
+.danger-tag button, .warn-tag button { border: 0; background: none; color: inherit; cursor: pointer; font-weight: 700; }
+.add-inline { display: flex; gap: 8px; }
+.add-inline .crm-input { flex: 1; height: 34px; }
 
-.dk-box {
-  padding: 14px;
-  border-radius: 10px;
-  border: 1px solid var(--crm-border);
-  background: var(--crm-bg-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.quick-reason-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.qr-chip {
+  border: 1px solid #E5E0D8; background: #FAF9F6; color: #57534E; font-size: 11.5px;
+  padding: 4px 9px; border-radius: 99px; cursor: pointer;
 }
+.qr-chip:hover { border-color: var(--crm-brand); color: #D95C12; background: #FFF5EC; }
 
-.dk-box h4 {
-  font-size: 13px;
-  color: var(--crm-ink);
+.mode-switch-tabs {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 12px;
+  padding: 4px; border-radius: 9px; background: #F5F2EC;
 }
+.mode-switch-tabs button {
+  border: 0; background: transparent; padding: 7px 10px; border-radius: 7px; font-size: 12.5px;
+  color: #57534E; cursor: pointer; font-weight: 500;
+}
+.mode-switch-tabs button.active { background: #FFFFFF; color: #1C1917; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); }
 
-.tag-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
+.modal-backdrop { position: fixed; inset: 0; z-index: 95; background: var(--crm-overlay); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal-card { position: relative; width: min(560px, 100%); max-height: 90vh; overflow-y: auto; padding: 22px 24px; }
+.close-modal { position: absolute; right: 16px; top: 16px; }
+.modal-head h3 { font-size: 16px; color: #1C1917; padding-right: 32px; }
+.modal-head p { margin-top: 4px; font-size: 12.5px; color: #78716C; }
+.form-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.field-item { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: #57534E; }
+.field-item.full-span { grid-column: 1 / -1; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
-.danger-tag,
-.warn-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-family: var(--crm-font-mono);
-}
-
-.danger-tag {
-  background: var(--crm-danger-soft);
-  color: var(--crm-danger);
-  border: 1px solid #f4c2bf;
-}
-
-.warn-tag {
-  background: var(--crm-warning-soft);
-  color: var(--crm-warning);
-  border: 1px solid #f2d49b;
-  font-family: var(--crm-font-sans);
-}
-
-.danger-tag button,
-.warn-tag button {
-  border: 0;
-  background: none;
-  padding: 0 2px;
-  font-size: 14px;
-  line-height: 1;
-}
-
-.add-inline {
-  margin-top: auto;
-  display: flex;
-  gap: 8px;
-}
-
-.add-inline .crm-input {
-  flex: 1;
-  height: 32px;
-}
-
-.blk-name {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.sub-code {
-  margin-top: 4px;
-  font-size: 11.5px;
-  color: var(--crm-text-muted);
-}
-
-.reason-cell {
-  max-width: 340px;
-  font-size: 12.5px;
-  line-height: 1.55;
-}
-
-.unsub-contrast-box {
-  margin-top: 16px;
-  padding: 12px 14px;
-  border-radius: 9px;
-  background: var(--crm-bg-subtle);
-  border: 1px dashed var(--crm-border-strong);
-}
-
-.uc-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--crm-text-secondary);
-  margin-bottom: 8px;
-}
-
-.uc-items {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
-}
-
-.uc-pill {
-  padding: 4px 10px;
-  border-radius: 6px;
-  background: #fff;
-  border: 1px solid var(--crm-border);
-}
-
-/* Modal */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 95;
-  background: var(--crm-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.modal-card {
-  position: relative;
-  width: min(580px, 100%);
-  padding: 22px 26px;
-  box-shadow: var(--crm-shadow-md);
-}
-
-.close-modal {
-  position: absolute;
-  right: 20px;
-  top: 20px;
-}
-
-.modal-head h3 {
-  font-size: 17px;
-}
-.modal-head p {
-  margin-top: 5px;
-  font-size: 12.5px;
-  color: var(--crm-text-muted);
-}
-
-.modal-body {
-  margin: 18px 0;
-}
-
-.field-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--crm-text-secondary);
-}
-
-.modal-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-@media (max-width: 1024px) {
-  .dual-rules-grid,
-  .domain-kw-grid,
-  .zone-switcher {
-    grid-template-columns: minmax(0, 1fr);
-  }
+@media (max-width: 960px) {
+  .dual-rules-grid, .domain-kw-grid, .zone-switcher { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

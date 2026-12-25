@@ -16,7 +16,7 @@ import {
   ShieldCheck,
 } from 'lucide-vue-next'
 import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
-import loginBgUrl from '../assets/login-hero-bg.jpg'
+import loginBgUrl from '../assets/login-hero-v2.jpg'
 import type { AdminAccountItem, AvatarThemeKey } from '../adminTypes'
 import {
   DEFAULT_DEMO_PASSWORD,
@@ -705,9 +705,9 @@ useModalEsc([
   min-height: 0;
   height: 100%;
   object-fit: cover;
-  object-position: left center;
+  object-position: center center;
   border-radius: 16px;
-  filter: saturate(1.15) contrast(1.04);
+  filter: saturate(1.06) contrast(1.02);
 }
 
 .login-right-anchor {

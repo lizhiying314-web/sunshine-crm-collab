@@ -25,6 +25,7 @@ import type {
   PlatformOrderItem,
   PlatformSyncTicket,
   RecycleRulesConfig,
+  RolePermissionPreset,
   TwoFactorVerifyChannel,
 } from './adminTypes'
 
@@ -99,17 +100,17 @@ export const CRM_LEVEL3_CATALOG: Level3CategoryMeta[] = [
   { code: '07-1-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '个人设置', level3Name: '消息通知设置', desc: '配置日程到期、客户回信、会员续签及回收预警通知偏好', adminSubMenuKey: 'personal_notify' },
   { code: '07-1-3', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '个人设置', level3Name: '邮箱绑定查看与跳转', desc: '查看已绑定邮箱正常/异常状态并跳转邮件模块新增绑定', adminSubMenuKey: 'personal_email' },
   { code: '07-2-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '组织与权限', level3Name: '部门管理', desc: '管理一级部门编号、名称、多负责人及部门关联账号查看', adminSubMenuKey: 'dept_manage' },
-  { code: '07-2-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '组织与权限', level3Name: '账号管理', desc: '管理员工中英文姓名、手机号、所属部门、启停与离职交接', adminSubMenuKey: 'account_manage' },
-  { code: '07-2-3', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '组织与权限', level3Name: '权限管理（三级类目授权）', desc: '按单账号配置数据可见范围及全平台三级类目细粒度权限', adminSubMenuKey: 'perm_manage' },
-  { code: '07-3-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '订单管理', level3Name: '全部订单与订单详情核销', desc: '按时间/等级/状态筛选同步平台订单，核销水单并同步会员周期', adminSubMenuKey: 'orders_all' },
-  { code: '07-4-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: 'AI 服务配置', level3Name: '大模型网关接入与脱敏边界', desc: '一行一个管理 DeepSeek/ChatGPT/Gemini 接入及隐私脱敏红线', adminSubMenuKey: 'ai_models' },
-  { code: '07-4-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: 'AI 服务配置', level3Name: '单功能模型路由与场景权限', desc: '按单个 AI 功能分别指定不同大模型、适用岗位与提示词模板', adminSubMenuKey: 'ai_prompts' },
+  { code: '07-2-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '组织与权限', level3Name: '成员信息', desc: '管理成员中英文姓名、手机号、所属部门、启停与可选式业务交接', adminSubMenuKey: 'account_manage' },
+  { code: '07-2-3', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '组织与权限', level3Name: '权限管理（模块与角色授权）', desc: '预设常用角色并按单账号独立配置各模块细粒度读写导入导出与指派权限', adminSubMenuKey: 'perm_manage' },
+  { code: '07-3-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '订单管理', level3Name: '会员订单与详情核销', desc: '按时间/等级/状态筛选同步平台订单，核销水单并同步会员周期', adminSubMenuKey: 'orders_all' },
+  { code: '07-4-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '外部对接', level3Name: '大模型服务配置', desc: '一行一个管理 DeepSeek/ChatGPT/Gemini 接入及隐私脱敏红线', adminSubMenuKey: 'ai_models' },
+  { code: '07-4-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '外部对接', level3Name: 'AI服务场景设置', desc: '按单个 AI 功能分别指定不同大模型、适用岗位与提示词模板', adminSubMenuKey: 'ai_prompts' },
   { code: '07-5-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '字段设置', level3Name: '公司客户字段与展会字典', desc: '管理 06 公司客户预设字段、自定义扩展字段与参展场次字典', adminSubMenuKey: 'fields_company' },
   { code: '07-5-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '字段设置', level3Name: '线索库字段设置', desc: '管理 05 线索库预设字段、自定义字段、展示隐藏与表单预览', adminSubMenuKey: 'fields_lead' },
-  { code: '07-6-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '客户与黑名单规则', level3Name: '客户与线索回收规则', desc: '配置超期未联系移回总线索库/客户公海阈值及豁免保护策略', adminSubMenuKey: 'recycle_rules' },
-  { code: '07-6-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '客户与黑名单规则', level3Name: '黑名单设置', desc: '独立管理整企黑名单禁联风控名单、禁联域名词库与解封审批', adminSubMenuKey: 'blacklist_manage' },
+  { code: '07-6-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '客户与黑名单规则', level3Name: '客户与线索回收规则', desc: '创建回收规则、配置账号白名单、公海领取限制与手动移入公海原因留痕', adminSubMenuKey: 'recycle_rules' },
+  { code: '07-6-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '客户与黑名单规则', level3Name: '黑名单设置', desc: '独立管理黑名单列表与添加入口（不在线索/客户列表显示，查重可搜到）', adminSubMenuKey: 'blacklist_manage' },
   { code: '07-8-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '平台登录页', level3Name: '平台登录界面', desc: '测试登录与异常验证', adminSubMenuKey: 'platform_login' },
-  { code: '07-7-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '平台日志', level3Name: '操作日志', desc: '汇总全平台各账号对线索、客户、密码、权限等全部操作并多维筛选', adminSubMenuKey: 'operation_logs' },
+  { code: '07-7-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '系统日志', level3Name: '系统操作记录', desc: '记录全平台各账号在什么时间、用哪个 IP、在哪个模块进行了什么操作', adminSubMenuKey: 'operation_logs' },
 ]
 
 export function buildRoleDefaultLevel3Perms(
@@ -127,6 +128,8 @@ export function buildRoleDefaultLevel3Perms(
         canCreate: true,
         canEdit: true,
         canDelete: true,
+        canImport: true,
+        canExport: true,
         canImportExport: true,
         canAssign: true,
       }
@@ -147,6 +150,8 @@ export function buildRoleDefaultLevel3Perms(
         canCreate: !isSysAdmin && !isLogView && !isOrderView,
         canEdit: !isSysAdmin && !isLogView && !isOrderView,
         canDelete: item.moduleId === '05-leads' || item.moduleId === '04-dedup',
+        canImport: !isSysAdmin,
+        canExport: !isSysAdmin,
         canImportExport: !isSysAdmin,
         canAssign: !isSysAdmin && !isPersonalSetting,
       }
@@ -172,6 +177,8 @@ export function buildRoleDefaultLevel3Perms(
         canCreate: false,
         canEdit: item.code.startsWith('07-1-'),
         canDelete: false,
+        canImport: false,
+        canExport: false,
         canImportExport: false,
         canAssign: false,
       }
@@ -185,6 +192,7 @@ export function buildRoleDefaultLevel3Perms(
     const isAdminOther = item.moduleId === '07-admin' && !isPersonalSetting
     const canView = !isAdminOther && !salesHiddenCodes.has(item.code)
     const isReadOnlyDashboard = item.moduleId === '02-dashboard'
+    const canImp = canView && (item.code === '04-1-2' || item.code === '05-1-2')
     return {
       code: item.code,
       moduleId: item.moduleId,
@@ -194,10 +202,57 @@ export function buildRoleDefaultLevel3Perms(
       canCreate: canView && !isReadOnlyDashboard,
       canEdit: canView && !isReadOnlyDashboard,
       canDelete: false,
-      canImportExport: canView && (item.code === '04-1-2' || item.code === '05-1-2'),
+      canImport: canImp,
+      canExport: false,
+      canImportExport: canImp,
       canAssign: false,
     }
   })
+}
+
+export function buildDefaultRolePresets(): RolePermissionPreset[] {
+  return [
+    {
+      id: 'preset-admin',
+      name: '系统管理员',
+      desc: '全平台 01~07 全部模块完整读写、导入导出、指派与系统配置权限',
+      isBuiltIn: true,
+      baseRole: 'admin',
+      visibilityScope: 'all_platform',
+      maskUnclaimedPool: false,
+      level3Perms: buildRoleDefaultLevel3Perms('admin', true),
+    },
+    {
+      id: 'preset-manager',
+      name: '业务主管 / 组长',
+      desc: '查看本部门客户与线索、审批/指派转交、查看数据看板周报与系统日志',
+      isBuiltIn: true,
+      baseRole: 'manager',
+      visibilityScope: 'department',
+      maskUnclaimedPool: false,
+      level3Perms: buildRoleDefaultLevel3Perms('manager', false),
+    },
+    {
+      id: 'preset-sales',
+      name: '一线业务员',
+      desc: '操作本人名下客户/线索、公海认领（未认领脱敏）、邮件沟通与工作台日程',
+      isBuiltIn: true,
+      baseRole: 'sales',
+      visibilityScope: 'self_and_pool',
+      maskUnclaimedPool: true,
+      level3Perms: buildRoleDefaultLevel3Perms('sales', false),
+    },
+    {
+      id: 'preset-auditor',
+      name: '风控审核专员',
+      desc: '查阅企业认证、背调与查重风控记录，个人设置可自助维护',
+      isBuiltIn: true,
+      baseRole: 'auditor',
+      visibilityScope: 'audit_only',
+      maskUnclaimedPool: false,
+      level3Perms: buildRoleDefaultLevel3Perms('auditor', false),
+    },
+  ]
 }
 
 export function buildRoleDefaultModules(role: UserRole, isSuperAdmin = false): ModuleGranularPerm[] {
@@ -243,8 +298,8 @@ export function syncModulesFromLevel3Perms(
       canCreate: anyView && children.some((c) => c.canView && c.canCreate),
       canEdit: anyView && children.some((c) => c.canView && c.canEdit),
       canDelete: anyView && children.some((c) => c.canView && c.canDelete),
-      canImport: anyView && children.some((c) => c.canView && c.canImportExport),
-      canExport: anyView && children.some((c) => c.canView && c.canImportExport),
+      canImport: anyView && children.some((c) => c.canView && (c.canImport ?? c.canImportExport)),
+      canExport: anyView && children.some((c) => c.canView && (c.canExport ?? c.canImportExport)),
       canAssign: anyView && children.some((c) => c.canView && c.canAssign),
       specialLabel: m.specialLabel,
       canSpecial: anyView && Boolean(prev?.canSpecial || children.some((c) => c.canView && c.canAssign)),
@@ -358,8 +413,11 @@ export function buildDefaultBoundMailboxes(acc: AdminAccountItem): BoundMailboxI
       protocol: 'IMAP/SMTP (SSL)',
       serverHost: 'imap.sunshinescrap.com:993 / smtp.sunshinescrap.com:465',
       bindStatus: 'normal',
+      verified: true,
+      enabled: true,
       statusReason: 'IMAP 收件与 SMTP 发件双向握手正常，新回信实时归档中',
       lastSyncAt: '2026-12-25 11:20',
+      lastCheckedAt: '2026-12-25 11:20',
       boundAt: '2026-09-01 09:00',
     },
   ]
@@ -370,11 +428,14 @@ export function buildDefaultBoundMailboxes(acc: AdminAccountItem): BoundMailboxI
       email: `${emailPrefix}.trade@sunshine-b2b.com`,
       label: '外贸客户开发信邮箱',
       isPrimary: false,
-      protocol: 'IMAP/SMTP (SSL)',
+      protocol: 'Exchange / OAuth2',
       serverHost: 'mail.sunshine-b2b.com:993',
       bindStatus: 'normal',
+      verified: true,
+      enabled: true,
       statusReason: '连接正常 · 近 30 天客群营销与询盘同步无退信阻断',
       lastSyncAt: '2026-12-25 11:15',
+      lastCheckedAt: '2026-12-25 11:15',
       boundAt: '2026-11-10 10:30',
     })
     list.push({
@@ -385,8 +446,11 @@ export function buildDefaultBoundMailboxes(acc: AdminAccountItem): BoundMailboxI
       protocol: 'IMAP/SMTP (SSL)',
       serverHost: 'smtp.sunshine-global.org:465',
       bindStatus: 'anomaly',
+      verified: false,
+      enabled: false,
       statusReason: '连接异常：SMTP 客户端专用授权码已过期（错误码 535 Authentication Failed），发信暂停，请前往【邮件】模块重新授权',
       lastSyncAt: '2026-12-24 18:05',
+      lastCheckedAt: '2026-12-25 09:30',
       boundAt: '2026-11-22 14:15',
     })
   }
@@ -447,6 +511,10 @@ export function buildDefaultPersonalProfile(
         statusReason: m.statusReason,
       })),
     notificationPrefs: {
+      desktopEnabled: true,
+      newEmailNotice: true,
+      newMessageNotice: true,
+      importExportResultNotice: true,
       taskDueRemind: true,
       taskAdvanceMinutes: 30,
       customerEffectiveReply: true,
@@ -463,7 +531,28 @@ export function buildDefaultPersonalProfile(
     totpBound: false,
     failedLoginAttempts: 0,
     lockoutUntil: null,
-    sessions: [],
+    sessions: [
+      {
+        id: `sess-office-${acc.id}`,
+        deviceLabel: 'Windows 11 · Chrome 131（办公台式机）',
+        location: '中国 · 广东深圳（正阳信息办公网）',
+        ipAddress: '192.168.10.18',
+        loginMethod: '密码登录',
+        loginAt: '2026-12-25 08:52',
+        lastActiveAt: '当前在线',
+        isCurrent: true,
+      },
+      {
+        id: `sess-laptop-${acc.id}`,
+        deviceLabel: 'macOS · Safari（移动办公笔记本）',
+        location: '中国 · 上海浦东（出差酒店 Wi-Fi）',
+        ipAddress: '116.228.42.91',
+        loginMethod: '密码登录',
+        loginAt: '2026-12-24 21:14',
+        lastActiveAt: '2026-12-25 08:10',
+        isCurrent: false,
+      },
+    ],
     updatedAt: '2026-12-25 09:00',
   }
 }
@@ -1111,7 +1200,7 @@ function createInitialAdminState() {
   ]
 
   const recycleRules: RecycleRulesConfig = {
-    meetingExecutionMode: 'remind_only_paused',
+    meetingExecutionMode: 'auto_recycle',
     leadRecycleEnabled: true,
     leadNoFirstContactDays: 7,
     leadNoFollowUpDays: 15,
@@ -1126,6 +1215,44 @@ function createInitialAdminState() {
     exemptWithOpenTaskSchedule: true,
     exemptSyncAnomalyRecords: true,
     exemptDisputePendingReview: true,
+    whitelistAccountIds: ['staff-liu'],
+    customRules: [
+      {
+        id: 'rule-seed-company-std',
+        name: '国际业务标准客户回收规则',
+        targetEntity: 'company',
+        scopeLabel: '国际业务一部 · 非付费客户',
+        noFirstContactDays: 7,
+        noContactDays: 30,
+        noEffectiveCommDays: 45,
+        warnBeforeDays: 5,
+        enabled: true,
+        createdBy: '刘刚',
+        updatedAt: '2026-12-24 09:30',
+      },
+      {
+        id: 'rule-seed-lead-std',
+        name: '展会线索超期未首联回总库规则',
+        targetEntity: 'lead',
+        scopeLabel: '全平台已认领未转化线索',
+        noFirstContactDays: 7,
+        noContactDays: 15,
+        noEffectiveCommDays: 15,
+        warnBeforeDays: 3,
+        enabled: true,
+        createdBy: '刘刚',
+        updatedAt: '2026-12-24 09:30',
+      },
+    ],
+    poolClaimLimit: {
+      enabled: true,
+      maxClaimPerDay: 10,
+      maxPrivateCustomers: 120,
+      maxPrivateLeads: 200,
+      cooldownDaysAfterReturn: 7,
+      requireActiveSalesRole: true,
+      manualReturnReasonRequired: true,
+    },
     updatedAt: '2026-12-24 09:30',
     updatedBy: '刘刚',
   }
@@ -1138,6 +1265,7 @@ function createInitialAdminState() {
     onlyAdminCanLiftBlacklist: true,
     blockedDomains: ['shadowalloys.in', 'fake-scrap-escrow.org', 'bogus-shipping-lines.net'],
     riskKeywords: ['伪造提单', '虚假装柜检验证书', '诱导私人账户定金', 'OFAC制裁命中'],
+    manualBlacklistRecords: [],
     updatedAt: '2026-12-24 09:00',
   }
 
@@ -1751,10 +1879,13 @@ function createInitialAdminState() {
     },
   ]
 
+  const rolePresets = buildDefaultRolePresets()
+
   return {
     departments,
     accounts,
     permissions,
+    rolePresets,
     personalProfiles,
     llmModels,
     aiBoundary,
@@ -1847,18 +1978,27 @@ function loadPersistedAdminState() {
       const base = buildDefaultPersonalProfile(acc)
       const found = persistedProfiles.find((p) => p && p.accountId === acc.id)
       if (!found) return base
-      const rawSessions = Array.isArray(found.sessions)
+      const rawSessions = Array.isArray(found.sessions) && found.sessions.length
         ? found.sessions.filter((s) => s && typeof s.id === 'string' && !s.id.startsWith('sess-cur-'))
         : base.sessions
-      const boundMailboxes =
+      const boundMailboxes = (
         Array.isArray(found.boundMailboxes) ? found.boundMailboxes : [
           ...base.boundMailboxes.filter(m => m.isPrimary),
           ...(found.secondaryEmails || []).map(m => ({
             ...m, protocol: 'IMAP/SMTP (SSL)' as const, serverHost: '', lastSyncAt: '未同步',
+            lastCheckedAt: '2026-12-25 09:00',
+            verified: Boolean(m.verified),
+            enabled: m.bindStatus !== 'anomaly',
             bindStatus: m.bindStatus || (m.verified ? 'normal' as const : 'anomaly' as const),
             statusReason: m.statusReason || (m.verified ? '已验证' : '待重新授权'),
           })),
         ]
+      ).map((m) => ({
+        ...m,
+        verified: typeof m.verified === 'boolean' ? m.verified : m.bindStatus === 'normal',
+        enabled: typeof m.enabled === 'boolean' ? m.enabled : m.bindStatus === 'normal',
+        lastCheckedAt: m.lastCheckedAt || m.lastSyncAt || '2026-12-25 11:00',
+      }))
       return {
         ...base,
         ...found,
@@ -1936,6 +2076,10 @@ function loadPersistedAdminState() {
       departments: normalizedDepts.length ? normalizedDepts : defaults.departments,
       accounts: resolvedAccounts,
       permissions: mergedPermissions,
+      rolePresets:
+        Array.isArray(parsed.rolePresets) && parsed.rolePresets.length
+          ? parsed.rolePresets
+          : defaults.rolePresets,
       personalProfiles: mergedPersonalProfiles,
       llmModels:
         Array.isArray(parsed.llmModels) && parsed.llmModels.length
@@ -1953,6 +2097,18 @@ function loadPersistedAdminState() {
         ...(parsed.recycleRules && typeof parsed.recycleRules === 'object'
           ? parsed.recycleRules
           : {}),
+        whitelistAccountIds: Array.isArray(parsed.recycleRules?.whitelistAccountIds)
+          ? parsed.recycleRules.whitelistAccountIds
+          : defaults.recycleRules.whitelistAccountIds,
+        customRules: Array.isArray(parsed.recycleRules?.customRules)
+          ? parsed.recycleRules.customRules
+          : defaults.recycleRules.customRules,
+        poolClaimLimit: {
+          ...defaults.recycleRules.poolClaimLimit,
+          ...(parsed.recycleRules?.poolClaimLimit && typeof parsed.recycleRules.poolClaimLimit === 'object'
+            ? parsed.recycleRules.poolClaimLimit
+            : {}),
+        },
       },
       blacklistPolicy: {
         ...defaults.blacklistPolicy,
@@ -1965,6 +2121,9 @@ function loadPersistedAdminState() {
         riskKeywords: Array.isArray(parsed.blacklistPolicy?.riskKeywords)
           ? parsed.blacklistPolicy.riskKeywords
           : defaults.blacklistPolicy.riskKeywords,
+        manualBlacklistRecords: Array.isArray(parsed.blacklistPolicy?.manualBlacklistRecords)
+          ? parsed.blacklistPolicy.manualBlacklistRecords
+          : defaults.blacklistPolicy.manualBlacklistRecords,
       },
       syncTickets:
         Array.isArray(parsed.syncTickets) && parsed.syncTickets.length
@@ -2366,7 +2525,8 @@ function finalizeLoginSession(
     {
       id: newSessionId,
       deviceLabel: detectBrowserDeviceLabel(),
-      ipAddress: '192.168.10.18 · 正阳信息办公网',
+      location: '中国 · 广东深圳（正阳信息办公网）',
+      ipAddress: '192.168.10.18',
       loginMethod: method,
       loginAt: now,
       lastActiveAt: '当前在线',
@@ -2835,7 +2995,8 @@ export interface UnifiedAccountEditPatch {
 export function updateUnifiedAccountProfile(
   accountId: string,
   patch: UnifiedAccountEditPatch,
-  allowOrgRoleEdit = false
+  allowOrgRoleEdit = false,
+  verifiedByCode = false
 ): { ok: boolean; message: string } {
   const store = useCrmStore()
   const target = adminState.accounts.find((a) => a.id === accountId)
@@ -2843,9 +3004,17 @@ export function updateUnifiedAccountProfile(
   const actorId = store.currentUser.value.id
   const personalId = crmAuthSession.isLoggedIn ? crmAuthSession.loggedInAccountId : actorId
   const manager = adminState.accounts.find(a => a.id === actorId)
-  if (allowOrgRoleEdit ? !(manager?.status === 'active' && manager.isSuperAdmin) :
-      (personalId !== accountId || target.status !== 'active' || patch.email !== target.email)) {
-    return { ok: false, message: '当前账号无权执行该修改' }
+  const canAdminEditMember = Boolean(
+    manager?.status === 'active' &&
+    (manager.isSuperAdmin || canAccountPerform(actorId, '07-2-2', 'canEdit'))
+  )
+  const contactChanged =
+    patch.email.trim().toLowerCase() !== target.email.toLowerCase() ||
+    patch.phone.trim() !== target.phone.trim()
+  if (allowOrgRoleEdit
+    ? !canAdminEditMember
+    : (personalId !== accountId || target.status !== 'active' || (contactChanged && !verifiedByCode))) {
+    return { ok: false, message: contactChanged && !allowOrgRoleEdit ? '更换邮箱或手机号需先完成验证码核验' : '当前账号无权执行该修改' }
   }
   const prof = ensurePersonalProfile(target.id)
 
@@ -2893,7 +3062,6 @@ export function updateUnifiedAccountProfile(
 
   if (allowOrgRoleEdit) {
     target.department = patch.department || target.department
-    target.groupName = patch.groupName.trim()
     target.role = patch.role
     target.roleLabel = patch.roleLabel.trim() || target.roleLabel
     target.isSuperAdmin = target.id === 'staff-liu' ? true : patch.role === 'admin'
@@ -3062,6 +3230,7 @@ export function useAdminState() {
     adminState.departments = fresh.departments
     adminState.accounts = fresh.accounts
     adminState.permissions = fresh.permissions
+    adminState.rolePresets = fresh.rolePresets
     adminState.personalProfiles = fresh.personalProfiles
     adminState.llmModels = fresh.llmModels
     adminState.aiBoundary = fresh.aiBoundary
@@ -3106,6 +3275,7 @@ export function useAdminState() {
     resetAdminConfigToDefault,
     buildRoleDefaultModules,
     buildRoleDefaultLevel3Perms,
+    buildDefaultRolePresets,
     syncModulesFromLevel3Perms,
     buildPermissionProfileForAccount,
     ensurePersonalProfile,
