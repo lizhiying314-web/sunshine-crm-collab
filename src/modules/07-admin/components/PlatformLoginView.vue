@@ -16,6 +16,7 @@ import {
   ShieldCheck,
 } from 'lucide-vue-next'
 import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
+import loginBgUrl from '../assets/login-hero-bg.jpg'
 import type { AdminAccountItem, AvatarThemeKey } from '../adminTypes'
 import {
   DEFAULT_DEMO_PASSWORD,
@@ -134,7 +135,6 @@ function backToCredentialsStep() {
   verifyInput.value = ''
 }
 
-// 快捷填充仅填账号与图形验证码，绝不将真实密码明文回填到输入框
 function fillDemoAccount(acc: AdminAccountItem) {
   errorMsg.value = ''
   successMsg.value = ''
@@ -276,14 +276,25 @@ useModalEsc([
 </script>
 
 <template>
-  <div class="login-canvas" :class="{ 'is-fullscreen': isFullOverlay }">
+  <div
+    class="login-canvas"
+    :class="{ 'is-fullscreen': isFullOverlay }"
+    :style="{ backgroundImage: `url(${loginBgUrl})` }"
+  >
+    <!-- 左上角轻量品牌徽标（与左侧主视觉融为一体） -->
+    <div class="canvas-brand-corner">
+      <img :src="logoUrl" alt="SUNSHINE" class="corner-logo" />
+      <span class="corner-sep"></span>
+      <span class="corner-tag">全球再生资源 B2B 交易与客户协同平台</span>
+    </div>
+
     <!-- 右上角极简悬浮工具 -->
     <div v-if="!props.fullscreen" class="canvas-corner-tools">
       <span class="current-pill">
         {{
           authenticatedAccount
             ? `已登录：${authenticatedAccount.name}`
-            : `未登录（沙盒视角：${store.currentUser.value.name}）`
+            : `未登录（视角：${store.currentUser.value.name}）`
         }}
       </span>
       <button
@@ -306,267 +317,269 @@ useModalEsc([
       </button>
     </div>
 
-    <!-- 居中极简大气登录主体 -->
-    <div class="login-center-wrap">
-      <div class="login-card">
-        <!-- 品牌头 -->
-        <header class="login-header">
-          <img :src="logoUrl" alt="SUNSHINE" class="login-logo" />
-          <template v-if="loginStep === 'credentials'">
-            <h1>欢迎登录 SUNSHINE CRM</h1>
-            <p>正阳信息 · 国际再生资源 B2B 客户关系管理平台</p>
-          </template>
-          <template v-else-if="loginStep === '2fa' && pending2fa">
-            <h1>
-              <ShieldCheck :size="20" class="step-inline-icon" />
-              双因素安全验证
-            </h1>
-            <p>
-              {{ pending2fa.accountName }} ·
-              {{
-                pending2fa.channel === 'authenticator'
-                  ? '请输入手机身份验证器上的 6 位动态码'
-                  : `验证码已发往 ${pending2fa.targetLabel}（5分钟内有效）`
-              }}
-            </p>
-          </template>
-          <template v-else-if="loginStep === 'force_pwd' && pendingReset">
-            <h1>
-              <KeyRound :size="20" class="step-inline-icon" />
-              首次登录请修改临时密码
-            </h1>
-            <p>{{ pendingReset.accountName }} · 为保障账号安全，请设置新的个人专属密码后进入系统</p>
-          </template>
-        </header>
+    <!-- 主舞台：左侧完整展现国际再生资源贸易插画背景，右侧放置极简登录表单卡片 -->
+    <div class="login-stage-row">
+      <div class="login-right-anchor">
+        <div class="login-card">
+          <!-- 表单头 -->
+          <header class="login-header">
+            <img :src="logoUrl" alt="SUNSHINE" class="login-logo" />
+            <template v-if="loginStep === 'credentials'">
+              <h1>账号登录</h1>
+              <p>欢迎使用正阳信息 SUNSHINE CRM 业务工作台</p>
+            </template>
+            <template v-else-if="loginStep === '2fa' && pending2fa">
+              <h1>
+                <ShieldCheck :size="20" class="step-inline-icon" />
+                双因素安全验证
+              </h1>
+              <p>
+                {{ pending2fa.accountName }} ·
+                {{
+                  pending2fa.channel === 'authenticator'
+                    ? '请输入手机身份验证器上的 6 位动态码'
+                    : `验证码已发往 ${pending2fa.targetLabel}（5分钟内有效）`
+                }}
+              </p>
+            </template>
+            <template v-else-if="loginStep === 'force_pwd' && pendingReset">
+              <h1>
+                <KeyRound :size="20" class="step-inline-icon" />
+                首次登录请修改临时密码
+              </h1>
+              <p>{{ pendingReset.accountName }} · 为保障账号安全，请设置新的个人专属密码后进入系统</p>
+            </template>
+          </header>
 
-        <!-- 状态反馈 -->
-        <div v-if="errorMsg" class="login-notice is-error" role="alert">
-          <AlertCircle :size="15" />
-          <span>{{ errorMsg }}</span>
-        </div>
-
-        <div v-if="successMsg" class="login-notice is-success" role="status">
-          <CheckCircle2 :size="15" />
-          <span>{{ successMsg }}</span>
-        </div>
-
-        <!-- ==================== 步骤 1：账号 + 密码 + 验证码 ==================== -->
-        <form
-          v-if="loginStep === 'credentials'"
-          class="login-form"
-          @submit.prevent="handleLoginSubmit"
-        >
-          <label class="form-item">
-            <span>账号</span>
-            <input
-              v-model="identifier"
-              type="text"
-              autocomplete="username"
-              class="login-input"
-              placeholder="请输入企业邮箱或工号"
-            />
-          </label>
-
-          <label class="form-item">
-            <div class="label-row">
-              <span>密码</span>
-              <button
-                type="button"
-                class="text-link-btn"
-                @click="showForgotTip = !showForgotTip"
-              >
-                忘记密码？
-              </button>
-            </div>
-            <div class="pwd-box">
-              <input
-                v-model="password"
-                :type="showPassword ? 'text' : 'password'"
-                autocomplete="current-password"
-                class="login-input has-eye"
-                placeholder="请输入登录密码"
-              />
-              <button
-                type="button"
-                class="eye-btn"
-                :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-                @click="showPassword = !showPassword"
-              >
-                <EyeOff v-if="showPassword" :size="16" />
-                <Eye v-else :size="16" />
-              </button>
-            </div>
-          </label>
-
-          <div v-if="showForgotTip" class="forgot-inline">
-            请联系系统管理员（刘刚）在「平台管理 → 账号管理」中重置临时密码，重置后首次登录须修改密码。
+          <!-- 状态反馈 -->
+          <div v-if="errorMsg" class="login-notice is-error" role="alert">
+            <AlertCircle :size="15" />
+            <span>{{ errorMsg }}</span>
           </div>
 
-          <div class="form-item">
-            <span>验证码</span>
-            <div class="captcha-row">
-              <input
-                v-model="verifyInput"
-                type="text"
-                maxlength="4"
-                class="login-input captcha-input tabular-nums"
-                placeholder="输入 4 位验证码"
-              />
-              <button
-                type="button"
-                class="captcha-pill tabular-nums"
-                title="点击换一张"
-                @click="generateVerifyCode"
-              >
-                <span class="vc-chars">{{ verifyCode }}</span>
-                <RefreshCw :size="13" class="vc-icon" />
-              </button>
-            </div>
+          <div v-if="successMsg" class="login-notice is-success" role="status">
+            <CheckCircle2 :size="15" />
+            <span>{{ successMsg }}</span>
           </div>
 
-          <label class="remember-line">
-            <input v-model="rememberMe" type="checkbox" />
-            <span>记住登录状态</span>
-          </label>
-
-          <button type="submit" class="login-primary-btn login-submit-btn">
-            登 录
-          </button>
-        </form>
-
-        <!-- ==================== 步骤 2：2FA 双因素动态验证码核验 ==================== -->
-        <form
-          v-else-if="loginStep === '2fa' && pending2fa"
-          class="login-form"
-          @submit.prevent="handleVerify2faSubmit"
-        >
-          <label class="form-item">
-            <span>6 位动态安全码</span>
-            <input
-              v-model="twoFactorInput"
-              type="text"
-              maxlength="6"
-              inputmode="numeric"
-              autocomplete="one-time-code"
-              class="login-input tabular-nums otp-code-input"
-              placeholder="请输入 6 位数字验证码"
-            />
-          </label>
-
-          <div class="sim-2fa-hint tabular-nums">
-            测试环境模拟动态码：<strong>{{ pending2fa.demoCodeHint }}</strong>
-          </div>
-
-          <button type="submit" class="login-primary-btn">
-            验证并完成登录
-          </button>
-
-          <button type="button" class="back-step-btn" @click="backToCredentialsStep">
-            <ArrowLeft :size="14" />
-            返回账号密码登录
-          </button>
-        </form>
-
-        <!-- ==================== 步骤 3：首次登录 / 重置后强制修改密码 ==================== -->
-        <form
-          v-else-if="loginStep === 'force_pwd' && pendingReset"
-          class="login-form"
-          @submit.prevent="handleForcePasswordSubmit"
-        >
-          <label class="form-item">
-            <span>设置新登录密码（至少 6 位，不可与临时密码相同）</span>
-            <input
-              v-model="forceNewPwd"
-              type="password"
-              autocomplete="new-password"
-              class="login-input"
-              placeholder="请输入新的个人专属密码"
-            />
-          </label>
-
-          <label class="form-item">
-            <span>确认新登录密码</span>
-            <input
-              v-model="forceConfirmPwd"
-              type="password"
-              autocomplete="new-password"
-              class="login-input"
-              placeholder="请再次输入新密码"
-            />
-          </label>
-
-          <button type="submit" class="login-primary-btn">
-            保存新密码并进入系统
-          </button>
-
-          <button type="button" class="back-step-btn" @click="backToCredentialsStep">
-            <ArrowLeft :size="14" />
-            返回重新登录
-          </button>
-        </form>
-
-        <!-- 底部收敛式测试环境快捷入口（仅在步骤 1 显示，默认收起） -->
-        <div v-if="loginStep === 'credentials'" class="quick-demo-drawer">
-          <button
-            type="button"
-            class="quick-demo-toggle"
-            :class="{ open: showDemoQuick }"
-            @click="showDemoQuick = !showDemoQuick"
+          <!-- ==================== 步骤 1：账号 + 密码 + 验证码 ==================== -->
+          <form
+            v-if="loginStep === 'credentials'"
+            class="login-form"
+            @submit.prevent="handleLoginSubmit"
           >
-            <span>测试环境团队账号快捷入口（仅供本地联调）</span>
-            <ChevronDown :size="14" class="qd-chevron" />
-          </button>
+            <label class="form-item">
+              <span>账号</span>
+              <input
+                v-model="identifier"
+                type="text"
+                autocomplete="username"
+                class="login-input"
+                placeholder="请输入企业邮箱或工号"
+              />
+            </label>
 
-          <div v-if="showDemoQuick" class="demo-drawer-body">
-            <p class="demo-hint-line tabular-nums">
-              点击姓名仅填充邮箱（默认初始口令 <code>{{ DEFAULT_DEMO_PASSWORD }}</code>，不回填真实密码）；点右侧箭头直接联调切入。
-            </p>
-            <div class="demo-account-grid">
-              <div
-                v-for="acc in adminState.accounts"
-                :key="acc.id"
-                class="demo-acc-card"
-                :class="{
-                  active: authenticatedAccount?.id === acc.id,
-                  disabled: acc.status !== 'active',
-                }"
-              >
+            <label class="form-item">
+              <div class="label-row">
+                <span>密码</span>
                 <button
                   type="button"
-                  class="demo-fill-main"
-                  :title="`填充 ${acc.name} (${acc.email}) 邮箱账号`"
-                  @click="fillDemoAccount(acc)"
+                  class="text-link-btn"
+                  @click="showForgotTip = !showForgotTip"
                 >
-                  <span class="demo-avatar" :style="getAvatarStyle(acc.id)">
-                    <img
-                      v-if="getAccountAvatarDisplay(acc.id).avatarDataUrl"
-                      :src="getAccountAvatarDisplay(acc.id).avatarDataUrl"
-                      :alt="acc.name"
-                    />
-                    <template v-else>{{ getAccountAvatarDisplay(acc.id).avatarText }}</template>
-                  </span>
-                  <span class="demo-meta">
-                    <strong>{{ acc.name }}</strong>
-                    <small>{{ acc.status === 'active' ? acc.roleLabel : '已停用' }}</small>
-                  </span>
+                  忘记密码？
                 </button>
+              </div>
+              <div class="pwd-box">
+                <input
+                  v-model="password"
+                  :type="showPassword ? 'text' : 'password'"
+                  autocomplete="current-password"
+                  class="login-input has-eye"
+                  placeholder="请输入登录密码"
+                />
                 <button
                   type="button"
-                  class="demo-direct-btn"
-                  :title="`测试环境联调登录 ${acc.name}`"
-                  @click="quickLoginDemoAccount(acc)"
+                  class="eye-btn"
+                  :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                  @click="showPassword = !showPassword"
                 >
-                  <ArrowRight :size="13" />
+                  <EyeOff v-if="showPassword" :size="16" />
+                  <Eye v-else :size="16" />
                 </button>
+              </div>
+            </label>
+
+            <div v-if="showForgotTip" class="forgot-inline">
+              请联系系统管理员（刘刚）在「平台管理 → 账号管理」中重置临时密码，重置后首次登录须修改密码。
+            </div>
+
+            <div class="form-item">
+              <span>验证码</span>
+              <div class="captcha-row">
+                <input
+                  v-model="verifyInput"
+                  type="text"
+                  maxlength="4"
+                  class="login-input captcha-input tabular-nums"
+                  placeholder="输入 4 位验证码"
+                />
+                <button
+                  type="button"
+                  class="captcha-pill tabular-nums"
+                  title="点击换一张"
+                  @click="generateVerifyCode"
+                >
+                  <span class="vc-chars">{{ verifyCode }}</span>
+                  <RefreshCw :size="13" class="vc-icon" />
+                </button>
+              </div>
+            </div>
+
+            <label class="remember-line">
+              <input v-model="rememberMe" type="checkbox" />
+              <span>记住登录状态</span>
+            </label>
+
+            <button type="submit" class="login-primary-btn login-submit-btn">
+              登 录
+            </button>
+          </form>
+
+          <!-- ==================== 步骤 2：2FA 双因素动态验证码核验 ==================== -->
+          <form
+            v-else-if="loginStep === '2fa' && pending2fa"
+            class="login-form"
+            @submit.prevent="handleVerify2faSubmit"
+          >
+            <label class="form-item">
+              <span>6 位动态安全码</span>
+              <input
+                v-model="twoFactorInput"
+                type="text"
+                maxlength="6"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                class="login-input tabular-nums otp-code-input"
+                placeholder="请输入 6 位数字验证码"
+              />
+            </label>
+
+            <div class="sim-2fa-hint tabular-nums">
+              测试环境模拟动态码：<strong>{{ pending2fa.demoCodeHint }}</strong>
+            </div>
+
+            <button type="submit" class="login-primary-btn">
+              验证并完成登录
+            </button>
+
+            <button type="button" class="back-step-btn" @click="backToCredentialsStep">
+              <ArrowLeft :size="14" />
+              返回账号密码登录
+            </button>
+          </form>
+
+          <!-- ==================== 步骤 3：首次登录 / 重置后强制修改密码 ==================== -->
+          <form
+            v-else-if="loginStep === 'force_pwd' && pendingReset"
+            class="login-form"
+            @submit.prevent="handleForcePasswordSubmit"
+          >
+            <label class="form-item">
+              <span>设置新登录密码（至少 6 位，不可与临时密码相同）</span>
+              <input
+                v-model="forceNewPwd"
+                type="password"
+                autocomplete="new-password"
+                class="login-input"
+                placeholder="请输入新的个人专属密码"
+              />
+            </label>
+
+            <label class="form-item">
+              <span>确认新登录密码</span>
+              <input
+                v-model="forceConfirmPwd"
+                type="password"
+                autocomplete="new-password"
+                class="login-input"
+                placeholder="请再次输入新密码"
+              />
+            </label>
+
+            <button type="submit" class="login-primary-btn">
+              保存新密码并进入系统
+            </button>
+
+            <button type="button" class="back-step-btn" @click="backToCredentialsStep">
+              <ArrowLeft :size="14" />
+              返回重新登录
+            </button>
+          </form>
+
+          <!-- 底部收敛式测试环境快捷入口（默认收起） -->
+          <div v-if="loginStep === 'credentials'" class="quick-demo-drawer">
+            <button
+              type="button"
+              class="quick-demo-toggle"
+              :class="{ open: showDemoQuick }"
+              @click="showDemoQuick = !showDemoQuick"
+            >
+              <span>测试环境团队账号快捷入口（仅供本地联调）</span>
+              <ChevronDown :size="14" class="qd-chevron" />
+            </button>
+
+            <div v-if="showDemoQuick" class="demo-drawer-body">
+              <p class="demo-hint-line tabular-nums">
+                点击姓名填充邮箱（默认初始口令 <code>{{ DEFAULT_DEMO_PASSWORD }}</code>）；点右侧箭头联调切入。
+              </p>
+              <div class="demo-account-grid">
+                <div
+                  v-for="acc in adminState.accounts"
+                  :key="acc.id"
+                  class="demo-acc-card"
+                  :class="{
+                    active: authenticatedAccount?.id === acc.id,
+                    disabled: acc.status !== 'active',
+                  }"
+                >
+                  <button
+                    type="button"
+                    class="demo-fill-main"
+                    :title="`填充 ${acc.name} (${acc.email}) 邮箱账号`"
+                    @click="fillDemoAccount(acc)"
+                  >
+                    <span class="demo-avatar" :style="getAvatarStyle(acc.id)">
+                      <img
+                        v-if="getAccountAvatarDisplay(acc.id).avatarDataUrl"
+                        :src="getAccountAvatarDisplay(acc.id).avatarDataUrl"
+                        :alt="acc.name"
+                      />
+                      <template v-else>{{ getAccountAvatarDisplay(acc.id).avatarText }}</template>
+                    </span>
+                    <span class="demo-meta">
+                      <strong>{{ acc.name }}</strong>
+                      <small>{{ acc.status === 'active' ? acc.roleLabel : '已停用' }}</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    class="demo-direct-btn"
+                    :title="`测试环境联调登录 ${acc.name}`"
+                    @click="quickLoginDemoAccount(acc)"
+                  >
+                    <ArrowRight :size="13" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <footer class="login-copyright">
-        © 2026 正阳信息 · SUNSHINE International Recycling B2B Platform
-      </footer>
+        <footer class="login-copyright">
+          © 2026 正阳信息 · SUNSHINE International Recycling B2B Platform
+        </footer>
+      </div>
     </div>
   </div>
 </template>
@@ -574,17 +587,18 @@ useModalEsc([
 <style scoped>
 .login-canvas {
   position: relative;
-  min-height: calc(100vh - 190px);
-  padding: 44px 20px 36px;
+  min-height: calc(100vh - 180px);
+  padding: 64px 28px 32px;
   border-radius: 16px;
-  background:
-    radial-gradient(640px circle at 50% 0%, rgba(237, 109, 30, 0.06), transparent 70%),
-    #f7f9fb;
+  background-color: #f4f7fa;
+  background-size: cover;
+  background-position: left center;
+  background-repeat: no-repeat;
   border: 1px solid var(--crm-border);
   display: flex;
   flex-direction: column;
-  align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
 .login-canvas.is-fullscreen {
@@ -594,17 +608,47 @@ useModalEsc([
   min-height: 100vh;
   border: 0;
   border-radius: 0;
-  padding: 36px 20px;
+  padding: 72px 48px 36px;
   overflow-y: auto;
-  background:
-    radial-gradient(820px circle at 50% -6%, rgba(237, 109, 30, 0.07), transparent 68%),
-    #f6f8fa;
+}
+
+.canvas-brand-corner {
+  position: absolute;
+  top: 20px;
+  left: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 2px 10px rgba(24, 39, 60, 0.04);
+}
+
+.corner-logo {
+  height: 22px;
+  width: auto;
+  object-fit: contain;
+}
+
+.corner-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--crm-border-strong);
+}
+
+.corner-tag {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--crm-text-secondary);
 }
 
 .canvas-corner-tools {
   position: absolute;
-  top: 16px;
-  right: 18px;
+  top: 20px;
+  right: 24px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -612,10 +656,11 @@ useModalEsc([
 
 .current-pill {
   font-size: 12px;
-  color: var(--crm-text-muted);
-  padding: 5px 10px;
+  color: var(--crm-text-secondary);
+  padding: 5px 11px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(6px);
   border: 1px solid var(--crm-border);
 }
 
@@ -627,7 +672,7 @@ useModalEsc([
   padding: 0 11px;
   border-radius: 999px;
   border: 1px solid var(--crm-border);
-  background: #ffffff;
+  background: rgba(255, 255, 255, 0.92);
   font-size: 12px;
   color: var(--crm-text-secondary);
   cursor: pointer;
@@ -639,41 +684,51 @@ useModalEsc([
   color: var(--crm-ink);
 }
 
-.login-center-wrap {
+.login-stage-row {
   width: 100%;
-  max-width: 428px;
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding-right: clamp(12px, 4vw, 64px);
+}
+
+.login-right-anchor {
+  width: 100%;
+  max-width: 416px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 20px;
+  gap: 16px;
 }
 
 .login-card {
   width: 100%;
-  background: #ffffff;
-  border: 1px solid #e6eaf0;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(226, 232, 240, 0.95);
   border-radius: 18px;
-  padding: 40px 38px 30px;
+  padding: 36px 34px 28px;
   box-shadow:
-    0 2px 6px rgba(24, 39, 60, 0.03),
-    0 18px 48px rgba(24, 39, 60, 0.06);
+    0 4px 14px rgba(20, 34, 54, 0.05),
+    0 24px 56px rgba(20, 34, 54, 0.1);
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
 }
 
 .login-header {
-  text-align: center;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
 }
 
 .login-logo {
-  height: 36px;
+  height: 30px;
   width: auto;
   object-fit: contain;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .login-header h1 {
@@ -691,8 +746,8 @@ useModalEsc([
 }
 
 .login-header p {
-  margin-top: 6px;
-  font-size: 13px;
+  margin-top: 5px;
+  font-size: 12.5px;
   color: var(--crm-text-muted);
   line-height: 1.55;
 }
@@ -722,13 +777,13 @@ useModalEsc([
 .login-form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 15px;
 }
 
 .form-item {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   font-size: 13px;
   font-weight: 500;
   color: var(--crm-ink);
@@ -898,7 +953,7 @@ useModalEsc([
 }
 
 .login-primary-btn {
-  margin-top: 4px;
+  margin-top: 2px;
   width: 100%;
   height: 44px;
   border: 0;
@@ -921,7 +976,7 @@ useModalEsc([
 }
 
 .quick-demo-drawer {
-  padding-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--crm-divider);
   display: flex;
   flex-direction: column;
@@ -1076,19 +1131,41 @@ useModalEsc([
 }
 
 .login-copyright {
-  font-size: 12px;
-  color: var(--crm-text-subtle);
+  font-size: 11.5px;
+  color: #6b7a90;
   text-align: center;
 }
 
-@media (max-width: 560px) {
-  .login-card {
-    padding: 30px 22px 24px;
+@media (max-width: 900px) {
+  .login-stage-row {
+    justify-content: center;
+    padding-right: 0;
+  }
+
+  .canvas-brand-corner {
+    position: static;
+    align-self: flex-start;
+    margin-bottom: 14px;
   }
 
   .canvas-corner-tools {
     position: static;
+    align-self: flex-end;
     margin-bottom: 14px;
+  }
+}
+
+@media (max-width: 560px) {
+  .login-card {
+    padding: 28px 20px 22px;
+  }
+
+  .corner-tag {
+    display: none;
+  }
+
+  .corner-sep {
+    display: none;
   }
 
   .demo-account-grid {

@@ -54,6 +54,28 @@ export interface LoginDeviceSession {
   isCurrent: boolean
 }
 
+export interface PersonalNotificationPrefs {
+  taskDueRemind: boolean
+  taskAdvanceMinutes: 15 | 30 | 60
+  customerEffectiveReply: boolean
+  membershipExpire30d: boolean
+  platformAuditStatusChange: boolean
+  recycleWarningNotice: boolean
+}
+
+export interface PersonalLocalePrefs {
+  uiLanguage: 'zh-CN' | 'en-US'
+  localTimezone: string
+  customerRefTimezone: string
+  dateFormat: 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY'
+}
+
+export type PersonalSubTabKey =
+  | 'account_info'
+  | 'notification_prefs'
+  | 'locale_timezone'
+  | 'email_settings'
+
 export interface PersonalAccountProfile {
   accountId: string
   avatarDataUrl: string
@@ -63,10 +85,16 @@ export interface PersonalAccountProfile {
   jobTitleEn: string
   primaryEmailVerified: boolean
   secondaryEmails: SecondaryBoundEmail[]
+  publicEmail: string
   officePhone: string
+  faxNumber: string
   backupContact: string
   officeLocation: string
   bioNote: string
+  sunshinePlatformAccount: string
+  autoLaunchDesktopClient: boolean
+  notificationPrefs: PersonalNotificationPrefs
+  localePrefs: PersonalLocalePrefs
   socialLinks: PersonalSocialLinks
   passwordPlain: string
   passwordUpdatedAt: string

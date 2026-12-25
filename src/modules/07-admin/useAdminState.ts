@@ -263,9 +263,27 @@ export function buildDefaultPersonalProfile(
           ]
         : [],
     officePhone: extra?.ext || '0574-8790-8000',
+    publicEmail: acc.email,
+    faxNumber: '',
     backupContact: '',
     officeLocation: '浙江宁波 · 正阳信息总部大厦',
     bioNote: extra?.bio || '负责 SUNSHINE 国际再生资源平台海外客户拓展与贸易服务。',
+    sunshinePlatformAccount: '',
+    autoLaunchDesktopClient: true,
+    notificationPrefs: {
+      taskDueRemind: true,
+      taskAdvanceMinutes: 30,
+      customerEffectiveReply: true,
+      membershipExpire30d: true,
+      platformAuditStatusChange: true,
+      recycleWarningNotice: true,
+    },
+    localePrefs: {
+      uiLanguage: 'zh-CN',
+      localTimezone: 'UTC+08:00 中国标准时间 (北京 / 宁波)',
+      customerRefTimezone: 'UTC-05:00 北美东部时间 (纽约 / 休斯顿)',
+      dateFormat: 'YYYY-MM-DD',
+    },
     socialLinks: {
       whatsapp: extra?.whatsapp || '',
       linkedin: extra?.linkedin || '',
@@ -1119,6 +1137,14 @@ function loadPersistedAdminState() {
         socialLinks: {
           ...base.socialLinks,
           ...(found.socialLinks || {}),
+        },
+        notificationPrefs: {
+          ...base.notificationPrefs,
+          ...(found.notificationPrefs || {}),
+        },
+        localePrefs: {
+          ...base.localePrefs,
+          ...(found.localePrefs || {}),
         },
         secondaryEmails: Array.isArray(found.secondaryEmails)
           ? found.secondaryEmails

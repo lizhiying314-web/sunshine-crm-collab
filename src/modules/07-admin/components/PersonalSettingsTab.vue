@@ -1,21 +1,24 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import {
-  AlertTriangle,
+  Bell,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  Clock,
   Copy,
+  Edit3,
   ExternalLink,
   Globe,
+  HelpCircle,
   Info,
   KeyRound,
   Laptop,
-  Link2,
+  List,
   Lock,
   LogOut,
   Mail,
-  MessageSquare,
-  Phone,
+  MessageCircle,
   Plus,
   QrCode,
   RotateCcw,
@@ -28,7 +31,7 @@ import {
 } from 'lucide-vue-next'
 import { CrmEmptyState } from '../../../shared/ui'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
-import type { AdminAccountItem, AvatarThemeKey } from '../adminTypes'
+import type { AdminAccountItem, AvatarThemeKey, PersonalSubTabKey } from '../adminTypes'
 import {
   VERIFY_CODE_TTL_MS,
   computeSimulatedTotpCode,
@@ -37,23 +40,32 @@ import {
   getAccountAvatarDisplay,
   useAdminState,
 } from '../useAdminState'
+import { useModalEsc } from '../useModalEsc'
 
 const props = defineProps<{
   inModal?: boolean
+  subTab?: PersonalSubTabKey
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'switch-to-login'): void
+  (e: 'change-sub-tab', tab: PersonalSubTabKey): void
 }>()
 
 const store = useCrmStore()
-const { adminState, appendAuditLog } = useAdminState()
+const { adminState } = useAdminState()
 
-type SettingsSectionKey = 'profile_contact' | 'email_binding' | 'social_links' | 'security_sessions'
-const activeSection = ref<SettingsSectionKey>('profile_contact')
+const internalSubTab = ref<PersonalSubTabKey>('account_info')
+const activeSubTab = computed<PersonalSubTabKey>({
+  get: () => props.subTab || internalSubTab.value,
+  set: (val) => {
+    internalSubTab.value = val
+    emit('change-sub-tab', val)
+  },
+})
 
-// 严格锁定操作身份：已登录状态下始终操作已登录本人，绝不随顶栏测试视角漂移，也绝不回退到 accounts[0]
+// 严格锁定操作身份：已登录状态下始终操作已登录本人，绝不回退到 accounts[0]
 const targetAccountId = computed(() =>
   crmAuthSession.isLoggedIn && crmAuthSession.loggedInAccountId
     ? crmAuthSession.loggedInAccountId
@@ -100,58 +112,12 @@ const currentAvatarStyle = computed(() => {
   }
 })
 
-// ==================== 1. 头像上传与配色设置 ====================
-const fileInputRef = ref<HTMLInputElement | null>(null)
-const customAvatarText = ref('')
-
-const contactForm = reactive({
-  englishName: '',
-  jobTitleEn: '',
-  phone: '',
-  officePhone: '',
-  backupContact: '',
-  officeLocation: '',
-  bioNote: '',
-})
-
-const socialForm = reactive({
-  whatsapp: '',
-  linkedin: '',
-  wechat: '',
-  telegram: '',
-  skype: '',
-})
-
-function syncFormsFromCurrentAccount() {
-  const acc = currentAccount.value
-  const prof = currentProfile.value
-  if (!acc || !prof) return
-  customAvatarText.value = prof.avatarText || acc.name.slice(0, 1)
-
-  contactForm.englishName = prof.englishName
-  contactForm.jobTitleEn = prof.jobTitleEn
-  contactForm.phone = acc.phone === '-' ? '' : acc.phone
-  contactForm.officePhone = prof.officePhone
-  contactForm.backupContact = prof.backupContact
-  contactForm.officeLocation = prof.officeLocation
-  contactForm.bioNote = prof.bioNote
-
-  socialForm.whatsapp = prof.socialLinks.whatsapp
-  socialForm.linkedin = prof.socialLinks.linkedin
-  socialForm.wechat = prof.socialLinks.wechat
-  socialForm.telegram = prof.socialLinks.telegram
-  socialForm.skype = prof.socialLinks.skype
-}
-
-watch(
-  () => currentAccount.value?.id,
-  () => {
-    syncFormsFromCurrentAccount()
-  },
-  { immediate: true }
-)
-
-function writePersonalAuditLog(summary: string, riskLevel: 'normal' | 'sensitive' = 'normal', before?: string, after?: string) {
+function writePersonalAuditLog(
+  summary: string,
+  riskLevel: 'normal' | 'sensitive' = 'normal',
+  before?: string,
+  after?: string
+) {
   const acc = currentAccount.value
   if (!acc) return
   adminState.auditLogs.unshift({
@@ -168,6 +134,23 @@ function writePersonalAuditLog(summary: string, riskLevel: 'normal' | 'sensitive
     afterSnapshot: after,
     ipAddress: '192.168.10.18',
   })
+}
+
+// ==================== 1. 头像与基础账号编辑弹窗 ====================
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const showBasicEditModal = ref(false)
+const basicEditForm = reactive({
+  avatarText: '',
+  phone: '',
+})
+
+function openBasicEditModal() {
+  const acc = currentAccount.value
+  const prof = currentProfile.value
+  if (!acc || !prof) return
+  basicEditForm.avatarText = prof.avatarText || acc.name.slice(0, 1)
+  basicEditForm.phone = acc.phone === '-' ? '' : acc.phone
+  showBasicEditModal.value = true
 }
 
 function triggerAvatarUpload() {
@@ -235,24 +218,6 @@ function selectAvatarTheme(theme: AvatarThemeKey) {
   prof.updatedAt = formatNowTimestamp()
 }
 
-function saveAvatarText() {
-  const acc = currentAccount.value
-  const prof = currentProfile.value
-  if (!acc || !prof) return
-  if (
-    prof.avatarDataUrl &&
-    !window.confirm('当前已设置自定义图片头像，应用文字简称将替换为文字头像，确认应用吗？')
-  ) {
-    return
-  }
-  const txt = customAvatarText.value.trim().slice(0, 2) || acc.name.slice(0, 1)
-  customAvatarText.value = txt
-  prof.avatarText = txt
-  prof.avatarDataUrl = ''
-  prof.updatedAt = formatNowTimestamp()
-  notifyToast('已更新文字头像显示')
-}
-
 function clearUploadedAvatar() {
   const prof = currentProfile.value
   if (!prof || !prof.avatarDataUrl) return
@@ -262,6 +227,135 @@ function clearUploadedAvatar() {
   notifyToast('已恢复默认配色文字头像', 'info')
 }
 
+function isValidPhoneFormat(val: string, minDigits = 7): boolean {
+  const clean = val.trim()
+  if (!/^\+?[\d\s()-]{5,24}$/.test(clean)) return false
+  const digits = clean.replace(/\D/g, '')
+  return digits.length >= minDigits && digits.length <= 16
+}
+
+function saveBasicAccountEdit() {
+  const acc = currentAccount.value
+  const prof = currentProfile.value
+  if (!acc || !prof) return
+  const phoneVal = basicEditForm.phone.trim()
+  if (!phoneVal || !isValidPhoneFormat(phoneVal, 7)) {
+    notifyToast('请输入格式正确的手机号码（7~16 位数字，可含国家区号与连字符）', 'warning')
+    return
+  }
+  const nextMono = basicEditForm.avatarText.trim().slice(0, 2) || acc.name.slice(0, 1)
+  if (prof.avatarDataUrl && nextMono !== prof.avatarText) {
+    if (!window.confirm('当前已设置自定义图片头像，应用文字简称将替换为文字头像，确认继续吗？')) {
+      return
+    }
+    prof.avatarDataUrl = ''
+  }
+  prof.avatarText = nextMono
+  acc.phone = phoneVal
+  prof.updatedAt = formatNowTimestamp()
+  writePersonalAuditLog(`更新个人账号基础信息（手机：${acc.phone}，头像简称：${nextMono}）`)
+  showBasicEditModal.value = false
+  notifyToast('账号信息与手机号已保存！')
+}
+
+// ==================== 2. 对外信息编辑弹窗（对应截图右侧「对外信息 ✎」） ====================
+const showPublicInfoModal = ref(false)
+const publicForm = reactive({
+  publicEmail: '',
+  officePhone: '',
+  faxNumber: '',
+  officeLocation: '',
+  englishName: '',
+  jobTitleEn: '',
+  bioNote: '',
+  whatsapp: '',
+  linkedin: '',
+  telegram: '',
+  skype: '',
+})
+
+function openPublicInfoModal() {
+  const acc = currentAccount.value
+  const prof = currentProfile.value
+  if (!acc || !prof) return
+  publicForm.publicEmail = prof.publicEmail || acc.email
+  publicForm.officePhone = prof.officePhone
+  publicForm.faxNumber = prof.faxNumber
+  publicForm.officeLocation = prof.officeLocation
+  publicForm.englishName = prof.englishName
+  publicForm.jobTitleEn = prof.jobTitleEn
+  publicForm.bioNote = prof.bioNote
+  publicForm.whatsapp = prof.socialLinks.whatsapp
+  publicForm.linkedin = prof.socialLinks.linkedin
+  publicForm.telegram = prof.socialLinks.telegram
+  publicForm.skype = prof.socialLinks.skype
+  showPublicInfoModal.value = true
+}
+
+function savePublicInfoModal() {
+  const prof = currentProfile.value
+  if (!prof) return
+  const pubMail = publicForm.publicEmail.trim()
+  if (pubMail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(pubMail)) {
+    notifyToast('对外邮箱格式不正确，请核对', 'warning')
+    return
+  }
+  if (publicForm.officePhone.trim() && !isValidPhoneFormat(publicForm.officePhone, 5)) {
+    notifyToast('对外电话号码格式不正确，请核对', 'warning')
+    return
+  }
+  if (publicForm.faxNumber.trim() && !isValidPhoneFormat(publicForm.faxNumber, 5)) {
+    notifyToast('传真号码格式不正确，请核对', 'warning')
+    return
+  }
+  const li = publicForm.linkedin.trim()
+  if (li && !/^https?:\/\//i.test(li)) {
+    notifyToast('LinkedIn 主页链接请以 https:// 开头', 'warning')
+    return
+  }
+
+  prof.publicEmail = pubMail
+  prof.officePhone = publicForm.officePhone.trim()
+  prof.faxNumber = publicForm.faxNumber.trim()
+  prof.officeLocation = publicForm.officeLocation.trim()
+  prof.englishName = publicForm.englishName.trim()
+  prof.jobTitleEn = publicForm.jobTitleEn.trim()
+  prof.bioNote = publicForm.bioNote.trim()
+  prof.socialLinks.whatsapp = publicForm.whatsapp.trim()
+  prof.socialLinks.linkedin = li
+  prof.socialLinks.telegram = publicForm.telegram.trim()
+  prof.socialLinks.skype = publicForm.skype.trim()
+  prof.updatedAt = formatNowTimestamp()
+
+  writePersonalAuditLog('更新个人对外名片信息（对外邮箱、电话、传真、地址与外贸社媒链接）')
+  showPublicInfoModal.value = false
+  notifyToast('对外信息与社媒名片已更新！')
+}
+
+const formattedOtherInfo = computed(() => {
+  const prof = currentProfile.value
+  if (!prof) return ''
+  const parts = [
+    [prof.englishName, prof.jobTitleEn].filter(Boolean).join(' · '),
+    prof.bioNote,
+  ].filter(Boolean)
+  return parts.join(' — ')
+})
+
+const hasSocialLinks = computed(() => {
+  const s = currentProfile.value?.socialLinks
+  if (!s) return false
+  return Boolean(s.whatsapp || s.linkedin || s.telegram || s.skype)
+})
+
+const whatsappQuickUrl = computed(() => {
+  const raw = currentProfile.value?.socialLinks.whatsapp?.trim() || ''
+  if (!raw) return ''
+  if (/^https?:\/\//i.test(raw)) return raw
+  const digits = raw.replace(/[^\d]/g, '')
+  return digits.length >= 7 ? `https://wa.me/${digits}` : ''
+})
+
 async function copyBusinessCard() {
   const acc = currentAccount.value
   const prof = currentProfile.value
@@ -270,12 +364,14 @@ async function copyBusinessCard() {
     `${acc.name}${prof.englishName ? ' (' + prof.englishName + ')' : ''}`,
     `${acc.roleLabel}${prof.jobTitleEn ? ' | ' + prof.jobTitleEn : ''}`,
     `SUNSHINE International Recycling B2B Platform · ${acc.department}`,
-    `Email: ${acc.email}`,
+    `Email: ${prof.publicEmail || acc.email}`,
     `Mobile: ${acc.phone}`,
     prof.officePhone ? `Tel: ${prof.officePhone}` : '',
+    prof.faxNumber ? `Fax: ${prof.faxNumber}` : '',
     prof.socialLinks.whatsapp ? `WhatsApp: ${prof.socialLinks.whatsapp}` : '',
     prof.socialLinks.linkedin ? `LinkedIn: ${prof.socialLinks.linkedin}` : '',
     prof.socialLinks.wechat ? `WeChat: ${prof.socialLinks.wechat}` : '',
+    prof.officeLocation ? `Address: ${prof.officeLocation}` : '',
   ].filter(Boolean)
   try {
     await navigator.clipboard.writeText(lines.join('\n'))
@@ -285,60 +381,84 @@ async function copyBusinessCard() {
   }
 }
 
-// ==================== 2. 联系方式保存（含手机号与电话格式校验） ====================
-function isValidPhoneFormat(val: string, minDigits = 7): boolean {
-  const clean = val.trim()
-  if (!/^\+?[\d\s()-]{5,24}$/.test(clean)) return false
-  const digits = clean.replace(/\D/g, '')
-  return digits.length >= minDigits && digits.length <= 16
+// ==================== 3. SUNSHINE 国际站平台账号与微信绑定 ====================
+const platformExpandOpen = ref(true)
+const showPlatformBindModal = ref(false)
+const platformAccInput = ref('')
+
+function openPlatformBindModal() {
+  platformAccInput.value = currentProfile.value?.sunshinePlatformAccount || ''
+  showPlatformBindModal.value = true
 }
 
-function handleSaveContactProfile() {
-  const acc = currentAccount.value
+function savePlatformAccountBind() {
   const prof = currentProfile.value
-  if (!acc || !prof) return
-
-  const phoneVal = contactForm.phone.trim()
-  if (!phoneVal || !isValidPhoneFormat(phoneVal, 7)) {
-    notifyToast('请输入格式正确的手机号码（7~16 位数字，可含国家区号与连字符）', 'warning')
-    return
-  }
-  if (contactForm.officePhone.trim() && !isValidPhoneFormat(contactForm.officePhone, 5)) {
-    notifyToast('办公座机 / 分机号格式不正确，请核对', 'warning')
-    return
-  }
-  if (contactForm.backupContact.trim() && !isValidPhoneFormat(contactForm.backupContact, 7)) {
-    notifyToast('备用联系电话格式不正确，请核对', 'warning')
-    return
-  }
-
-  acc.phone = phoneVal
-  prof.englishName = contactForm.englishName.trim()
-  prof.jobTitleEn = contactForm.jobTitleEn.trim()
-  prof.officePhone = contactForm.officePhone.trim()
-  prof.backupContact = contactForm.backupContact.trim()
-  prof.officeLocation = contactForm.officeLocation.trim()
-  prof.bioNote = contactForm.bioNote.trim()
+  if (!prof) return
+  prof.sunshinePlatformAccount = platformAccInput.value.trim()
   prof.updatedAt = formatNowTimestamp()
-
-  writePersonalAuditLog(`更新个人联系方式与对外名片资料（手机：${acc.phone}）`)
-  notifyToast('个人资料与联系方式已保存，并已同步至员工账号档案！')
+  writePersonalAuditLog(
+    prof.sunshinePlatformAccount
+      ? `绑定 SUNSHINE 国际站官网后台账号：${prof.sunshinePlatformAccount}`
+      : '解除绑定 SUNSHINE 国际站官网后台账号'
+  )
+  showPlatformBindModal.value = false
+  notifyToast(
+    prof.sunshinePlatformAccount
+      ? `已绑定官网后台账号：${prof.sunshinePlatformAccount}`
+      : '已解除官网后台账号绑定'
+  )
 }
 
-// ==================== 3. 邮箱绑定管理（目标地址强绑定 + 5分钟有效期 + 改绑验密 + 主备防重） ====================
+const showWechatBindModal = ref(false)
+const wechatInput = ref('')
+
+function openWechatBindModal() {
+  wechatInput.value = currentProfile.value?.socialLinks.wechat || ''
+  showWechatBindModal.value = true
+}
+
+function saveWechatBind() {
+  const prof = currentProfile.value
+  if (!prof) return
+  prof.socialLinks.wechat = wechatInput.value.trim()
+  prof.updatedAt = formatNowTimestamp()
+  writePersonalAuditLog(
+    prof.socialLinks.wechat
+      ? `绑定个人微信账号：${prof.socialLinks.wechat}`
+      : '解除个人微信账号绑定'
+  )
+  showWechatBindModal.value = false
+  notifyToast(prof.socialLinks.wechat ? '微信账号已保存绑定！' : '已解除微信绑定', 'info')
+}
+
+function toggleDesktopAutoLaunch() {
+  const prof = currentProfile.value
+  if (!prof) return
+  prof.autoLaunchDesktopClient = !prof.autoLaunchDesktopClient
+  prof.updatedAt = formatNowTimestamp()
+}
+
+// ==================== 4. 邮箱绑定管理（目标地址强绑定 + 5分钟有效期 + 改绑验密 + 主备防重） ====================
 interface EmailVerifyTicket {
   targetEmail: string
   code: string
   expiresAt: number
 }
 
-const showChangePrimaryBox = ref(false)
+const showPrimaryEmailModal = ref(false)
 const primaryCurrentPwd = ref('')
 const nextPrimaryEmail = ref('')
 const primaryInputCode = ref('')
 const primaryVerifyTicket = ref<EmailVerifyTicket | null>(null)
 
-/** 检查邮箱是否已被全平台任意账号的主邮箱或备用邮箱（含本人备用邮箱）占用 */
+function openPrimaryEmailModal() {
+  primaryCurrentPwd.value = ''
+  nextPrimaryEmail.value = ''
+  primaryInputCode.value = ''
+  primaryVerifyTicket.value = null
+  showPrimaryEmailModal.value = true
+}
+
 function checkEmailConflictReason(candidateLower: string): string | null {
   const acc = currentAccount.value
   const prof = currentProfile.value
@@ -432,11 +552,19 @@ function confirmChangePrimaryEmail() {
 
   const oldMail = acc.email
   acc.email = mail
+  if (!prof.publicEmail || prof.publicEmail === oldMail) {
+    prof.publicEmail = mail
+  }
   prof.primaryEmailVerified = true
   prof.updatedAt = formatNowTimestamp()
 
-  writePersonalAuditLog(`核验密码与邮箱验证码后改绑主登录邮箱：${oldMail} → ${mail}`, 'sensitive', oldMail, mail)
-  showChangePrimaryBox.value = false
+  writePersonalAuditLog(
+    `核验密码与邮箱验证码后改绑主登录邮箱：${oldMail} → ${mail}`,
+    'sensitive',
+    oldMail,
+    mail
+  )
+  showPrimaryEmailModal.value = false
   primaryCurrentPwd.value = ''
   nextPrimaryEmail.value = ''
   primaryInputCode.value = ''
@@ -526,36 +654,8 @@ function unbindSecondaryEmail(id: string, email: string) {
   notifyToast(`已解绑备用邮箱 ${email}`, 'info')
 }
 
-// ==================== 4. 社媒链接保存 ====================
-const whatsappQuickUrl = computed(() => {
-  const raw = socialForm.whatsapp.trim()
-  if (!raw) return ''
-  if (/^https?:\/\//i.test(raw)) return raw
-  const digits = raw.replace(/[^\d]/g, '')
-  return digits.length >= 7 ? `https://wa.me/${digits}` : ''
-})
-
-function handleSaveSocialLinks() {
-  const prof = currentProfile.value
-  if (!prof) return
-  const li = socialForm.linkedin.trim()
-  if (li && !/^https?:\/\//i.test(li)) {
-    notifyToast('LinkedIn 主页链接请以 https:// 开头', 'warning')
-    return
-  }
-  prof.socialLinks = {
-    whatsapp: socialForm.whatsapp.trim(),
-    linkedin: li,
-    wechat: socialForm.wechat.trim(),
-    telegram: socialForm.telegram.trim(),
-    skype: socialForm.skype.trim(),
-  }
-  prof.updatedAt = formatNowTimestamp()
-  writePersonalAuditLog('更新个人外贸社媒与即时通讯链接（WhatsApp / LinkedIn / 微信等）')
-  notifyToast('社媒与外贸即时通讯链接已保存！')
-}
-
-// ==================== 5. 账号安全、2FA 绑定与登录会话管理 ====================
+// ==================== 5. 密码修改、安全登录 (2FA / TOTP) 与会话管理 ====================
+const showPwdModal = ref(false)
 const pwdForm = reactive({
   oldPassword: '',
   newPassword: '',
@@ -604,13 +704,13 @@ function handleChangePassword() {
   prof.passwordPlain = pwdForm.newPassword
   prof.passwordUpdatedAt = now
   prof.mustChangePassword = false
-  // 改密后自动吊销并下线除当前终端外的全部其他设备会话
   prof.sessions = prof.sessions.filter((s) => s.isCurrent)
   prof.updatedAt = now
 
   pwdForm.oldPassword = ''
   pwdForm.newPassword = ''
   pwdForm.confirmPassword = ''
+  showPwdModal.value = false
 
   writePersonalAuditLog(
     `自主修改登录密码并自动下线其他 ${otherDeviceCount} 台登录设备`,
@@ -619,8 +719,7 @@ function handleChangePassword() {
   notifyToast('密码修改成功，已自动强制下线其他全部登录设备！')
 }
 
-// TOTP 手机身份验证器扫码 / 密钥绑定流程
-const showTotpBindBox = ref(false)
+const showTotpBindModal = ref(false)
 const totpVerifyInput = ref('')
 
 const currentSimulatedTotp = computed(() =>
@@ -631,9 +730,8 @@ function onTwoFactorChannelChange() {
   const prof = currentProfile.value
   if (!prof) return
   if (prof.twoFactorChannel === 'authenticator' && !prof.totpBound) {
-    showTotpBindBox.value = true
+    showTotpBindModal.value = true
     if (prof.twoFactorEnabled) {
-      // 尚未完成验证器绑定前，暂退回未开启或要求先绑定再激活验证器通道
       prof.twoFactorEnabled = false
       notifyToast('请先扫描密钥并输入 6 位动态码完成手机验证器绑定！', 'info')
     }
@@ -667,32 +765,32 @@ function confirmBindTotpAuthenticator() {
   prof.twoFactorChannel = 'authenticator'
   prof.twoFactorEnabled = true
   prof.updatedAt = formatNowTimestamp()
-  showTotpBindBox.value = false
+  showTotpBindModal.value = false
   totpVerifyInput.value = ''
-  writePersonalAuditLog('完成 TOTP 手机身份验证器密钥绑定并开启登录双因素验证', 'sensitive')
-  notifyToast('手机身份验证器绑定成功，已自动开启登录双因素保护！')
+  writePersonalAuditLog('完成 TOTP 手机身份验证器密钥绑定并开启安全登录验证', 'sensitive')
+  notifyToast('手机身份验证器绑定成功，已开启安全登录保护！')
 }
 
 function handleToggleTwoFactor() {
   const prof = currentProfile.value
   if (!prof) return
   if (!prof.twoFactorEnabled && prof.twoFactorChannel === 'authenticator' && !prof.totpBound) {
-    showTotpBindBox.value = true
+    showTotpBindModal.value = true
     notifyToast('请先输入 6 位动态码完成 TOTP 手机身份验证器绑定', 'warning')
     return
   }
   prof.twoFactorEnabled = !prof.twoFactorEnabled
   prof.updatedAt = formatNowTimestamp()
   writePersonalAuditLog(
-    `${prof.twoFactorEnabled ? '开启' : '关闭'}个人登录双因素安全验证（通道：${
+    `${prof.twoFactorEnabled ? '开启' : '关闭'}个人安全登录双因素验证（通道：${
       prof.twoFactorChannel === 'authenticator' ? 'TOTP验证器' : '企业邮箱'
     }）`,
     'sensitive'
   )
   notifyToast(
     prof.twoFactorEnabled
-      ? '已开启登录二次验证保护，下次登录将要求核验 6 位动态码！'
-      : '已关闭登录二次验证',
+      ? '已开启安全登录验证，下次登录将核验 6 位动态码！'
+      : '已关闭安全登录二次验证',
     prof.twoFactorEnabled ? 'success' : 'info'
   )
 }
@@ -719,129 +817,863 @@ function revokeAllOtherSessions() {
   writePersonalAuditLog(`一键强制下线除本机外的其余 ${others.length} 个登录设备会话`, 'sensitive')
   notifyToast(`已一键下线其余 ${others.length} 台登录设备！`)
 }
+
+// ==================== 6. 消息通知与语言时区设置保存 ====================
+function saveNotificationSettings() {
+  const prof = currentProfile.value
+  if (!prof) return
+  prof.updatedAt = formatNowTimestamp()
+  writePersonalAuditLog('更新个人消息与工作台日程通知提醒偏好')
+  notifyToast('消息通知设置已保存生效！')
+}
+
+function saveLocaleSettings() {
+  const prof = currentProfile.value
+  if (!prof) return
+  prof.updatedAt = formatNowTimestamp()
+  writePersonalAuditLog(
+    `更新个人语言与时区偏好（${prof.localePrefs.uiLanguage} · ${prof.localePrefs.localTimezone}）`
+  )
+  notifyToast('语言与跨国时区设置已保存生效！')
+}
+
+watch(
+  () => props.subTab,
+  (val) => {
+    if (val) internalSubTab.value = val
+  },
+  { immediate: true }
+)
+
+useModalEsc([
+  () => {
+    if (showTotpBindModal.value) {
+      showTotpBindModal.value = false
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showPwdModal.value) {
+      showPwdModal.value = false
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showPrimaryEmailModal.value) {
+      showPrimaryEmailModal.value = false
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showWechatBindModal.value) {
+      showWechatBindModal.value = false
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showPlatformBindModal.value) {
+      showPlatformBindModal.value = false
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showPublicInfoModal.value) {
+      showPublicInfoModal.value = false
+      return true
+    }
+    return false
+  },
+  () => {
+    if (showBasicEditModal.value) {
+      showBasicEditModal.value = false
+      return true
+    }
+    return false
+  },
+])
 </script>
 
 <template>
-  <div class="personal-settings-wrap">
-    <!-- 顶部弹窗头（仅当作为全局弹窗唤起时展示） -->
+  <div class="personal-host" :class="{ 'is-in-modal': props.inModal }">
+    <!-- 全局弹窗模式下的顶栏与内部左侧子分类栏 -->
     <div v-if="props.inModal" class="modal-top-strip">
-      <div>
-        <h3>个人账号信息与安全设置</h3>
-        <p>维护个人头像、主备绑定邮箱、对外联系方式、外贸社媒名片及登录安全会话</p>
-      </div>
+      <h3>个人设置</h3>
       <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="emit('close')">
         <X :size="14" />
         关闭
       </button>
     </div>
 
-    <!-- 异常防护：若账号不存在或已被停用，绝不回退修改管理员账号 -->
-    <div v-if="!isAccountUsable || !currentAccount || !currentProfile" class="crm-card panel-card">
-      <CrmEmptyState
-        title="当前账号不存在或已被停用冻结"
-        description="为保护账号安全，系统不会回退至其他账号资料。请前往平台登录页使用有效的在职账号重新登录。"
-      />
-      <div style="display: flex; justify-content: center">
+    <div class="personal-body-frame">
+      <!-- 仅在全局弹窗模式下渲染内部左子菜单（在 07 模块内由左二栏直接呈现此向下子分类） -->
+      <aside v-if="props.inModal" class="modal-left-subnav" aria-label="个人设置子分类">
         <button
           type="button"
-          class="crm-btn crm-btn-primary"
-          @click="emit('switch-to-login')"
+          class="msub-item"
+          :class="{ active: activeSubTab === 'account_info' }"
+          @click="activeSubTab = 'account_info'"
         >
-          <KeyRound :size="14" />
-          前往平台登录页
+          账号信息
         </button>
+        <button
+          type="button"
+          class="msub-item"
+          :class="{ active: activeSubTab === 'notification_prefs' }"
+          @click="activeSubTab = 'notification_prefs'"
+        >
+          消息通知设置
+        </button>
+        <button
+          type="button"
+          class="msub-item"
+          :class="{ active: activeSubTab === 'locale_timezone' }"
+          @click="activeSubTab = 'locale_timezone'"
+        >
+          语言/时区设置
+        </button>
+        <button
+          type="button"
+          class="msub-item"
+          :class="{ active: activeSubTab === 'email_settings' }"
+          @click="activeSubTab = 'email_settings'"
+        >
+          邮箱设置 <ExternalLink :size="12" />
+        </button>
+      </aside>
+
+      <!-- 异常防护：账号不存在或已停用，绝不回退管理员资料 -->
+      <div v-if="!isAccountUsable || !currentAccount || !currentProfile" class="empty-safe-wrap">
+        <CrmEmptyState
+          title="当前账号不存在或已被停用冻结"
+          description="为保护账号安全，系统不会回退至其他账号资料。请前往平台登录页使用有效的在职账号重新登录。"
+        />
+        <div style="display: flex; justify-content: center; margin-top: 12px">
+          <button type="button" class="crm-btn crm-btn-primary" @click="emit('switch-to-login')">
+            <KeyRound :size="14" />
+            前往平台登录页
+          </button>
+        </div>
+      </div>
+
+      <div v-else class="personal-main-canvas">
+        <!-- 身份隔离提醒条 -->
+        <div v-if="isSandboxPerspectiveDesynced" class="identity-lock-banner">
+          <Info :size="15" />
+          <span>
+            身份隔离保护生效中：当前已登录身份为 <strong>{{ currentAccount.name }}（{{ currentAccount.staffCode }}）</strong>，个人设置仅操作已登录本人，不会越权修改顶栏测试视角账号。
+          </span>
+        </div>
+
+        <!-- ==================== 子分类 1：账号信息（严格参照上传截图两栏排布：主区账号信息+安全绑定 | 右侧对外信息） ==================== -->
+        <div v-if="activeSubTab === 'account_info'" class="account-split-layout">
+          <!-- 中间主栏（参照截图红框 2） -->
+          <section class="account-center-col">
+            <!-- 区块头：👤 账号信息 ... 编辑 -->
+            <div class="sec-bar">
+              <div class="sec-bar-title">
+                <User :size="17" class="sec-icon" />
+                <h3>账号信息</h3>
+              </div>
+              <button type="button" class="action-link-btn" @click="openBasicEditModal">
+                编辑
+              </button>
+            </div>
+
+            <!-- 头像 + 姓名行 -->
+            <div class="avatar-name-row">
+              <div class="avatar-circle" :style="currentAvatarStyle" @click="triggerAvatarUpload">
+                <img
+                  v-if="currentProfile.avatarDataUrl"
+                  :src="currentProfile.avatarDataUrl"
+                  :alt="currentAccount.name"
+                  class="avatar-photo"
+                />
+                <span v-else class="avatar-monogram">
+                  {{ getAccountAvatarDisplay(currentAccount.id).avatarText }}
+                </span>
+                <span class="avatar-dot-badge" title="点击上传自定义图片头像">
+                  <Camera :size="10" />
+                </span>
+              </div>
+              <input
+                ref="fileInputRef"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                class="sr-hidden"
+                @change="handleAvatarFileChange"
+              />
+
+              <div class="person-name-wrap">
+                <strong class="person-name">{{ currentAccount.name }}</strong>
+                <span class="code-pill tabular-nums">{{ currentAccount.staffCode }}</span>
+              </div>
+            </div>
+
+            <!-- 核心字段键值表（登录账号、手机、部门、职位） -->
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-label">登录账号</span>
+                <span class="kv-val">{{ currentAccount.email }}</span>
+                <button type="button" class="action-link-btn" @click="openPrimaryEmailModal">
+                  更换
+                </button>
+              </div>
+
+              <div class="kv-row">
+                <span class="kv-label">手机</span>
+                <span class="kv-val tabular-nums">{{ currentAccount.phone }}</span>
+                <button type="button" class="action-link-btn" @click="openBasicEditModal">
+                  更换
+                </button>
+              </div>
+
+              <div class="kv-row is-top-align">
+                <span class="kv-label">部门</span>
+                <div class="kv-val dept-two-lines">
+                  <span>正阳信息 · SUNSHINE</span>
+                  <span class="dept-path">正阳信息 &gt; {{ currentAccount.department }}</span>
+                </div>
+              </div>
+
+              <div class="kv-row">
+                <span class="kv-label">职位</span>
+                <span class="kv-val">{{ currentAccount.roleLabel }}</span>
+              </div>
+            </div>
+
+            <hr class="clean-divider" />
+
+            <!-- 可折叠平台绑定区（参照截图：⌄ 平台国际站 ... 绑定 + 灰底未绑定框） -->
+            <div class="platform-bind-section">
+              <div class="bind-row-head">
+                <button
+                  type="button"
+                  class="collapse-platform-trigger"
+                  @click="platformExpandOpen = !platformExpandOpen"
+                >
+                  <ChevronDown
+                    :size="15"
+                    class="plat-chev"
+                    :class="{ folded: !platformExpandOpen }"
+                  />
+                  <span class="sun-mini-mark">S</span>
+                  <strong>SUNSHINE 国际站后台账号</strong>
+                  <span title="关联现有 SUNSHINE 平台企业认证与会员店铺运营工号">
+                    <HelpCircle :size="13" class="muted-q-icon" />
+                  </span>
+                </button>
+                <button type="button" class="action-link-btn" @click="openPlatformBindModal">
+                  {{ currentProfile.sunshinePlatformAccount ? '修改' : '绑定' }}
+                </button>
+              </div>
+
+              <div v-if="platformExpandOpen" class="platform-status-box">
+                <template v-if="currentProfile.sunshinePlatformAccount">
+                  <span class="bound-plat-text">
+                    <CheckCircle2 :size="14" />
+                    已绑定国际站运营账号：<strong>{{ currentProfile.sunshinePlatformAccount }}</strong>
+                  </span>
+                </template>
+                <span v-else class="unbound-placeholder">未绑定</span>
+              </div>
+            </div>
+
+            <!-- 下方功能与安全行列表（参照截图：默认唤起开关、密码修改、微信绑定、安全登录开关） -->
+            <div class="setting-action-rows">
+              <!-- 行 1：默认唤起桌面端开关 -->
+              <div class="s-row">
+                <div class="s-row-left">
+                  <Clock :size="16" class="s-icon" />
+                  <strong>默认唤起 SUNSHINE 卖家桌面工作台</strong>
+                  <span class="s-muted-note">（仅支持 Windows / macOS）</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  :aria-checked="currentProfile.autoLaunchDesktopClient"
+                  class="ios-switch"
+                  :class="{ on: currentProfile.autoLaunchDesktopClient }"
+                  @click="toggleDesktopAutoLaunch"
+                >
+                  <span class="ios-knob"></span>
+                </button>
+              </div>
+
+              <!-- 行 2：密码 ******** 修改 -->
+              <div class="s-row">
+                <div class="s-row-left">
+                  <Lock :size="16" class="s-icon" />
+                  <strong>密码</strong>
+                  <span class="pwd-mask">********</span>
+                  <span
+                    v-if="currentProfile.mustChangePassword"
+                    class="tag-unbound"
+                  >
+                    临时密码待修改
+                  </span>
+                </div>
+                <button type="button" class="action-link-btn" @click="showPwdModal = true">
+                  修改
+                </button>
+              </div>
+
+              <!-- 行 3：微信 未绑定 / 已绑定 -->
+              <div class="s-row">
+                <div class="s-row-left">
+                  <MessageCircle :size="16" class="s-icon" />
+                  <strong>微信</strong>
+                  <span v-if="currentProfile.socialLinks.wechat" class="tag-bound">
+                    已绑定：{{ currentProfile.socialLinks.wechat }}
+                  </span>
+                  <span v-else class="tag-unbound">未绑定</span>
+                </div>
+                <button type="button" class="action-link-btn" @click="openWechatBindModal">
+                  {{ currentProfile.socialLinks.wechat ? '修改' : '绑定' }}
+                </button>
+              </div>
+
+              <!-- 行 4：安全登录 (2FA) + 说明文案 + 验证器/会话入口 -->
+              <div class="s-row is-security-block">
+                <div class="sec-login-top">
+                  <div class="s-row-left">
+                    <ShieldCheck :size="16" class="s-icon" />
+                    <strong>安全登录</strong>
+                    <span v-if="currentProfile.totpBound" class="tag-bound">已绑定验证器</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    :aria-checked="currentProfile.twoFactorEnabled"
+                    class="ios-switch"
+                    :class="{ on: currentProfile.twoFactorEnabled }"
+                    @click="handleToggleTwoFactor"
+                  >
+                    <span class="ios-knob"></span>
+                  </button>
+                </div>
+
+                <p class="sec-login-desc">
+                  开启安全登录后，登录时必须进行验证，验证方式为：输入绑定企业邮箱收到的动态验证码或用手机身份验证器 App 动态码
+                </p>
+
+                <div class="sec-login-subbar">
+                  <label class="inline-channel-pick">
+                    <span>验证方式：</span>
+                    <select
+                      v-model="currentProfile.twoFactorChannel"
+                      class="mini-select"
+                      aria-label="二次验证方式"
+                      @change="onTwoFactorChannelChange"
+                    >
+                      <option value="email">企业主邮箱动态验证码</option>
+                      <option value="authenticator">TOTP 手机身份验证器</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    class="sub-inline-link"
+                    @click="showTotpBindModal = true"
+                  >
+                    <QrCode :size="12" />
+                    {{ currentProfile.totpBound ? '重新绑定验证器密钥' : '绑定手机身份验证器' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="sub-inline-link tabular-nums"
+                    @click="activeSubTab = 'email_settings'"
+                  >
+                    <Laptop :size="12" />
+                    在线登录设备（{{ currentProfile.sessions.length }} 台）
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 右侧对外信息栏（严格参照截图右侧「☷ 对外信息 ✎」） -->
+          <aside class="public-right-col">
+            <div class="sec-bar">
+              <div class="sec-bar-title">
+                <List :size="16" class="sec-icon" />
+                <h3>对外信息</h3>
+                <button
+                  type="button"
+                  class="icon-edit-pen"
+                  title="编辑对外信息与外贸社媒链接"
+                  aria-label="编辑对外信息"
+                  @click="openPublicInfoModal"
+                >
+                  <Edit3 :size="14" />
+                </button>
+              </div>
+              <button
+                type="button"
+                class="copy-mini-btn"
+                title="复制对外双语业务名片"
+                @click="copyBusinessCard"
+              >
+                <Copy :size="12" />
+                复制名片
+              </button>
+            </div>
+
+            <div class="pub-kv-list">
+              <div class="pub-kv-row">
+                <span class="pub-label">邮箱</span>
+                <span class="pub-val" :class="{ empty: !currentProfile.publicEmail }">
+                  {{ currentProfile.publicEmail || '暂无邮箱' }}
+                </span>
+              </div>
+
+              <div class="pub-kv-row">
+                <span class="pub-label">电话</span>
+                <span class="pub-val tabular-nums" :class="{ empty: !currentProfile.officePhone }">
+                  {{ currentProfile.officePhone || '暂无电话' }}
+                </span>
+              </div>
+
+              <div class="pub-kv-row">
+                <span class="pub-label">传真</span>
+                <span class="pub-val tabular-nums" :class="{ empty: !currentProfile.faxNumber }">
+                  {{ currentProfile.faxNumber || '暂无传真' }}
+                </span>
+              </div>
+
+              <div class="pub-kv-row">
+                <span class="pub-label">社媒链接</span>
+                <div v-if="hasSocialLinks" class="pub-social-stack">
+                  <a
+                    v-if="whatsappQuickUrl"
+                    :href="whatsappQuickUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="pub-social-link tabular-nums"
+                  >
+                    WhatsApp: {{ currentProfile.socialLinks.whatsapp }}
+                  </a>
+                  <span v-else-if="currentProfile.socialLinks.whatsapp" class="pub-val">
+                    WhatsApp: {{ currentProfile.socialLinks.whatsapp }}
+                  </span>
+                  <a
+                    v-if="currentProfile.socialLinks.linkedin"
+                    :href="currentProfile.socialLinks.linkedin"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="pub-social-link"
+                  >
+                    LinkedIn 主页 <ExternalLink :size="11" />
+                  </a>
+                  <span v-if="currentProfile.socialLinks.telegram" class="pub-val">
+                    Telegram: {{ currentProfile.socialLinks.telegram }}
+                  </span>
+                  <span v-if="currentProfile.socialLinks.skype" class="pub-val">
+                    Skype: {{ currentProfile.socialLinks.skype }}
+                  </span>
+                </div>
+                <span v-else class="pub-val empty">暂无社媒链接</span>
+              </div>
+
+              <div class="pub-kv-row">
+                <span class="pub-label">联系地址</span>
+                <span class="pub-val" :class="{ empty: !currentProfile.officeLocation }">
+                  {{ currentProfile.officeLocation || '暂无联系地址' }}
+                </span>
+              </div>
+
+              <div class="pub-kv-row">
+                <span class="pub-label">其他信息</span>
+                <span class="pub-val" :class="{ empty: !formattedOtherInfo }">
+                  {{ formattedOtherInfo || '暂无其他信息' }}
+                </span>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <!-- ==================== 子分类 2：消息通知设置 ==================== -->
+        <section v-else-if="activeSubTab === 'notification_prefs'" class="subpage-sheet">
+          <div class="subpage-head">
+            <div>
+              <h3>
+                <Bell :size="17" />
+                消息通知设置
+              </h3>
+              <p>配置 01 工作台日程提醒、客户实质回信、30 天会员到期及平台审核状态变更提醒开关。</p>
+            </div>
+            <button type="button" class="crm-btn crm-btn-primary" @click="saveNotificationSettings">
+              <Save :size="14" />
+              保存通知设置
+            </button>
+          </div>
+
+          <div class="notify-rows">
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>工作台待办日程到期提醒</strong>
+                <span class="s-muted-note">提前提醒时长：</span>
+                <select
+                  v-model.number="currentProfile.notificationPrefs.taskAdvanceMinutes"
+                  class="mini-select tabular-nums"
+                >
+                  <option :value="15">提前 15 分钟</option>
+                  <option :value="30">提前 30 分钟</option>
+                  <option :value="60">提前 60 分钟</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="currentProfile.notificationPrefs.taskDueRemind"
+                class="ios-switch"
+                :class="{ on: currentProfile.notificationPrefs.taskDueRemind }"
+                @click="currentProfile.notificationPrefs.taskDueRemind = !currentProfile.notificationPrefs.taskDueRemind"
+              >
+                <span class="ios-knob"></span>
+              </button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>客户实质回信与有效询盘即时提醒</strong>
+                <span class="s-muted-note">当海外买家回复邮件或发起 Direct Chat 时推送通知</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="currentProfile.notificationPrefs.customerEffectiveReply"
+                class="ios-switch"
+                :class="{ on: currentProfile.notificationPrefs.customerEffectiveReply }"
+                @click="currentProfile.notificationPrefs.customerEffectiveReply = !currentProfile.notificationPrefs.customerEffectiveReply"
+              >
+                <span class="ios-knob"></span>
+              </button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>名下付费会员 30 天到期续签预警</strong>
+                <span class="s-muted-note">提前 30 天标记待续费客户并同步至工作台提醒</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="currentProfile.notificationPrefs.membershipExpire30d"
+                class="ios-switch"
+                :class="{ on: currentProfile.notificationPrefs.membershipExpire30d }"
+                @click="currentProfile.notificationPrefs.membershipExpire30d = !currentProfile.notificationPrefs.membershipExpire30d"
+              >
+                <span class="ios-knob"></span>
+              </button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>企业认证补件重交与店铺审核结果通知</strong>
+                <span class="s-muted-note">当现有平台后台推送审核通过或驳回缺项时即时提醒</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="currentProfile.notificationPrefs.platformAuditStatusChange"
+                class="ios-switch"
+                :class="{ on: currentProfile.notificationPrefs.platformAuditStatusChange }"
+                @click="currentProfile.notificationPrefs.platformAuditStatusChange = !currentProfile.notificationPrefs.platformAuditStatusChange"
+              >
+                <span class="ios-knob"></span>
+              </button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>线索 / 客户超期未联系移除前预警</strong>
+                <span class="s-muted-note">在触发公海或总线索库回收阈值前发送保护提醒</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="currentProfile.notificationPrefs.recycleWarningNotice"
+                class="ios-switch"
+                :class="{ on: currentProfile.notificationPrefs.recycleWarningNotice }"
+                @click="currentProfile.notificationPrefs.recycleWarningNotice = !currentProfile.notificationPrefs.recycleWarningNotice"
+              >
+                <span class="ios-knob"></span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 子分类 3：语言/时区设置 ==================== -->
+        <section v-else-if="activeSubTab === 'locale_timezone'" class="subpage-sheet">
+          <div class="subpage-head">
+            <div>
+              <h3>
+                <Globe :size="17" />
+                语言 / 时区设置
+              </h3>
+              <p>适配跨国再生金属与塑料外贸沟通场景，设置个人工作时区与目标市场客户参考时区。</p>
+            </div>
+            <button type="button" class="crm-btn crm-btn-primary" @click="saveLocaleSettings">
+              <Save :size="14" />
+              保存语言与时区
+            </button>
+          </div>
+
+          <div class="form-grid-2">
+            <label class="field-item">
+              <span>界面显示语言</span>
+              <select v-model="currentProfile.localePrefs.uiLanguage" class="crm-select">
+                <option value="zh-CN">简体中文 (Simplified Chinese)</option>
+                <option value="en-US">English (International)</option>
+              </select>
+            </label>
+
+            <label class="field-item">
+              <span>日期展示格式</span>
+              <select v-model="currentProfile.localePrefs.dateFormat" class="crm-select tabular-nums">
+                <option value="YYYY-MM-DD">YYYY-MM-DD（2026-12-25）</option>
+                <option value="DD/MM/YYYY">DD/MM/YYYY（25/12/2026 · 欧洲常用）</option>
+                <option value="MM/DD/YYYY">MM/DD/YYYY（12/25/2026 · 北美常用）</option>
+              </select>
+            </label>
+
+            <label class="field-item">
+              <span>个人所在本地时区</span>
+              <select v-model="currentProfile.localePrefs.localTimezone" class="crm-select">
+                <option value="UTC+08:00 中国标准时间 (北京 / 宁波)">UTC+08:00 中国标准时间 (北京 / 宁波)</option>
+                <option value="UTC+08:00 新加坡 / 吉隆坡时间">UTC+08:00 新加坡 / 吉隆坡时间</option>
+                <option value="UTC+09:00 东京 / 首尔时间">UTC+09:00 东京 / 首尔时间</option>
+              </select>
+            </label>
+
+            <label class="field-item">
+              <span>常驻海外客户参考时区（排程辅助显示）</span>
+              <select v-model="currentProfile.localePrefs.customerRefTimezone" class="crm-select">
+                <option value="UTC-05:00 北美东部时间 (纽约 / 休斯顿)">UTC-05:00 北美东部时间 (纽约 / 休斯顿)</option>
+                <option value="UTC-08:00 北美太平洋时间 (洛杉矶)">UTC-08:00 北美太平洋时间 (洛杉矶)</option>
+                <option value="UTC+01:00 欧洲中部时间 (汉堡 / 鹿特丹)">UTC+01:00 欧洲中部时间 (汉堡 / 鹿特丹)</option>
+                <option value="UTC+04:00 海湾标准时间 (迪拜)">UTC+04:00 海湾标准时间 (迪拜)</option>
+                <option value="UTC+07:00 东南亚时间 (曼谷 / 胡志明)">UTC+07:00 东南亚时间 (曼谷 / 胡志明)</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <!-- ==================== 子分类 4：邮箱设置 & 在线登录设备管理 ==================== -->
+        <div v-else class="subpage-sheet email-session-stack">
+          <div>
+            <div class="subpage-head">
+              <div>
+                <h3>
+                  <Mail :size="17" />
+                  企业主邮箱与外贸备用邮箱设置
+                </h3>
+                <p>主登录邮箱改绑须先验当前密码；验证码严格绑定目标邮箱地址且 5 分钟内有效，严禁主备邮箱重复。</p>
+              </div>
+              <button
+                type="button"
+                class="crm-btn crm-btn-primary crm-btn-sm"
+                @click="showAddSecondaryForm = !showAddSecondaryForm"
+              >
+                <Plus :size="14" />
+                绑定新备用邮箱
+              </button>
+            </div>
+
+            <div class="email-bind-item is-primary">
+              <div class="ebi-main">
+                <div class="ebi-top">
+                  <strong>{{ currentAccount.email }}</strong>
+                  <span class="crm-badge crm-badge-brand">主登录邮箱</span>
+                  <span class="crm-badge crm-badge-success">
+                    <CheckCircle2 :size="12" />
+                    已验证绑定
+                  </span>
+                </div>
+                <span class="ebi-sub">平台唯一邮箱登录凭证，改绑后登录页即刻同步按新邮箱核验。</span>
+              </div>
+              <button
+                type="button"
+                class="crm-btn crm-btn-outline crm-btn-sm"
+                @click="openPrimaryEmailModal"
+              >
+                更换主邮箱
+              </button>
+            </div>
+
+            <!-- 新增绑定备用邮箱内联表单 -->
+            <div v-if="showAddSecondaryForm" class="inline-verify-box" style="margin-top: 12px">
+              <h5>新增外贸业务 / 备用通知邮箱绑定（5 分钟内且仅对目标邮箱有效）</h5>
+              <div class="verify-inline-grid">
+                <input
+                  v-model="secEmailForm.email"
+                  type="email"
+                  class="crm-input"
+                  placeholder="输入要绑定的备用邮箱地址"
+                />
+                <select v-model="secEmailForm.label" class="crm-select">
+                  <option value="外贸业务发信邮箱">外贸业务发信邮箱</option>
+                  <option value="海外展会回执邮箱">海外展会回执邮箱</option>
+                  <option value="安全通知备用邮箱">安全通知备用邮箱</option>
+                </select>
+                <button type="button" class="crm-btn crm-btn-soft" @click="sendSecondaryVerifyCode">
+                  获取验证码
+                </button>
+                <input
+                  v-model="secEmailForm.inputCode"
+                  maxlength="6"
+                  class="crm-input tabular-nums"
+                  placeholder="6 位验证码"
+                />
+                <button type="button" class="crm-btn crm-btn-primary" @click="confirmBindSecondaryEmail">
+                  验证并绑定
+                </button>
+              </div>
+              <p v-if="secVerifyTicket" class="sim-code-tip tabular-nums">
+                测试环境模拟发往 <span>{{ secVerifyTicket.targetEmail }}</span> 的验证码：<strong>{{ secVerifyTicket.code }}</strong>
+              </p>
+            </div>
+
+            <div class="sec-email-list" style="margin-top: 12px">
+              <div
+                v-for="item in currentProfile.secondaryEmails"
+                :key="item.id"
+                class="email-bind-item"
+              >
+                <div class="ebi-main">
+                  <div class="ebi-top">
+                    <strong>{{ item.email }}</strong>
+                    <span class="crm-badge crm-badge-info">{{ item.label }}</span>
+                    <span class="crm-badge crm-badge-success">
+                      <CheckCircle2 :size="12" />
+                      已验证
+                    </span>
+                  </div>
+                  <span class="ebi-sub tabular-nums">绑定时间：{{ item.boundAt }}</span>
+                </div>
+                <button
+                  type="button"
+                  class="crm-btn crm-btn-danger crm-btn-sm"
+                  @click="unbindSecondaryEmail(item.id, item.email)"
+                >
+                  <Trash2 :size="13" />
+                  解绑
+                </button>
+              </div>
+
+              <div v-if="!currentProfile.secondaryEmails.length" class="empty-hint">
+                暂未绑定备用邮箱，可点击右上角【绑定新备用邮箱】添加外贸业务邮箱。
+              </div>
+            </div>
+          </div>
+
+          <hr class="clean-divider" />
+
+          <!-- 在线登录设备与会话管理 -->
+          <div>
+            <div class="subpage-head">
+              <div>
+                <h3>
+                  <Laptop :size="17" />
+                  登录设备与活跃会话管理（{{ currentProfile.sessions.length }}）
+                </h3>
+                <p>仅展示真实登录签发的活跃会话终端；退出登录、改密或账号停用时均会自动清理对应会话。</p>
+              </div>
+              <button
+                type="button"
+                class="crm-btn crm-btn-outline crm-btn-sm"
+                :disabled="currentProfile.sessions.filter((s) => !s.isCurrent).length === 0"
+                @click="revokeAllOtherSessions"
+              >
+                <LogOut :size="14" />
+                一键下线其他全部设备
+              </button>
+            </div>
+
+            <div v-if="currentProfile.sessions.length" class="session-list">
+              <div
+                v-for="sess in currentProfile.sessions"
+                :key="sess.id"
+                class="session-row"
+                :class="{ current: sess.isCurrent }"
+              >
+                <div class="sess-icon">
+                  <Smartphone v-if="/iPhone|iOS|Android|移动/i.test(sess.deviceLabel)" :size="18" />
+                  <Laptop v-else :size="18" />
+                </div>
+                <div class="sess-info">
+                  <div class="sess-title-line">
+                    <strong>{{ sess.deviceLabel }}</strong>
+                    <span v-if="sess.isCurrent" class="crm-badge crm-badge-success">当前终端</span>
+                    <span class="crm-badge crm-badge-neutral">{{ sess.loginMethod }}</span>
+                  </div>
+                  <div class="sess-meta tabular-nums">
+                    <span>IP：{{ sess.ipAddress }}</span>
+                    <span>· 登录时间：{{ sess.loginAt }}</span>
+                    <span>· 最近活跃：{{ sess.lastActiveAt }}</span>
+                  </div>
+                </div>
+                <div class="sess-act">
+                  <button
+                    v-if="!sess.isCurrent"
+                    type="button"
+                    class="crm-btn crm-btn-danger crm-btn-sm"
+                    @click="revokeDeviceSession(sess.id, sess.deviceLabel)"
+                  >
+                    强制下线
+                  </button>
+                  <span v-else class="current-tag-hint">本机已认证在线</span>
+                </div>
+              </div>
+            </div>
+            <div v-else class="empty-hint">
+              当前账号尚未建立正式登录会话（处于测试沙盒浏览态）；通过【平台登录页】登录后将在此记录实时在线终端。
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
-    <template v-else>
-      <!-- 身份隔离提醒：当已登录身份与顶栏沙盒切换视角不一致时明确告知 -->
-      <div v-if="isSandboxPerspectiveDesynced" class="identity-lock-banner">
-        <Info :size="16" />
-        <span>
-          身份隔离保护生效中：当前已登录身份为 <strong>{{ currentAccount.name }}（{{ currentAccount.staffCode }}）</strong>。即使顶栏切换了测试视角，个人隐私、邮箱与密码设置也仅操作已登录本人，防止越权修改他人账号。
-        </span>
-      </div>
-
-      <!-- 顶部：个人名片与头像定制卡片 -->
-      <section class="crm-card profile-hero-card">
-        <div class="hero-main">
-          <!-- 头像区 -->
-          <div class="avatar-editor-block">
-            <div class="avatar-preview-ring" :style="currentAvatarStyle">
-              <img
-                v-if="currentProfile.avatarDataUrl"
-                :src="currentProfile.avatarDataUrl"
-                :alt="currentAccount.name"
-                class="avatar-img"
-              />
-              <span v-else class="avatar-monogram">
-                {{ getAccountAvatarDisplay(currentAccount.id).avatarText }}
-              </span>
-              <button
-                type="button"
-                class="avatar-cam-btn"
-                title="上传自定义图片头像"
-                @click="triggerAvatarUpload"
-              >
-                <Camera :size="13" />
-              </button>
+    <!-- ==================== 弹窗 1：编辑账号基础信息与头像样式 ==================== -->
+    <div v-if="showBasicEditModal && currentAccount && currentProfile" class="p-modal-mask" @click.self="showBasicEditModal = false">
+      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="编辑账号信息">
+        <div class="p-modal-head">
+          <h4>编辑账号基础信息与头像</h4>
+          <button type="button" class="icon-close-btn" @click="showBasicEditModal = false">
+            <X :size="15" />
+          </button>
+        </div>
+        <div class="p-modal-body">
+          <div class="avatar-edit-line">
+            <div class="avatar-circle" :style="currentAvatarStyle">
+              <img v-if="currentProfile.avatarDataUrl" :src="currentProfile.avatarDataUrl" :alt="currentAccount.name" class="avatar-photo" />
+              <span v-else class="avatar-monogram">{{ getAccountAvatarDisplay(currentAccount.id).avatarText }}</span>
             </div>
-            <input
-              ref="fileInputRef"
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              class="sr-hidden-file"
-              @change="handleAvatarFileChange"
-            />
-          </div>
-
-          <!-- 个人核心身份与头像配色工具条 -->
-          <div class="hero-info">
-            <div class="hero-title-row">
-              <h3>{{ currentAccount.name }}</h3>
-              <span v-if="currentProfile.englishName" class="en-name">
-                {{ currentProfile.englishName }}
-              </span>
-              <span class="code-pill tabular-nums">{{ currentAccount.staffCode }}</span>
-              <span class="crm-badge crm-badge-brand">{{ currentAccount.department }}</span>
-              <span class="crm-badge crm-badge-info">{{ currentAccount.roleLabel }}</span>
-            </div>
-
-            <p class="hero-sub">
-              主登录邮箱：<strong>{{ currentAccount.email }}</strong> · 手机：<span class="tabular-nums">{{ currentAccount.phone }}</span>
-              <span v-if="currentProfile.officePhone" class="tabular-nums"> · 座机：{{ currentProfile.officePhone }}</span>
-            </p>
-
-            <!-- 头像快捷编辑条 -->
-            <div class="avatar-controls-row">
-              <button
-                type="button"
-                class="crm-btn crm-btn-outline crm-btn-sm"
-                @click="triggerAvatarUpload"
-              >
-                <Camera :size="13" />
-                上传图片头像
-              </button>
-
-              <button
-                v-if="currentProfile.avatarDataUrl"
-                type="button"
-                class="crm-btn crm-btn-outline crm-btn-sm"
-                @click="clearUploadedAvatar"
-              >
-                <RotateCcw :size="13" />
-                恢复文字头像
-              </button>
-
-              <div class="theme-dots" aria-label="预设头像配色">
+            <div class="avatar-edit-actions">
+              <div class="btn-pair">
+                <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="triggerAvatarUpload">
+                  <Camera :size="13" /> 上传图片头像
+                </button>
+                <button
+                  v-if="currentProfile.avatarDataUrl"
+                  type="button"
+                  class="crm-btn crm-btn-outline crm-btn-sm"
+                  @click="clearUploadedAvatar"
+                >
+                  <RotateCcw :size="13" /> 恢复文字头像
+                </button>
+              </div>
+              <div class="theme-dots">
                 <button
                   v-for="th in avatarThemes"
                   :key="th.key"
                   type="button"
                   class="theme-dot-btn"
-                  :class="{
-                    active: !currentProfile.avatarDataUrl && currentProfile.avatarTheme === th.key,
-                  }"
+                  :class="{ active: !currentProfile.avatarDataUrl && currentProfile.avatarTheme === th.key }"
                   :style="{ backgroundColor: th.bg, borderColor: th.fg, color: th.fg }"
                   :title="`切换${th.label}头像配色`"
                   @click="selectAvatarTheme(th.key)"
@@ -849,232 +1681,42 @@ function revokeAllOtherSessions() {
                   {{ th.label.slice(0, 1) }}
                 </button>
               </div>
-
-              <div class="monogram-edit">
-                <input
-                  v-model="customAvatarText"
-                  maxlength="2"
-                  class="crm-input mono-mini-input"
-                  placeholder="简称"
-                  aria-label="文字头像简称"
-                />
-                <button
-                  type="button"
-                  class="crm-btn crm-btn-soft crm-btn-sm"
-                  @click="saveAvatarText"
-                >
-                  应用简称
-                </button>
-              </div>
             </div>
           </div>
-        </div>
 
-        <div class="hero-cta">
-          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="copyBusinessCard">
-            <Copy :size="14" />
-            复制对外名片
-          </button>
-          <button
-            v-if="!props.inModal"
-            type="button"
-            class="crm-btn crm-btn-soft crm-btn-sm"
-            @click="emit('switch-to-login')"
-          >
-            <KeyRound :size="14" />
-            前往登录页验证
-          </button>
-        </div>
-      </section>
-
-      <!-- 临时密码改密提醒条 -->
-      <div v-if="currentProfile.mustChangePassword" class="must-change-banner">
-        <AlertTriangle :size="16" />
-        <span>管理员近期重置了您的临时密码（下次登录将强制要求改密），建议现在直接设置新的个人专属密码。</span>
-        <button
-          type="button"
-          class="crm-btn crm-btn-outline crm-btn-sm"
-          @click="activeSection = 'security_sessions'"
-        >
-          立即去修改
-        </button>
-      </div>
-
-      <!-- 4 大个人设置子分区导航 -->
-      <nav class="settings-sub-tabs crm-card" aria-label="个人账号设置分区">
-        <button
-          type="button"
-          class="stab-btn"
-          :class="{ active: activeSection === 'profile_contact' }"
-          @click="activeSection = 'profile_contact'"
-        >
-          <Phone :size="15" />
-          <span>联系方式与名片</span>
-        </button>
-        <button
-          type="button"
-          class="stab-btn"
-          :class="{ active: activeSection === 'email_binding' }"
-          @click="activeSection = 'email_binding'"
-        >
-          <Mail :size="15" />
-          <span>邮箱绑定 ({{ 1 + currentProfile.secondaryEmails.length }})</span>
-        </button>
-        <button
-          type="button"
-          class="stab-btn"
-          :class="{ active: activeSection === 'social_links' }"
-          @click="activeSection = 'social_links'"
-        >
-          <Globe :size="15" />
-          <span>社媒与外贸通讯链接</span>
-        </button>
-        <button
-          type="button"
-          class="stab-btn"
-          :class="{ active: activeSection === 'security_sessions' }"
-          @click="activeSection = 'security_sessions'"
-        >
-          <ShieldCheck :size="15" />
-          <span>账号安全与登录会话</span>
-        </button>
-      </nav>
-
-      <!-- ==================== 分区 1：联系方式与对外名片 ==================== -->
-      <section v-if="activeSection === 'profile_contact'" class="crm-card panel-card">
-        <div class="panel-head">
-          <div>
-            <h4>
-              <User :size="16" />
-              个人资料与联系方式
-            </h4>
-            <p>手机号经过格式校验后实时同步至员工账号目录；对外英文名与头衔用于生成海外客户沟通名片。</p>
-          </div>
-          <button type="button" class="crm-btn crm-btn-primary" @click="handleSaveContactProfile">
-            <Save :size="14" />
-            保存联系方式
-          </button>
-        </div>
-
-        <div class="form-grid-2">
           <label class="field-item">
-            <span>员工姓名 / 工号（系统归属锁定）</span>
-            <input
-              :value="`${currentAccount.name}（${currentAccount.staffCode} · ${currentAccount.department}）`"
-              disabled
-              class="crm-input is-readonly"
-            />
+            <span>文字头像简称（1~2 字符）</span>
+            <input v-model="basicEditForm.avatarText" maxlength="2" class="crm-input" aria-label="文字头像简称" />
           </label>
-          <label class="field-item">
-            <span>岗位角色</span>
-            <input :value="currentAccount.roleLabel" disabled class="crm-input is-readonly" />
-          </label>
-          <label class="field-item">
-            <span>对外英文名 (English Name)</span>
-            <input
-              v-model="contactForm.englishName"
-              class="crm-input"
-              placeholder="如：Allan Liu / Qianqian Chen"
-            />
-          </label>
-          <label class="field-item">
-            <span>对外英文头衔 (Title)</span>
-            <input
-              v-model="contactForm.jobTitleEn"
-              class="crm-input"
-              placeholder="如：Global Trade Specialist"
-            />
-          </label>
+
           <label class="field-item">
             <span>手机号码 *</span>
-            <input
-              v-model="contactForm.phone"
-              class="crm-input tabular-nums"
-              placeholder="如：138-0013-8001 或 +86 13800138001"
-            />
-          </label>
-          <label class="field-item">
-            <span>办公座机 / 分机号</span>
-            <input
-              v-model="contactForm.officePhone"
-              class="crm-input tabular-nums"
-              placeholder="如：0574-8790-8001"
-            />
-          </label>
-          <label class="field-item">
-            <span>备用联系电话 / 海外漫游号</span>
-            <input
-              v-model="contactForm.backupContact"
-              class="crm-input tabular-nums"
-              placeholder="选填，出差或展会期间备用号码"
-            />
-          </label>
-          <label class="field-item">
-            <span>常驻办公地点</span>
-            <input
-              v-model="contactForm.officeLocation"
-              class="crm-input"
-              placeholder="如：浙江宁波 · 正阳信息总部大厦"
-            />
-          </label>
-          <label class="field-item full-span">
-            <span>对外业务简介 / 主营负责再生品类说明</span>
-            <textarea
-              v-model="contactForm.bioNote"
-              rows="3"
-              class="crm-textarea"
-              placeholder="如：负责欧美无涂层亮铜、废铝及再生塑料大客户对接与会员服务..."
-            />
+            <input v-model="basicEditForm.phone" class="crm-input tabular-nums" placeholder="如：+86 138-0013-8001" />
           </label>
         </div>
-      </section>
+        <div class="p-modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showBasicEditModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="saveBasicAccountEdit">保存修改</button>
+        </div>
+      </div>
+    </div>
 
-      <!-- ==================== 分区 2：邮箱绑定管理 ==================== -->
-      <section v-else-if="activeSection === 'email_binding'" class="crm-card panel-card">
-        <div class="panel-head">
-          <div>
-            <h4>
-              <Mail :size="16" />
-              企业主邮箱与外贸备用邮箱绑定
-            </h4>
-            <p>改绑主邮箱须先核验当前登录密码；所有邮箱验证码严格绑定目标邮箱地址且 5 分钟内有效，严禁主备邮箱重复。</p>
-          </div>
-          <button
-            type="button"
-            class="crm-btn crm-btn-primary"
-            @click="showAddSecondaryForm = !showAddSecondaryForm"
-          >
-            <Plus :size="14" />
-            绑定新备用邮箱
+    <!-- ==================== 弹窗 2：更换主登录邮箱（验当前密码 + 目标邮箱 5 分钟验证码） ==================== -->
+    <div v-if="showPrimaryEmailModal && currentAccount" class="p-modal-mask" @click.self="showPrimaryEmailModal = false">
+      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="更换主登录邮箱">
+        <div class="p-modal-head">
+          <h4>更换主登录企业邮箱</h4>
+          <button type="button" class="icon-close-btn" @click="showPrimaryEmailModal = false">
+            <X :size="15" />
           </button>
         </div>
-
-        <!-- 主登录邮箱卡片 -->
-        <div class="email-bind-item is-primary">
-          <div class="ebi-main">
-            <div class="ebi-top">
-              <strong>{{ currentAccount.email }}</strong>
-              <span class="crm-badge crm-badge-brand">主登录邮箱</span>
-              <span class="crm-badge crm-badge-success">
-                <CheckCircle2 :size="12" />
-                已验证绑定
-              </span>
-            </div>
-            <span class="ebi-sub">作为平台唯一邮箱登录凭证，改绑后登录页将立即同步采用新邮箱核验。</span>
-          </div>
-          <button
-            type="button"
-            class="crm-btn crm-btn-outline crm-btn-sm"
-            @click="showChangePrimaryBox = !showChangePrimaryBox"
-          >
-            {{ showChangePrimaryBox ? '取消改绑' : '更换主邮箱' }}
-          </button>
-        </div>
-
-        <!-- 更换主登录邮箱内联验证区（须验当前密码 + 绑定目标邮箱验证码） -->
-        <div v-if="showChangePrimaryBox" class="inline-verify-box">
-          <h5>更换主登录企业邮箱（需验证当前密码 + 新邮箱 5 分钟内有效验证码）</h5>
-          <div class="verify-inline-grid">
+        <div class="p-modal-body">
+          <label class="field-item">
+            <span>当前主登录邮箱</span>
+            <input :value="currentAccount.email" disabled class="crm-input is-readonly" />
+          </label>
+          <label class="field-item">
+            <span>当前登录密码（核验本人身份） *</span>
             <input
               v-model="primaryCurrentPwd"
               type="password"
@@ -1082,484 +1724,415 @@ function revokeAllOtherSessions() {
               class="crm-input"
               placeholder="输入当前登录密码核验身份"
             />
-            <input
-              v-model="nextPrimaryEmail"
-              type="email"
-              class="crm-input"
-              placeholder="输入新的企业主邮箱地址"
-            />
-            <button type="button" class="crm-btn crm-btn-soft" @click="sendPrimaryVerifyCode">
-              发送验证码
-            </button>
+          </label>
+          <label class="field-item">
+            <span>新的企业主邮箱地址 *</span>
+            <div class="inline-send-row">
+              <input
+                v-model="nextPrimaryEmail"
+                type="email"
+                class="crm-input"
+                placeholder="输入新的企业主邮箱地址"
+              />
+              <button type="button" class="crm-btn crm-btn-soft" @click="sendPrimaryVerifyCode">
+                发送验证码
+              </button>
+            </div>
+          </label>
+          <label class="field-item">
+            <span>6 位邮箱验证码（5 分钟内且仅对该目标邮箱有效） *</span>
             <input
               v-model="primaryInputCode"
               maxlength="6"
               class="crm-input tabular-nums"
               placeholder="输入 6 位验证码"
             />
-            <button type="button" class="crm-btn crm-btn-primary" @click="confirmChangePrimaryEmail">
-              确认改绑主邮箱
-            </button>
-          </div>
+          </label>
           <p v-if="primaryVerifyTicket" class="sim-code-tip tabular-nums">
-            测试环境模拟发往 <span>{{ primaryVerifyTicket.targetEmail }}</span> 的验证码：<strong>{{ primaryVerifyTicket.code }}</strong>（仅对该邮箱且 5 分钟内有效）
+            测试环境模拟发往 <span>{{ primaryVerifyTicket.targetEmail }}</span> 的验证码：<strong>{{ primaryVerifyTicket.code }}</strong>
           </p>
         </div>
-
-        <!-- 新增绑定备用邮箱内联表单 -->
-        <div v-if="showAddSecondaryForm" class="inline-verify-box">
-          <h5>新增外贸业务 / 备用通知邮箱绑定（5 分钟内且仅对目标邮箱有效）</h5>
-          <div class="verify-inline-grid">
-            <input
-              v-model="secEmailForm.email"
-              type="email"
-              class="crm-input"
-              placeholder="输入要绑定的备用邮箱地址"
-            />
-            <select v-model="secEmailForm.label" class="crm-select">
-              <option value="外贸业务发信邮箱">外贸业务发信邮箱</option>
-              <option value="海外展会回执邮箱">海外展会回执邮箱</option>
-              <option value="安全通知备用邮箱">安全通知备用邮箱</option>
-            </select>
-            <button type="button" class="crm-btn crm-btn-soft" @click="sendSecondaryVerifyCode">
-              获取验证码
-            </button>
-            <input
-              v-model="secEmailForm.inputCode"
-              maxlength="6"
-              class="crm-input tabular-nums"
-              placeholder="6 位验证码"
-            />
-            <button type="button" class="crm-btn crm-btn-primary" @click="confirmBindSecondaryEmail">
-              验证并绑定
-            </button>
-          </div>
-          <p v-if="secVerifyTicket" class="sim-code-tip tabular-nums">
-            测试环境模拟发往 <span>{{ secVerifyTicket.targetEmail }}</span> 的验证码：<strong>{{ secVerifyTicket.code }}</strong>
-          </p>
+        <div class="p-modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showPrimaryEmailModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="confirmChangePrimaryEmail">确认改绑主邮箱</button>
         </div>
+      </div>
+    </div>
 
-        <!-- 已绑定备用邮箱列表 -->
-        <div class="sec-email-list">
-          <div
-            v-for="item in currentProfile.secondaryEmails"
-            :key="item.id"
-            class="email-bind-item"
-          >
-            <div class="ebi-main">
-              <div class="ebi-top">
-                <strong>{{ item.email }}</strong>
-                <span class="crm-badge crm-badge-info">{{ item.label }}</span>
-                <span class="crm-badge crm-badge-success">
-                  <CheckCircle2 :size="12" />
-                  已验证
-                </span>
-              </div>
-              <span class="ebi-sub tabular-nums">绑定时间：{{ item.boundAt }}</span>
-            </div>
-            <button
-              type="button"
-              class="crm-btn crm-btn-danger crm-btn-sm"
-              @click="unbindSecondaryEmail(item.id, item.email)"
-            >
-              <Trash2 :size="13" />
-              解绑
-            </button>
-          </div>
-
-          <div v-if="!currentProfile.secondaryEmails.length" class="empty-hint">
-            暂未绑定备用邮箱，可点击右上角【绑定新备用邮箱】添加外贸业务邮箱。
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== 分区 3：社媒链接与即时通讯 ==================== -->
-      <section v-else-if="activeSection === 'social_links'" class="crm-card panel-card">
-        <div class="panel-head">
-          <div>
-            <h4>
-              <Link2 :size="16" />
-              外贸社媒主页与即时通讯绑定
-            </h4>
-            <p>配置海外再生资源贸易常用的 WhatsApp、LinkedIn、微信、Telegram 与 Skype 联系链接，便于一键复制对外名片。</p>
-          </div>
-          <button type="button" class="crm-btn crm-btn-primary" @click="handleSaveSocialLinks">
-            <Save :size="14" />
-            保存社媒链接
+    <!-- ==================== 弹窗 3：编辑对外信息与社媒名片（对应右侧「对外信息 ✎」） ==================== -->
+    <div v-if="showPublicInfoModal" class="p-modal-mask" @click.self="showPublicInfoModal = false">
+      <div class="p-modal-card p-modal-wide crm-card" role="dialog" aria-modal="true" aria-label="编辑对外信息">
+        <div class="p-modal-head">
+          <h4>编辑对外信息与外贸社媒链接</h4>
+          <button type="button" class="icon-close-btn" @click="showPublicInfoModal = false">
+            <X :size="15" />
           </button>
         </div>
-
-        <div class="form-grid-2">
-          <div class="field-item">
-            <div class="field-label-between">
-              <span>WhatsApp 号码或直连链接</span>
-              <a
-                v-if="whatsappQuickUrl"
-                :href="whatsappQuickUrl"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="preview-ext-link"
-              >
-                测试直连 <ExternalLink :size="11" />
-              </a>
-            </div>
-            <input
-              v-model="socialForm.whatsapp"
-              class="crm-input tabular-nums"
-              placeholder="如：+86 138 0013 8001 或 https://wa.me/8613800138001"
-            />
-          </div>
-
-          <div class="field-item">
-            <div class="field-label-between">
-              <span>LinkedIn 领英个人主页 URL</span>
-              <a
-                v-if="/^https?:\/\//i.test(socialForm.linkedin.trim())"
-                :href="socialForm.linkedin.trim()"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="preview-ext-link"
-              >
-                打开主页 <ExternalLink :size="11" />
-              </a>
-            </div>
-            <input
-              v-model="socialForm.linkedin"
-              class="crm-input"
-              placeholder="https://www.linkedin.com/in/your-profile"
-            />
-          </div>
-
+        <div class="p-modal-body form-grid-2">
           <label class="field-item">
-            <span>WeChat 微信号（外贸客户常用）</span>
-            <input
-              v-model="socialForm.wechat"
-              class="crm-input"
-              placeholder="如：Sunshine_Trade01"
-            />
+            <span>对外展示邮箱</span>
+            <input v-model="publicForm.publicEmail" type="email" class="crm-input" placeholder="如：name@sunshinescrap.com" />
           </label>
-
           <label class="field-item">
-            <span>Telegram 账号 / 链接（中东欧亚买家常用）</span>
-            <input
-              v-model="socialForm.telegram"
-              class="crm-input"
-              placeholder="如：@sunshine_scrap 或 https://t.me/..."
-            />
+            <span>对外办公电话 / 直线</span>
+            <input v-model="publicForm.officePhone" class="crm-input tabular-nums" placeholder="如：0574-8790-8001" />
           </label>
-
+          <label class="field-item">
+            <span>传真号码 (Fax)</span>
+            <input v-model="publicForm.faxNumber" class="crm-input tabular-nums" placeholder="选填，如：0574-8790-8009" />
+          </label>
+          <label class="field-item">
+            <span>WhatsApp 号码 / 直连链接</span>
+            <input v-model="publicForm.whatsapp" class="crm-input tabular-nums" placeholder="如：+86 138 0013 8001" />
+          </label>
+          <label class="field-item">
+            <span>LinkedIn 个人主页 URL</span>
+            <input v-model="publicForm.linkedin" class="crm-input" placeholder="https://www.linkedin.com/in/..." />
+          </label>
+          <label class="field-item">
+            <span>Telegram / Skype 商务号</span>
+            <input v-model="publicForm.telegram" class="crm-input" placeholder="如：@sunshine_scrap" />
+          </label>
+          <label class="field-item">
+            <span>对外英文名 (English Name)</span>
+            <input v-model="publicForm.englishName" class="crm-input" placeholder="如：Allan Liu" />
+          </label>
+          <label class="field-item">
+            <span>对外英文头衔 (Title)</span>
+            <input v-model="publicForm.jobTitleEn" class="crm-input" placeholder="如：General Manager" />
+          </label>
           <label class="field-item full-span">
-            <span>Skype 商务账号 / 其他外贸主页链接</span>
-            <input
-              v-model="socialForm.skype"
-              class="crm-input"
-              placeholder="如：live:name_sunshine"
-            />
+            <span>联系地址</span>
+            <input v-model="publicForm.officeLocation" class="crm-input" placeholder="如：浙江宁波 · 正阳信息总部大厦" />
+          </label>
+          <label class="field-item full-span">
+            <span>其他信息（负责再生品类 / 业务简介）</span>
+            <textarea v-model="publicForm.bioNote" rows="2" class="crm-textarea" placeholder="如：负责欧美再生铜铝与再生塑料大客户合作..." />
           </label>
         </div>
-
-        <div class="social-card-preview">
-          <MessageSquare :size="15" />
-          <span>
-            名片社媒摘要：
-            <strong>WhatsApp:</strong> {{ socialForm.whatsapp || '未填写' }} ·
-            <strong>LinkedIn:</strong> {{ socialForm.linkedin || '未填写' }} ·
-            <strong>WeChat:</strong> {{ socialForm.wechat || '未填写' }}
-          </span>
+        <div class="p-modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showPublicInfoModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="savePublicInfoModal">保存对外信息</button>
         </div>
-      </section>
+      </div>
+    </div>
 
-      <!-- ==================== 分区 4：账号安全与登录会话管理 ==================== -->
-      <div v-else class="security-stack">
-        <!-- 修改登录密码 -->
-        <section class="crm-card panel-card">
-          <div class="panel-head">
-            <div>
-              <h4>
-                <Lock :size="16" />
-                修改登录密码
-              </h4>
-              <p class="tabular-nums">
-                上次密码更新时间：{{ currentProfile.passwordUpdatedAt }} · 修改成功后将自动强制下线其他全部登录设备。
-              </p>
+    <!-- ==================== 弹窗 4：修改登录密码 ==================== -->
+    <div v-if="showPwdModal && currentProfile" class="p-modal-mask" @click.self="showPwdModal = false">
+      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="修改登录密码">
+        <div class="p-modal-head">
+          <h4>修改登录密码</h4>
+          <button type="button" class="icon-close-btn" @click="showPwdModal = false">
+            <X :size="15" />
+          </button>
+        </div>
+        <div class="p-modal-body">
+          <label class="field-item">
+            <span>当前登录密码 *</span>
+            <input
+              v-model="pwdForm.oldPassword"
+              type="password"
+              autocomplete="current-password"
+              class="crm-input"
+              placeholder="输入当前正在使用的密码"
+            />
+          </label>
+          <label class="field-item">
+            <div class="field-label-between">
+              <span>新登录密码（至少 6 位） *</span>
+              <span v-if="pwdForm.newPassword" class="crm-badge" :class="`crm-badge-${pwdStrength.tone}`">
+                {{ pwdStrength.label }}
+              </span>
             </div>
-            <button type="button" class="crm-btn crm-btn-primary" @click="handleChangePassword">
-              <KeyRound :size="14" />
-              确认修改密码
-            </button>
-          </div>
+            <input
+              v-model="pwdForm.newPassword"
+              type="password"
+              autocomplete="new-password"
+              class="crm-input"
+              placeholder="建议包含大小写字母、数字与符号"
+            />
+          </label>
+          <label class="field-item">
+            <span>确认新登录密码 *</span>
+            <input
+              v-model="pwdForm.confirmPassword"
+              type="password"
+              autocomplete="new-password"
+              class="crm-input"
+              placeholder="再次输入新密码"
+            />
+          </label>
+          <p class="modal-sub-note">修改成功后，系统将自动强制下线除本机外的其他全部登录设备。</p>
+        </div>
+        <div class="p-modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showPwdModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="handleChangePassword">确认修改密码</button>
+        </div>
+      </div>
+    </div>
 
-          <div class="form-grid-3">
-            <label class="field-item">
-              <span>当前登录密码 *</span>
-              <input
-                v-model="pwdForm.oldPassword"
-                type="password"
-                autocomplete="current-password"
-                class="crm-input"
-                placeholder="输入当前正在使用的密码"
-              />
-            </label>
-            <label class="field-item">
-              <div class="field-label-between">
-                <span>新登录密码（至少 6 位） *</span>
-                <span
-                  v-if="pwdForm.newPassword"
-                  class="crm-badge"
-                  :class="`crm-badge-${pwdStrength.tone}`"
-                >
-                  {{ pwdStrength.label }}
-                </span>
-              </div>
-              <input
-                v-model="pwdForm.newPassword"
-                type="password"
-                autocomplete="new-password"
-                class="crm-input"
-                placeholder="建议包含大小写字母、数字与符号"
-              />
-            </label>
-            <label class="field-item">
-              <span>确认新登录密码 *</span>
-              <input
-                v-model="pwdForm.confirmPassword"
-                type="password"
-                autocomplete="new-password"
-                class="crm-input"
-                placeholder="再次输入新密码"
-              />
-            </label>
-          </div>
-        </section>
+    <!-- ==================== 弹窗 5：SUNSHINE 国际站后台账号绑定 ==================== -->
+    <div v-if="showPlatformBindModal" class="p-modal-mask" @click.self="showPlatformBindModal = false">
+      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="绑定国际站账号">
+        <div class="p-modal-head">
+          <h4>绑定 SUNSHINE 国际站后台运营账号</h4>
+          <button type="button" class="icon-close-btn" @click="showPlatformBindModal = false">
+            <X :size="15" />
+          </button>
+        </div>
+        <div class="p-modal-body">
+          <label class="field-item">
+            <span>国际站后台账号 / 运营工号（清空保存即可解绑）</span>
+            <input v-model="platformAccInput" class="crm-input" placeholder="如：SUNSHINE-OP-001" />
+          </label>
+        </div>
+        <div class="p-modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showPlatformBindModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="savePlatformAccountBind">保存绑定</button>
+        </div>
+      </div>
+    </div>
 
-        <!-- 双因素安全验证 (2FA) + TOTP 扫码密钥绑定 -->
-        <section class="crm-card panel-card">
-          <div class="twofa-row">
-            <div class="twofa-left">
-              <h4>
-                <ShieldCheck :size="16" />
-                登录双因素验证（2FA 安全保护）
-                <span
-                  class="crm-badge"
-                  :class="currentProfile.twoFactorEnabled ? 'crm-badge-success' : 'crm-badge-neutral'"
-                >
-                  {{ currentProfile.twoFactorEnabled ? '已开启保护' : '未开启' }}
-                </span>
-                <span
-                  v-if="currentProfile.totpBound"
-                  class="crm-badge crm-badge-teal"
-                >
-                  已绑定验证器
-                </span>
-              </h4>
-              <p>开启后，每次在【平台登录页】输入密码通过后，均须进入第二步完成 6 位动态验证码核验方可签发会话。</p>
-            </div>
-            <div class="twofa-right">
-              <select
-                v-model="currentProfile.twoFactorChannel"
-                class="crm-select"
-                aria-label="二次验证方式"
-                @change="onTwoFactorChannelChange"
-              >
-                <option value="email">企业主邮箱动态验证码</option>
-                <option value="authenticator">TOTP 手机身份验证器</option>
-              </select>
-              <button
-                v-if="currentProfile.twoFactorChannel === 'authenticator'"
-                type="button"
-                class="crm-btn crm-btn-outline crm-btn-sm"
-                @click="showTotpBindBox = !showTotpBindBox"
-              >
-                <QrCode :size="14" />
-                {{ currentProfile.totpBound ? '重新绑定密钥' : '绑定验证器' }}
-              </button>
-              <button
-                type="button"
-                class="crm-btn"
-                :class="currentProfile.twoFactorEnabled ? 'crm-btn-outline' : 'crm-btn-teal'"
-                @click="handleToggleTwoFactor"
-              >
-                {{ currentProfile.twoFactorEnabled ? '关闭二次验证' : '开启二次验证' }}
-              </button>
-            </div>
-          </div>
+    <!-- ==================== 弹窗 6：微信账号绑定 ==================== -->
+    <div v-if="showWechatBindModal" class="p-modal-mask" @click.self="showWechatBindModal = false">
+      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="绑定微信账号">
+        <div class="p-modal-head">
+          <h4>绑定个人商务微信</h4>
+          <button type="button" class="icon-close-btn" @click="showWechatBindModal = false">
+            <X :size="15" />
+          </button>
+        </div>
+        <div class="p-modal-body">
+          <label class="field-item">
+            <span>微信号（清空保存即可解除绑定）</span>
+            <input v-model="wechatInput" class="crm-input" placeholder="如：Sunshine_Allan" />
+          </label>
+        </div>
+        <div class="p-modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showWechatBindModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="saveWechatBind">确认保存</button>
+        </div>
+      </div>
+    </div>
 
-          <!-- TOTP 手机身份验证器绑定向导 -->
-          <div v-if="showTotpBindBox" class="totp-bind-card">
+    <!-- ==================== 弹窗 7：TOTP 手机身份验证器扫码密钥绑定 ==================== -->
+    <div v-if="showTotpBindModal && currentProfile" class="p-modal-mask" @click.self="showTotpBindModal = false">
+      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="绑定手机身份验证器">
+        <div class="p-modal-head">
+          <h4>绑定 TOTP 手机身份验证器</h4>
+          <button type="button" class="icon-close-btn" @click="showTotpBindModal = false">
+            <X :size="15" />
+          </button>
+        </div>
+        <div class="p-modal-body">
+          <div class="totp-bind-card">
             <div class="totp-qr-mock" aria-hidden="true">
-              <QrCode :size="58" />
+              <QrCode :size="54" />
               <span>Authenticator</span>
             </div>
             <div class="totp-setup-main">
-              <h5>绑定 TOTP 手机身份验证器（Google / Microsoft Authenticator）</h5>
-              <p>请在手机身份验证器 App 中扫描左侧绑定码或手动录入下方 Base32 密钥，随后输入当前 6 位动态码完成激活：</p>
+              <p>请在手机验证器 App 扫描或录入以下密钥，并输入显示的 6 位动态码激活安全登录：</p>
               <div class="totp-secret-bar tabular-nums">
                 <code>{{ currentProfile.totpSecret }}</code>
                 <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="regenerateTotpSecret">
                   更换密钥
                 </button>
-                <span class="totp-sim-code">
-                  测试环境当前 30s 动态码：<strong>{{ currentSimulatedTotp }}</strong>
-                </span>
               </div>
-              <div class="verify-inline-grid">
-                <input
-                  v-model="totpVerifyInput"
-                  maxlength="6"
-                  class="crm-input tabular-nums"
-                  placeholder="输入验证器显示的 6 位动态码"
-                />
-                <button type="button" class="crm-btn crm-btn-primary" @click="confirmBindTotpAuthenticator">
-                  验证并开启 2FA
-                </button>
-                <button type="button" class="crm-btn crm-btn-outline" @click="showTotpBindBox = false">
-                  取消
-                </button>
-              </div>
+              <p class="totp-sim-code tabular-nums">
+                测试环境当前 30s 动态码：<strong>{{ currentSimulatedTotp }}</strong>
+              </p>
             </div>
           </div>
-        </section>
-
-        <!-- 登录设备与活跃会话管理 -->
-        <section class="crm-card panel-card">
-          <div class="panel-head">
-            <div>
-              <h4>
-                <Laptop :size="16" />
-                登录设备与活跃会话管理（{{ currentProfile.sessions.length }}）
-              </h4>
-              <p>仅展示真实登录签发的活跃会话终端；退出登录、改密或账号停用时均会自动清理对应会话。</p>
-            </div>
-            <button
-              type="button"
-              class="crm-btn crm-btn-outline crm-btn-sm"
-              :disabled="currentProfile.sessions.filter((s) => !s.isCurrent).length === 0"
-              @click="revokeAllOtherSessions"
-            >
-              <LogOut :size="14" />
-              一键下线其他全部设备
-            </button>
-          </div>
-
-          <div v-if="currentProfile.sessions.length" class="session-list">
-            <div
-              v-for="sess in currentProfile.sessions"
-              :key="sess.id"
-              class="session-row"
-              :class="{ current: sess.isCurrent }"
-            >
-              <div class="sess-icon">
-                <Smartphone v-if="/iPhone|iOS|Android|移动/i.test(sess.deviceLabel)" :size="18" />
-                <Laptop v-else :size="18" />
-              </div>
-              <div class="sess-info">
-                <div class="sess-title-line">
-                  <strong>{{ sess.deviceLabel }}</strong>
-                  <span v-if="sess.isCurrent" class="crm-badge crm-badge-success">当前终端</span>
-                  <span class="crm-badge crm-badge-neutral">{{ sess.loginMethod }}</span>
-                </div>
-                <div class="sess-meta tabular-nums">
-                  <span>IP：{{ sess.ipAddress }}</span>
-                  <span>· 登录时间：{{ sess.loginAt }}</span>
-                  <span>· 最近活跃：{{ sess.lastActiveAt }}</span>
-                </div>
-              </div>
-              <div class="sess-act">
-                <button
-                  v-if="!sess.isCurrent"
-                  type="button"
-                  class="crm-btn crm-btn-danger crm-btn-sm"
-                  @click="revokeDeviceSession(sess.id, sess.deviceLabel)"
-                >
-                  强制下线
-                </button>
-                <span v-else class="current-tag-hint">本机已认证在线</span>
-              </div>
-            </div>
-          </div>
-          <div v-else class="empty-hint">
-            当前账号尚未建立正式登录会话（处于测试沙盒浏览态）；通过【平台登录页】登录后将在此记录实时在线终端。
-          </div>
-        </section>
+          <label class="field-item">
+            <span>6 位动态验证码 *</span>
+            <input
+              v-model="totpVerifyInput"
+              maxlength="6"
+              class="crm-input tabular-nums"
+              placeholder="输入验证器显示的 6 位动态码"
+            />
+          </label>
+        </div>
+        <div class="p-modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showTotpBindModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="confirmBindTotpAuthenticator">验证并开启 2FA</button>
+        </div>
       </div>
-    </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.personal-settings-wrap {
+.personal-host {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  min-height: 100%;
+  background: #ffffff;
 }
 
 .modal-top-strip {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
   padding-bottom: 12px;
-  border-bottom: 1px solid var(--crm-border);
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--crm-divider);
 }
 
 .modal-top-strip h3 {
-  font-size: 18px;
+  font-size: 17px;
   color: var(--crm-ink);
 }
 
-.modal-top-strip p {
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--crm-text-muted);
+.personal-body-frame {
+  display: flex;
+  align-items: stretch;
+  min-height: 540px;
+}
+
+.modal-left-subnav {
+  width: 176px;
+  flex-shrink: 0;
+  padding-right: 14px;
+  margin-right: 20px;
+  border-right: 1px solid var(--crm-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.msub-item {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--crm-text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.msub-item:hover {
+  background: var(--crm-bg-subtle);
+}
+
+.msub-item.active {
+  background: var(--crm-brand-soft);
+  color: var(--crm-brand-active);
+  font-weight: 600;
+}
+
+.empty-safe-wrap {
+  flex: 1;
+  padding: 40px 24px;
+}
+
+.personal-main-canvas {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .identity-lock-banner {
-  padding: 10px 14px;
-  border-radius: 10px;
+  margin: 16px 28px 0;
+  padding: 9px 13px;
+  border-radius: 8px;
   background: var(--crm-info-soft);
   border: 1px solid #cbd9ec;
   color: var(--crm-info);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   font-size: 12.5px;
-  line-height: 1.55;
 }
 
-.profile-hero-card {
-  padding: 20px 22px;
+/* ==================== 参照上传截图的「中间账号信息 + 右侧对外信息」双栏排布 ==================== */
+.account-split-layout {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-  flex-wrap: wrap;
-}
-
-.hero-main {
-  display: flex;
-  align-items: flex-start;
-  gap: 18px;
+  align-items: stretch;
   flex: 1;
-  min-width: 280px;
+  min-width: 0;
 }
 
-.avatar-editor-block {
-  flex: none;
+.account-center-col {
+  flex: 1;
+  min-width: 0;
+  padding: 24px 32px 32px 28px;
 }
 
-.avatar-preview-ring {
+.public-right-col {
+  width: 314px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--crm-divider);
+  padding: 24px 24px 32px;
+  background: #ffffff;
+}
+
+.sec-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.sec-bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sec-icon {
+  color: var(--crm-ink);
+}
+
+.sec-bar-title h3 {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--crm-ink);
+}
+
+.action-link-btn {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  font-size: 13px;
+  color: var(--crm-brand-active);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.action-link-btn:hover {
+  text-decoration: underline;
+}
+
+/* 头像与姓名 */
+.avatar-name-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.avatar-circle {
   position: relative;
-  width: 72px;
-  height: 72px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
-  border: 2px solid transparent;
+  border: 1.5px solid transparent;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: visible;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
-.avatar-img {
+.avatar-photo {
   width: 100%;
   height: 100%;
   border-radius: 50%;
@@ -1567,213 +2140,434 @@ function revokeAllOtherSessions() {
 }
 
 .avatar-monogram {
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 700;
-  letter-spacing: 0.02em;
 }
 
-.avatar-cam-btn {
+.avatar-dot-badge {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 26px;
-  height: 26px;
+  right: -1px;
+  bottom: -1px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  border: 1px solid var(--crm-border-strong);
   background: #ffffff;
-  color: var(--crm-ink);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: var(--crm-shadow-xs);
+  border: 1px solid var(--crm-border-strong);
+  color: var(--crm-text-secondary);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
-.avatar-cam-btn:hover {
-  border-color: var(--crm-brand);
-  color: var(--crm-brand);
-}
-
-.sr-hidden-file {
+.sr-hidden {
   display: none;
 }
 
-.hero-info {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-}
-
-.hero-title-row {
+.person-name-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
 }
 
-.hero-title-row h3 {
-  font-size: 18px;
+.person-name {
+  font-size: 17px;
+  font-weight: 650;
   color: var(--crm-ink);
 }
 
-.en-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--crm-text-secondary);
-}
-
 .code-pill {
-  display: inline-block;
-  white-space: nowrap;
   font-family: var(--crm-font-mono);
   font-size: 11px;
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: 4px;
   background: var(--crm-bg-hover);
   color: var(--crm-text-secondary);
 }
 
-.hero-sub {
-  font-size: 12.5px;
+/* 核心键值列表（对齐参考图：左灰标签 + 中间黑字值 + 右侧操作字） */
+.kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.kv-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.kv-row.is-top-align {
+  align-items: flex-start;
+}
+
+.kv-label {
+  width: 74px;
+  flex-shrink: 0;
+  color: var(--crm-text-muted);
+}
+
+.kv-val {
+  flex: 1;
+  min-width: 0;
+  color: var(--crm-ink);
+  word-break: break-word;
+}
+
+.dept-two-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dept-path {
   color: var(--crm-text-secondary);
 }
 
-.hero-sub strong {
-  color: var(--crm-ink);
+.clean-divider {
+  border: 0;
+  border-top: 1px solid var(--crm-divider);
+  margin: 22px 0;
 }
 
-.avatar-controls-row {
-  margin-top: 4px;
+/* 平台国际站绑定折叠块 */
+.platform-bind-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.bind-row-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
 }
 
-.theme-dots {
+.collapse-platform-trigger {
+  border: 0;
+  background: none;
+  padding: 0;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 7px;
-  border-radius: 8px;
-  background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
-}
-
-.theme-dot-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 1px solid transparent;
-  font-size: 10.5px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--crm-ink);
   cursor: pointer;
 }
 
-.theme-dot-btn.active {
-  box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px var(--crm-brand);
+.plat-chev {
+  color: var(--crm-text-muted);
+  transition: transform 0.16s;
 }
 
-.monogram-edit {
+.plat-chev.folded {
+  transform: rotate(-90deg);
+}
+
+.sun-mini-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--crm-brand-soft);
+  border: 1px solid var(--crm-brand-border);
+  color: var(--crm-brand-active);
+  font-size: 11px;
+  font-weight: 800;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
 }
 
-.mono-mini-input {
-  width: 64px;
-  height: 30px;
-  padding: 0 8px;
-  font-size: 12px;
+.muted-q-icon {
+  color: var(--crm-text-subtle);
+}
+
+.platform-status-box {
+  padding: 18px 16px;
+  border-radius: 6px;
+  background: #f5f7f9;
   text-align: center;
+  font-size: 13px;
 }
 
-.hero-cta {
+.unbound-placeholder {
+  color: var(--crm-text-subtle);
+}
+
+.bound-plat-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--crm-teal);
+}
+
+/* 密码、微信、安全登录等设置行 */
+.setting-action-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.s-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
 }
 
-.must-change-banner {
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: var(--crm-warning-soft);
-  border: 1px solid #f0d7a7;
-  color: var(--crm-warning);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 12.5px;
-}
-
-.must-change-banner span {
-  flex: 1;
-  min-width: 220px;
-}
-
-.settings-sub-tabs {
-  padding: 6px;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.s-row.is-security-block {
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
 }
 
-.stab-btn {
-  display: inline-flex;
+.sec-login-top {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 38px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--crm-text-secondary);
-  cursor: pointer;
-  transition: all 0.14s;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.stab-btn:hover {
-  background: var(--crm-bg-hover);
+.s-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.s-icon {
+  color: var(--crm-text-secondary);
+  flex-shrink: 0;
+}
+
+.s-row-left strong {
+  font-weight: 600;
   color: var(--crm-ink);
 }
 
-.stab-btn.active {
+.s-muted-note {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.pwd-mask {
+  color: var(--crm-text-secondary);
+  letter-spacing: 0.08em;
+  margin-left: 4px;
+}
+
+.tag-unbound {
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #fff4e5;
+  color: #c86a14;
+}
+
+.tag-bound {
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--crm-teal-soft);
+  color: var(--crm-teal);
+}
+
+.sec-login-desc {
+  padding-left: 24px;
+  font-size: 12px;
+  color: var(--crm-text-subtle);
+  line-height: 1.55;
+}
+
+.sec-login-subbar {
+  padding-left: 24px;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.inline-channel-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--crm-text-secondary);
+}
+
+.mini-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--crm-border-strong);
+  background: #ffffff;
+  font-size: 12px;
+  color: var(--crm-ink);
+}
+
+.sub-inline-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--crm-brand-active);
+  cursor: pointer;
+}
+
+.sub-inline-link:hover {
+  text-decoration: underline;
+}
+
+/* iOS 风格开关 */
+.ios-switch {
+  width: 38px;
+  height: 21px;
+  border-radius: 999px;
+  border: 0;
+  padding: 2px;
+  background: #cfd7e2;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition: background-color 0.18s;
+  flex-shrink: 0;
+}
+
+.ios-switch.on {
+  background: var(--crm-brand);
+}
+
+.ios-knob {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.18s;
+}
+
+.ios-switch.on .ios-knob {
+  transform: translateX(17px);
+}
+
+/* 右侧「对外信息」栏 */
+.icon-edit-pen {
+  border: 0;
+  background: none;
+  padding: 3px;
+  color: var(--crm-brand-active);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.icon-edit-pen:hover {
   background: var(--crm-brand-soft);
+}
+
+.copy-mini-btn {
+  border: 1px solid var(--crm-border);
+  background: var(--crm-bg-subtle);
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--crm-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.copy-mini-btn:hover {
   border-color: var(--crm-brand-border);
   color: var(--crm-brand-active);
-  font-weight: 600;
 }
 
-.panel-card {
-  padding: 20px 22px;
+.pub-kv-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 15px;
 }
 
-.panel-head {
+.pub-kv-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.pub-label {
+  width: 60px;
+  flex-shrink: 0;
+  color: var(--crm-text-muted);
+}
+
+.pub-val {
+  flex: 1;
+  min-width: 0;
+  color: var(--crm-ink);
+  word-break: break-word;
+}
+
+.pub-val.empty {
+  color: var(--crm-text-subtle);
+}
+
+.pub-social-stack {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pub-social-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--crm-brand-active);
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.pub-social-link:hover {
+  text-decoration: underline;
+}
+
+/* ==================== 其他 3 个子页面（消息通知 / 语言时区 / 邮箱会话） ==================== */
+.subpage-sheet {
+  padding: 24px 28px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.subpage-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
+  margin-bottom: 4px;
 }
 
-.panel-head > div:first-child {
+.subpage-head > div:first-child {
   flex: 1;
   min-width: 240px;
 }
 
-.panel-head h4 {
+.subpage-head h3 {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1781,22 +2575,29 @@ function revokeAllOtherSessions() {
   color: var(--crm-ink);
 }
 
-.panel-head p {
+.subpage-head p {
   margin-top: 4px;
   font-size: 12.5px;
   color: var(--crm-text-muted);
   line-height: 1.55;
 }
 
-.form-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.notify-rows {
+  display: flex;
+  flex-direction: column;
   gap: 14px;
 }
 
-.form-grid-3 {
+.notify-rows .s-row {
+  padding: 13px 16px;
+  border-radius: 9px;
+  border: 1px solid var(--crm-border);
+  background: var(--crm-bg-subtle);
+}
+
+.form-grid-2 {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -1817,19 +2618,6 @@ function revokeAllOtherSessions() {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.preview-ext-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 12px;
-  color: var(--crm-brand-active);
-  text-decoration: none;
-}
-
-.preview-ext-link:hover {
-  text-decoration: underline;
 }
 
 .is-readonly {
@@ -1912,7 +2700,8 @@ function revokeAllOtherSessions() {
   border-radius: 6px;
 }
 
-.sec-email-list {
+.sec-email-list,
+.session-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1925,136 +2714,6 @@ function revokeAllOtherSessions() {
   color: var(--crm-text-muted);
   border-radius: 8px;
   background: var(--crm-bg-subtle);
-}
-
-.social-card-preview {
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--crm-text-secondary);
-}
-
-.security-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.twofa-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-
-.twofa-left {
-  flex: 1;
-  min-width: 260px;
-}
-
-.twofa-left h4 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 15.5px;
-  color: var(--crm-ink);
-}
-
-.twofa-left p {
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--crm-text-muted);
-}
-
-.twofa-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.totp-bind-card {
-  padding: 16px;
-  border-radius: 10px;
-  border: 1px dashed var(--crm-teal-border);
-  background: #f8fcfb;
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.totp-qr-mock {
-  width: 96px;
-  height: 96px;
-  border-radius: 10px;
-  border: 1px solid var(--crm-border-strong);
-  background: #ffffff;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  color: var(--crm-ink);
-  font-size: 10px;
-  font-weight: 600;
-  flex: none;
-}
-
-.totp-setup-main {
-  flex: 1;
-  min-width: 260px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.totp-setup-main h5 {
-  font-size: 14px;
-  color: var(--crm-ink);
-}
-
-.totp-setup-main p {
-  font-size: 12px;
-  color: var(--crm-text-secondary);
-  line-height: 1.5;
-}
-
-.totp-secret-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.totp-secret-bar code {
-  padding: 4px 10px;
-  border-radius: 6px;
-  background: #ffffff;
-  border: 1px solid var(--crm-border-strong);
-  font-family: var(--crm-font-mono);
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--crm-ink);
-  letter-spacing: 0.06em;
-}
-
-.totp-sim-code {
-  font-size: 12px;
-  color: var(--crm-teal);
-}
-
-.session-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
 .session-row {
@@ -2120,18 +2779,219 @@ function revokeAllOtherSessions() {
   color: var(--crm-teal);
 }
 
-@media (max-width: 960px) {
-  .settings-sub-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+/* ==================== 弹窗通用样式 ==================== */
+.p-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 240;
+  background: var(--crm-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.p-modal-card {
+  width: min(460px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 20px 22px;
+  box-shadow: var(--crm-shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.p-modal-card.p-modal-wide {
+  width: min(640px, 100%);
+}
+
+.p-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.p-modal-head h4 {
+  font-size: 16px;
+  color: var(--crm-ink);
+}
+
+.icon-close-btn {
+  border: 0;
+  background: none;
+  padding: 4px;
+  color: var(--crm-text-muted);
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.icon-close-btn:hover {
+  background: var(--crm-bg-hover);
+  color: var(--crm-ink);
+}
+
+.p-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.p-modal-body.form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.p-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.avatar-edit-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.avatar-edit-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.btn-pair {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.theme-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.theme-dot-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.theme-dot-btn.active {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px var(--crm-brand);
+}
+
+.inline-send-row {
+  display: flex;
+  gap: 8px;
+}
+
+.inline-send-row .crm-input {
+  flex: 1;
+}
+
+.modal-sub-note {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.totp-bind-card {
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--crm-teal-border);
+  background: #f8fcfb;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.totp-qr-mock {
+  width: 84px;
+  height: 84px;
+  border-radius: 8px;
+  border: 1px solid var(--crm-border-strong);
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.totp-setup-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--crm-text-secondary);
+}
+
+.totp-secret-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.totp-secret-bar code {
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: #ffffff;
+  border: 1px solid var(--crm-border-strong);
+  font-family: var(--crm-font-mono);
+  font-weight: 700;
+  color: var(--crm-ink);
+}
+
+.totp-sim-code {
+  color: var(--crm-teal);
+}
+
+@media (max-width: 980px) {
+  .account-split-layout {
+    flex-direction: column;
   }
 
-  .form-grid-3 {
-    grid-template-columns: minmax(0, 1fr);
+  .public-right-col {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--crm-divider);
   }
 }
 
 @media (max-width: 720px) {
-  .form-grid-2 {
+  .personal-body-frame {
+    flex-direction: column;
+  }
+
+  .modal-left-subnav {
+    width: 100%;
+    border-right: 0;
+    border-bottom: 1px solid var(--crm-divider);
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .form-grid-2,
+  .p-modal-body.form-grid-2 {
     grid-template-columns: minmax(0, 1fr);
   }
 }

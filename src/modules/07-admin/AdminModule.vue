@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
+  ArrowLeft,
   Bot,
-  ChevronDown,
+  ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Crown,
+  ExternalLink,
+  FileSpreadsheet,
   Info,
+  KeyRound,
   Link2,
   RotateCcw,
   Search,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   UserCog,
@@ -17,6 +22,7 @@ import {
 } from 'lucide-vue-next'
 import { CrmPageHeader, CrmEmptyState } from '../../shared/ui'
 import { useCrmStore } from '../../shared/crmSharedStore'
+import type { PersonalSubTabKey } from './adminTypes'
 import { moduleMeta } from './module.meta'
 import { useAdminState } from './useAdminState'
 
@@ -35,7 +41,10 @@ const store = useCrmStore()
 const { adminState, isCurrentUserAdmin, resetAdminConfigToDefault } = useAdminState()
 
 export type SecondaryMenuKey =
-  | 'personal_settings'
+  | 'personal_account'
+  | 'personal_notify'
+  | 'personal_locale'
+  | 'personal_email'
   | 'platform_login'
   | 'dept_manage'
   | 'account_manage'
@@ -50,81 +59,114 @@ export type SecondaryMenuKey =
   | 'platform_sync'
   | 'operation_logs'
 
-interface SecondaryMenuItem {
+interface SubCategoryItem {
   key: SecondaryMenuKey
   label: string
+  pageTitle?: string
   desc: string
   keywords: string
   badge?: string
+  externalHint?: boolean
 }
 
-interface MenuCategoryGroup {
+interface SecondaryCategory {
   id: string
   title: string
+  summary: string
   icon: typeof ShieldCheck
-  items: SecondaryMenuItem[]
+  items: SubCategoryItem[]
 }
 
 const activeMenuKey = ref<SecondaryMenuKey>('account_manage')
+/**
+ * null = 打开一级分类「平台管理」时的初始态：第二栏完整列出全部二级分类；
+ * string = 点击某项二级分类后：第二栏切换为该二级分类向下的子分类列表。
+ */
+const drilledCategoryId = ref<string | null>(null)
 const menuSearch = ref('')
 const secondColCollapsed = ref(false)
 const showMeetingNotes = ref(false)
 const configVersion = ref(0)
 watch(() => adminState.accounts, () => { configVersion.value++ })
 
-// 记录各分类分组的展开/收缩状态（默认展开，点击可随时收缩/展开）
-const expandedGroups = reactive<Record<string, boolean>>({
-  'grp-personal': true,
-  'grp-org': true,
-  'grp-ai': true,
-  'grp-rules': true,
-  'grp-sync': true,
-})
-
-function toggleGroup(groupId: string) {
-  expandedGroups[groupId] = !expandedGroups[groupId]
-}
-
-// 仅还原进入本页时触发的折叠。用户手动操作后沿用其选择。
+// 仅还原进入本页时触发的折叠；并监听点击最左侧一级分类「平台管理」回到全部二级分类列表
 let restoreSidebar: (() => void) | undefined
+let cleanupPrimaryNavClick: (() => void) | undefined
 
 onMounted(() => {
+  drilledCategoryId.value = null
+
   const fold = document.querySelector<HTMLButtonElement>('.shell-root:not(.collapsed) .shell-topbar .fold')
-  if (!fold) return
-  fold.click()
-  const keepUserChoice = () => { restoreSidebar = undefined }
-  fold.addEventListener('click', keepUserChoice, { once: true })
-  restoreSidebar = () => {
-    fold.removeEventListener('click', keepUserChoice)
-    if (fold.closest('.shell-root.collapsed')) fold.click()
+  if (fold) {
+    fold.click()
+    const keepUserChoice = () => { restoreSidebar = undefined }
+    fold.addEventListener('click', keepUserChoice, { once: true })
+    restoreSidebar = () => {
+      fold.removeEventListener('click', keepUserChoice)
+      if (fold.closest('.shell-root.collapsed')) fold.click()
+    }
+  }
+
+  const adminPrimaryBtn = document.querySelector<HTMLButtonElement>(
+    '.shell-sidebar .nav-item[aria-label="平台管理"]'
+  )
+  if (adminPrimaryBtn) {
+    const onPrimaryClick = () => {
+      drilledCategoryId.value = null
+      menuSearch.value = ''
+    }
+    adminPrimaryBtn.addEventListener('click', onPrimaryClick)
+    cleanupPrimaryNavClick = () => adminPrimaryBtn.removeEventListener('click', onPrimaryClick)
   }
 })
 
-onUnmounted(() => restoreSidebar?.())
+onUnmounted(() => {
+  restoreSidebar?.()
+  cleanupPrimaryNavClick?.()
+})
 
-const allGroups = computed<MenuCategoryGroup[]>(() => [
+const allCategories = computed<SecondaryCategory[]>(() => [
   {
-    id: 'grp-personal',
-    title: '个人与登录',
+    id: 'cat-personal',
+    title: '个人设置',
+    summary: '账号信息、对外名片、消息通知、语言时区与邮箱会话',
     icon: UserCog,
     items: [
       {
-        key: 'personal_settings',
-        label: '个人账号设置',
-        desc: '维护个人头像、主备邮箱绑定、对外联系方式、外贸社媒链接、修改密码与登录设备会话',
-        keywords: '个人 头像 邮箱 绑定 联系方式 手机 社媒 whatsapp linkedin 微信 密码 会话 2fa',
+        key: 'personal_account',
+        label: '账号信息',
+        pageTitle: '个人设置',
+        desc: '管理个人头像、登录账号、手机、微信绑定、密码修改、安全登录与对外名片信息',
+        keywords: '个人 账号信息 头像 手机 微信 密码 安全登录 2fa 对外信息 社媒',
       },
       {
-        key: 'platform_login',
-        label: '平台登录页',
-        desc: '企业邮箱/工号密码登录、安全验证码、记住登录状态与测试环境团队账号快捷切换（支持全屏预览）',
-        keywords: '登录 退出 密码 验证码 切换账号 全屏',
+        key: 'personal_notify',
+        label: '消息通知设置',
+        pageTitle: '个人设置 · 消息通知设置',
+        desc: '配置工作台日程到期提醒、客户实质回信、会员 30 天到期与审核状态变更通知',
+        keywords: '消息 通知 提醒 日程 回信 到期 预警',
+      },
+      {
+        key: 'personal_locale',
+        label: '语言/时区设置',
+        pageTitle: '个人设置 · 语言/时区设置',
+        desc: '设置界面中英显示语言、个人所在时区、海外客户参考时区及日期格式',
+        keywords: '语言 时区 英文 时间 日期格式',
+      },
+      {
+        key: 'personal_email',
+        label: '邮箱设置',
+        pageTitle: '个人设置 · 邮箱与设备会话',
+        desc: '管理主登录企业邮箱改绑、外贸业务备用邮箱验证绑定及在线登录终端下线',
+        keywords: '邮箱 绑定 备用邮箱 验证码 登录设备 会话 下线',
+        externalHint: true,
       },
     ],
   },
   {
-    id: 'grp-org',
+    id: 'cat-org',
     title: '组织与权限',
+    summary: '一级部门架构、员工账号启停交接与单账号模块权限',
     icon: ShieldCheck,
     items: [
       {
@@ -137,8 +179,8 @@ const allGroups = computed<MenuCategoryGroup[]>(() => [
       {
         key: 'account_manage',
         label: '账号管理',
-        desc: '管理员工登录账号、岗位角色分配、密码重置与账号启停',
-        keywords: '账号 员工 岗位 启停 密码',
+        desc: '管理员工登录账号、岗位角色分配、密码重置、启停与离职调岗交接',
+        keywords: '账号 员工 岗位 启停 密码 交接',
         badge: `${adminState.accounts.filter((a) => a.status === 'active').length}`,
       },
       {
@@ -150,8 +192,9 @@ const allGroups = computed<MenuCategoryGroup[]>(() => [
     ],
   },
   {
-    id: 'grp-ai',
+    id: 'cat-ai',
     title: 'AI 服务配置',
+    summary: 'DeepSeek / ChatGPT / Gemini 网关、脱敏边界与提示词',
     icon: Bot,
     items: [
       {
@@ -170,9 +213,10 @@ const allGroups = computed<MenuCategoryGroup[]>(() => [
     ],
   },
   {
-    id: 'grp-rules',
-    title: '字段与客户规则',
-    icon: SlidersHorizontal,
+    id: 'cat-fields',
+    title: '字段设置',
+    summary: '公司客户与个人线索预设字段、自定义字段及展会字典',
+    icon: FileSpreadsheet,
     items: [
       {
         key: 'fields_company',
@@ -188,6 +232,14 @@ const allGroups = computed<MenuCategoryGroup[]>(() => [
         keywords: '线索 字段 自定义 预设 隐藏 删除',
         badge: `${adminState.fields.filter((f) => f.entity === 'lead').length}`,
       },
+    ],
+  },
+  {
+    id: 'cat-rules',
+    title: '客户与黑名单规则',
+    summary: '超期回公海/回总库移除规则、豁免保护与整企黑名单',
+    icon: ShieldAlert,
+    items: [
       {
         key: 'recycle_rules',
         label: '客户与线索回收规则',
@@ -204,8 +256,9 @@ const allGroups = computed<MenuCategoryGroup[]>(() => [
     ],
   },
   {
-    id: 'grp-sync',
+    id: 'cat-sync',
     title: '外部对接与日志',
+    summary: '现有平台审核后台入口、同步异常监控与操作审计日志',
     icon: Link2,
     items: [
       {
@@ -229,28 +282,37 @@ const allGroups = computed<MenuCategoryGroup[]>(() => [
       },
     ],
   },
+  {
+    id: 'cat-login',
+    title: '平台登录页',
+    summary: '右侧表单 + 左侧贸易背景登录界面、2FA 验证与全屏预览',
+    icon: KeyRound,
+    items: [
+      {
+        key: 'platform_login',
+        label: '平台登录界面',
+        desc: '企业邮箱/工号密码登录、防暴破锁定、2FA 二次验证、首次强制改密及全屏登录预览',
+        keywords: '登录 退出 密码 验证码 切换账号 全屏',
+      },
+    ],
+  },
 ])
 
-const menuGroups = computed(() => {
-  if (isCurrentUserAdmin()) return allGroups.value
+const menuGroups = computed<SecondaryCategory[]>(() => {
+  if (isCurrentUserAdmin()) return allCategories.value
   const id = store.currentUser.value.id
   const account = adminState.accounts.find((a) => a.id === id)
   if (account?.status !== 'active') {
-    return allGroups.value
-      .filter((g) => g.id === 'grp-personal')
-      .map((g) => ({
-        ...g,
-        items: g.items.filter((item) => item.key === 'platform_login'),
-      }))
+    return allCategories.value.filter((g) => g.id === 'cat-login')
   }
   const profile = adminState.permissions.find((p) => p.accountId === id)
   const canViewAdmin = Boolean(
     profile?.modules?.some((m) => m.moduleId === '07-admin' && m.canView)
   )
   const auditOnly = account.role === 'auditor' || profile?.visibilityScope === 'audit_only'
-  return allGroups.value
+  return allCategories.value
     .map((group) => {
-      if (group.id === 'grp-personal') return group
+      if (group.id === 'cat-personal' || group.id === 'cat-login') return group
       if (!canViewAdmin) return { ...group, items: [] }
       return {
         ...group,
@@ -264,58 +326,134 @@ const menuGroups = computed(() => {
     .filter((group) => group.items.length)
 })
 
-watch(menuGroups, groups => {
-  if (!groups.some(g => g.items.some(item => item.key === activeMenuKey.value))) {
-    activeMenuKey.value = groups[0]?.items[0]?.key ?? 'account_manage'
-  }
-}, { immediate: true })
+watch(
+  menuGroups,
+  (groups) => {
+    if (!groups.some((g) => g.items.some((item) => item.key === activeMenuKey.value))) {
+      const preferred =
+        groups.find((g) => g.id === 'cat-org')?.items[1]?.key ||
+        groups[0]?.items[0]?.key ||
+        'personal_account'
+      activeMenuKey.value = preferred
+    }
+    if (
+      drilledCategoryId.value &&
+      !groups.some((g) => g.id === drilledCategoryId.value)
+    ) {
+      drilledCategoryId.value = null
+    }
+  },
+  { immediate: true }
+)
 
-const filteredMenuGroups = computed(() => {
-  const q = menuSearch.value.trim().toLowerCase()
-  if (!q) return menuGroups.value
-  return menuGroups.value
-    .map((grp) => ({
-      ...grp,
-      items: grp.items.filter(
-        (it) =>
-          it.label.toLowerCase().includes(q) ||
-          it.desc.toLowerCase().includes(q) ||
-          it.keywords.toLowerCase().includes(q) ||
-          grp.title.toLowerCase().includes(q)
-      ),
-    }))
-    .filter((grp) => grp.items.length > 0)
+const activeDrilledCategory = computed<SecondaryCategory | null>(() => {
+  if (!drilledCategoryId.value) return null
+  return menuGroups.value.find((g) => g.id === drilledCategoryId.value) || null
 })
+
+function openSecondaryCategory(cat: SecondaryCategory) {
+  drilledCategoryId.value = cat.id
+  menuSearch.value = ''
+  if (!cat.items.some((it) => it.key === activeMenuKey.value) && cat.items[0]) {
+    activeMenuKey.value = cat.items[0].key
+  }
+}
+
+function backToAllSecondaryCategories() {
+  drilledCategoryId.value = null
+  menuSearch.value = ''
+}
+
+function jumpToSubItem(catId: string, key: SecondaryMenuKey) {
+  drilledCategoryId.value = catId
+  activeMenuKey.value = key
+  menuSearch.value = ''
+}
+
+const searchMatchedItems = computed(() => {
+  const q = menuSearch.value.trim().toLowerCase()
+  if (!q) return []
+  const list: { catId: string; catTitle: string; item: SubCategoryItem }[] = []
+  menuGroups.value.forEach((grp) => {
+    grp.items.forEach((it) => {
+      if (
+        it.label.toLowerCase().includes(q) ||
+        it.desc.toLowerCase().includes(q) ||
+        it.keywords.toLowerCase().includes(q) ||
+        grp.title.toLowerCase().includes(q)
+      ) {
+        list.push({ catId: grp.id, catTitle: grp.title, item: it })
+      }
+    })
+  })
+  return list
+})
+
+const activeCategoryOfCurrentKey = computed(() =>
+  menuGroups.value.find((g) => g.items.some((i) => i.key === activeMenuKey.value)) || null
+)
 
 const currentActiveMeta = computed(() => {
   for (const grp of menuGroups.value) {
     const found = grp.items.find((i) => i.key === activeMenuKey.value)
     if (found) {
       return {
+        groupId: grp.id,
         groupTitle: grp.title,
         ...found,
       }
     }
   }
   return {
+    groupId: 'cat-org',
     groupTitle: '组织与权限',
     key: 'account_manage' as SecondaryMenuKey,
     label: '账号管理',
+    pageTitle: '账号管理',
     desc: '管理员工登录账号、岗位角色分配与启停',
   }
 })
+
+const personalSubTab = computed<PersonalSubTabKey>(() => {
+  if (activeMenuKey.value === 'personal_notify') return 'notification_prefs'
+  if (activeMenuKey.value === 'personal_locale') return 'locale_timezone'
+  if (activeMenuKey.value === 'personal_email') return 'email_settings'
+  return 'account_info'
+})
+
+function switchFromPersonalToLogin() {
+  jumpToSubItem('cat-login', 'platform_login')
+}
+
+function switchFromLoginToPersonal() {
+  jumpToSubItem('cat-personal', 'personal_account')
+}
 </script>
 
 <template>
   <div class="admin-three-col-workspace">
-    <!-- ==================== 中间栏（第二栏）：二级类目垂直菜单树 ==================== -->
+    <!-- ==================== 中间栏（第二栏）：二级分类总览 <-> 该二级分类向下的分类 ==================== -->
     <aside v-if="menuGroups.length" class="admin-second-sidebar" :class="{ collapsed: secondColCollapsed }">
+      <!-- 顶部栏：未点进具体二级分类时显示「平台管理」，点进某项二级分类后显示「← 该二级分类名」 -->
       <div class="sec-sidebar-top">
-        <strong v-if="!secondColCollapsed" class="sec-sidebar-title">平台管理</strong>
+        <template v-if="!secondColCollapsed">
+          <button
+            v-if="activeDrilledCategory"
+            type="button"
+            class="sec-back-cat-btn"
+            title="返回查看平台管理全部二级分类"
+            @click="backToAllSecondaryCategories"
+          >
+            <ArrowLeft :size="15" />
+            <strong>{{ activeDrilledCategory.title }}</strong>
+          </button>
+          <strong v-else class="sec-sidebar-title">平台管理</strong>
+        </template>
+
         <button
           type="button"
           class="collapse-sec-btn"
-          :title="secondColCollapsed ? '展开二级菜单栏' : '收起二级菜单栏'"
+          :title="secondColCollapsed ? '展开菜单栏' : '收起菜单栏'"
           @click="secondColCollapsed = !secondColCollapsed"
         >
           <ChevronsRight v-if="secondColCollapsed" :size="16" />
@@ -323,20 +461,19 @@ const currentActiveMeta = computed(() => {
         </button>
       </div>
 
-      <!-- 页内菜单搜索框（对齐参考图「请搜索该页菜单」） -->
-      <div v-if="!secondColCollapsed" class="sec-menu-search">
+      <!-- 搜索框（仅在列出全部二级分类或搜索时展示；下钻进入具体二级分类后呈现纯粹清爽的向下子分类列表） -->
+      <div v-if="!secondColCollapsed && !activeDrilledCategory" class="sec-menu-search">
         <input
           v-model="menuSearch"
           type="text"
-          placeholder="请搜索该页菜单"
-          aria-label="搜索平台管理二级菜单"
+          placeholder="搜索分类或功能..."
+          aria-label="搜索平台管理分类菜单"
         />
         <button
           v-if="menuSearch"
           type="button"
           class="clear-menu-search"
           aria-label="清空菜单搜索"
-          title="清空菜单搜索"
           @click="menuSearch = ''"
         >
           <X :size="13" />
@@ -344,56 +481,84 @@ const currentActiveMeta = computed(() => {
         <Search v-else :size="14" class="menu-search-icon" />
       </div>
 
-      <!-- 分组可折叠的二级类目列表 -->
-      <nav v-if="!secondColCollapsed" class="sec-menu-tree" aria-label="平台管理二级类目">
-        <template v-if="filteredMenuGroups.length">
-          <div v-for="grp in filteredMenuGroups" :key="grp.id" class="menu-cat-block">
+      <nav v-if="!secondColCollapsed" class="sec-menu-tree" aria-label="平台管理分类导航">
+        <!-- 状态 A：输入了搜索词，直达任意子项并下钻 -->
+        <template v-if="menuSearch.trim()">
+          <template v-if="searchMatchedItems.length">
             <button
+              v-for="hit in searchMatchedItems"
+              :key="hit.item.key"
               type="button"
-              class="menu-cat-header"
-              :aria-expanded="Boolean(expandedGroups[grp.id] || menuSearch.trim())"
-              @click="toggleGroup(grp.id)"
+              class="drilled-sub-item"
+              :class="{ active: activeMenuKey === hit.item.key }"
+              @click="jumpToSubItem(hit.catId, hit.item.key)"
             >
-              <component :is="grp.icon" :size="14" class="cat-icon" />
-              <span>{{ grp.title }}</span>
-              <ChevronDown
-                :size="14"
-                class="cat-arrow"
-                :class="{ folded: !expandedGroups[grp.id] && !menuSearch.trim() }"
-              />
+              <span class="sub-item-label">{{ hit.item.label }}</span>
+              <span class="search-cat-tag">{{ hit.catTitle }}</span>
             </button>
-
-            <div
-              v-show="expandedGroups[grp.id] || Boolean(menuSearch.trim())"
-              class="menu-sub-list"
-            >
-              <button
-                v-for="item in grp.items"
-                :key="item.key"
-                type="button"
-                class="menu-sub-item"
-                :class="{ active: activeMenuKey === item.key }"
-                @click="activeMenuKey = item.key"
-              >
-                <span class="sub-item-label">{{ item.label }}</span>
-                <em
-                  v-if="item.badge"
-                  class="sub-item-badge tabular-nums"
-                  :class="{ danger: item.key === 'blacklist_manage' || item.badge === '异常' }"
-                >
-                  {{ item.badge }}
-                </em>
-              </button>
-            </div>
-          </div>
+          </template>
+          <div v-else class="menu-empty-hint">未匹配到相关功能项</div>
         </template>
 
-        <div v-else class="menu-empty-hint">
-          未匹配到相关菜单项
-        </div>
+        <!-- 状态 B：已点开某个二级分类 -> 第二栏变为该二级分类向下的分类（对齐参考图红框 1） -->
+        <template v-else-if="activeDrilledCategory">
+          <div class="drilled-sub-list">
+            <button
+              v-for="item in activeDrilledCategory.items"
+              :key="item.key"
+              type="button"
+              class="drilled-sub-item"
+              :class="{ active: activeMenuKey === item.key }"
+              @click="activeMenuKey = item.key"
+            >
+              <span class="sub-item-label">
+                {{ item.label }}
+                <ExternalLink v-if="item.externalHint" :size="12" class="ext-hint-icon" />
+              </span>
+              <em
+                v-if="item.badge"
+                class="sub-item-badge tabular-nums"
+                :class="{ danger: item.key === 'blacklist_manage' || item.badge === '异常' }"
+              >
+                {{ item.badge }}
+              </em>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            class="return-all-cats-link"
+            @click="backToAllSecondaryCategories"
+          >
+            <ArrowLeft :size="13" />
+            返回全部二级分类
+          </button>
+        </template>
+
+        <!-- 状态 C：打开一级分类「平台管理」时 -> 全部二级分类完整列出 -->
+        <template v-else>
+          <div class="root-cat-caption">全部二级分类</div>
+          <button
+            v-for="cat in menuGroups"
+            :key="cat.id"
+            type="button"
+            class="root-cat-item"
+            :class="{ active: activeCategoryOfCurrentKey?.id === cat.id }"
+            @click="openSecondaryCategory(cat)"
+          >
+            <span class="rci-icon">
+              <component :is="cat.icon" :size="16" />
+            </span>
+            <span class="rci-text">
+              <strong>{{ cat.title }}</strong>
+              <small>{{ cat.items.map((i) => i.label).join(' · ') }}</small>
+            </span>
+            <ChevronRight :size="14" class="rci-arrow" />
+          </button>
+        </template>
       </nav>
 
-      <!-- 二级栏收缩态：紧凑分组图标快捷条 -->
+      <!-- 二级栏收缩态：紧凑分类图标快捷条 -->
       <nav v-else class="sec-collapsed-icons">
         <button
           v-for="grp in menuGroups"
@@ -401,11 +566,10 @@ const currentActiveMeta = computed(() => {
           type="button"
           class="collapsed-grp-btn"
           :class="{ active: grp.items.some((i) => i.key === activeMenuKey) }"
-          :title="`${grp.title}（点击展开菜单）`"
+          :title="`${grp.title}（点击展开该类向下子分类）`"
           @click="
             secondColCollapsed = false;
-            expandedGroups[grp.id] = true;
-            activeMenuKey = grp.items[0].key
+            openSecondaryCategory(grp)
           "
         >
           <component :is="grp.icon" :size="17" />
@@ -413,14 +577,19 @@ const currentActiveMeta = computed(() => {
       </nav>
     </aside>
 
-    <!-- ==================== 右侧栏（第三栏）：当前二级类目的专属内容区 ==================== -->
-    <section class="admin-third-content">
+    <!-- ==================== 右侧栏（第三栏）：当前选中项内容区 ==================== -->
+    <section class="admin-third-content" :class="{ 'is-personal-mode': currentActiveMeta.groupId === 'cat-personal' }">
       <div class="content-sheet crm-card">
-        <!-- 右侧内容面板顶栏（对齐参考图：清晰二级类目标题 + 底部分割线 + 右侧轻量工具按钮） -->
-        <CrmPageHeader class="sheet-header"
-          :title="menuGroups.length ? currentActiveMeta.label : '平台管理'"
-          :subtitle="menuGroups.length ? currentActiveMeta.desc : undefined">
-          <template v-if="menuGroups.length" #badges>
+        <CrmPageHeader
+          class="sheet-header"
+          :title="menuGroups.length ? (currentActiveMeta.pageTitle || currentActiveMeta.label) : '平台管理'"
+          :subtitle="
+            menuGroups.length && currentActiveMeta.groupId !== 'cat-personal'
+              ? currentActiveMeta.desc
+              : undefined
+          "
+        >
+          <template v-if="menuGroups.length && currentActiveMeta.groupId !== 'cat-personal'" #badges>
             <span class="sh-breadcrumb">{{ currentActiveMeta.groupTitle }}</span>
           </template>
           <template #actions>
@@ -444,6 +613,7 @@ const currentActiveMeta = computed(() => {
             </button>
 
             <button
+              v-if="currentActiveMeta.groupId !== 'cat-personal'"
               class="crm-btn crm-btn-outline crm-btn-sm"
               @click="showMeetingNotes = !showMeetingNotes"
             >
@@ -452,8 +622,8 @@ const currentActiveMeta = computed(() => {
             </button>
 
             <button
+              v-if="isCurrentUserAdmin() && currentActiveMeta.groupId !== 'cat-personal'"
               class="crm-btn crm-btn-outline crm-btn-sm"
-              v-if="isCurrentUserAdmin()"
               title="将 07 平台管理恢复为初始演示配置"
               @click="resetAdminConfigToDefault"
             >
@@ -464,7 +634,7 @@ const currentActiveMeta = computed(() => {
         </CrmPageHeader>
 
         <!-- 可按需展开的会议手写批注核对条 -->
-        <div v-if="showMeetingNotes" class="handwritten-strip">
+        <div v-if="showMeetingNotes && currentActiveMeta.groupId !== 'cat-personal'" class="handwritten-strip">
           <strong>📌 线下会议手写最新拍板落地核对（负责人：刘刚 · 总经理）：</strong>
           <ul>
             <li v-for="(note, idx) in moduleMeta.handwrittenNotes" :key="idx">
@@ -473,17 +643,27 @@ const currentActiveMeta = computed(() => {
           </ul>
         </div>
 
-        <!-- 每个二级类目对应的独立业务工作台内容 -->
-        <CrmEmptyState v-if="!menuGroups.length" title="当前账号没有平台管理访问权限"
-          description="可在测试环境切回刘刚视角，或联系管理员核对账号状态与模块权限。" />
+        <!-- 每个功能项对应的独立业务工作台内容 -->
+        <CrmEmptyState
+          v-if="!menuGroups.length"
+          title="当前账号没有平台管理访问权限"
+          description="可在测试环境切回刘刚视角，或联系管理员核对账号状态与模块权限。"
+        />
         <div v-else :key="store.currentUser.value.id + configVersion" class="sheet-body">
           <PersonalSettingsTab
-            v-if="activeMenuKey === 'personal_settings'"
-            @switch-to-login="activeMenuKey = 'platform_login'"
+            v-if="currentActiveMeta.groupId === 'cat-personal'"
+            :sub-tab="personalSubTab"
+            @change-sub-tab="(tab) => {
+              if (tab === 'notification_prefs') activeMenuKey = 'personal_notify'
+              else if (tab === 'locale_timezone') activeMenuKey = 'personal_locale'
+              else if (tab === 'email_settings') activeMenuKey = 'personal_email'
+              else activeMenuKey = 'personal_account'
+            }"
+            @switch-to-login="switchFromPersonalToLogin"
           />
           <PlatformLoginView
             v-else-if="activeMenuKey === 'platform_login'"
-            @open-personal-settings="activeMenuKey = 'personal_settings'"
+            @open-personal-settings="switchFromLoginToPersonal"
           />
           <OrgAccountsTab v-else-if="activeMenuKey === 'dept_manage'" mode="departments" />
           <OrgAccountsTab v-else-if="activeMenuKey === 'account_manage'" mode="accounts" />
@@ -497,7 +677,7 @@ const currentActiveMeta = computed(() => {
           <AuditSyncTab v-else-if="activeMenuKey === 'platform_audit'" mode="audit_entry" />
           <AuditSyncTab v-else-if="activeMenuKey === 'platform_sync'" mode="data_sync" />
           <OperationLogsTab v-else-if="activeMenuKey === 'operation_logs'" />
-          <CrmEmptyState v-else title="请选择左侧二级菜单项" />
+          <CrmEmptyState v-else title="请选择左侧分类菜单项" />
         </div>
       </div>
     </section>
@@ -505,7 +685,6 @@ const currentActiveMeta = computed(() => {
 </template>
 
 <style scoped>
-/* 抵消外层 shell-main 默认内边距，使中间二级菜单栏与最左侧一级模块栏无缝紧贴形成标准三栏 */
 .admin-three-col-workspace {
   margin: -22px calc(-1 * var(--crm-gutter)) -32px;
   min-height: calc(100vh - var(--crm-topbar-h));
@@ -515,9 +694,9 @@ const currentActiveMeta = computed(() => {
   background: var(--crm-bg-canvas);
 }
 
-/* ==================== 第二栏：二级类目垂直树 ==================== */
+/* ==================== 第二栏：二级分类总览 <-> 向下子分类 ==================== */
 .admin-second-sidebar {
-  width: 218px;
+  width: 220px;
   flex-shrink: 0;
   background: #ffffff;
   border-right: 1px solid var(--crm-border);
@@ -538,8 +717,9 @@ const currentActiveMeta = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 14px 10px 18px;
+  padding: 15px 12px 11px 16px;
   min-height: 52px;
+  border-bottom: 1px solid var(--crm-divider);
 }
 
 .admin-second-sidebar.collapsed .sec-sidebar-top {
@@ -548,10 +728,34 @@ const currentActiveMeta = computed(() => {
 }
 
 .sec-sidebar-title {
-  font-size: 17px;
+  font-size: 16.5px;
   font-weight: 700;
   color: var(--crm-ink);
   letter-spacing: 0.01em;
+}
+
+.sec-back-cat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  color: var(--crm-ink);
+  cursor: pointer;
+  transition: background-color 0.14s, color 0.14s;
+}
+
+.sec-back-cat-btn strong {
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+.sec-back-cat-btn:hover {
+  background: var(--crm-bg-hover);
+  color: var(--crm-brand-active);
 }
 
 .collapse-sec-btn {
@@ -563,6 +767,7 @@ const currentActiveMeta = computed(() => {
   color: var(--crm-text-muted);
   display: grid;
   place-items: center;
+  cursor: pointer;
   transition: background-color 0.15s, color 0.15s;
 }
 
@@ -573,7 +778,7 @@ const currentActiveMeta = computed(() => {
 
 .sec-menu-search {
   position: relative;
-  margin: 2px 14px 12px;
+  margin: 12px 12px 6px;
 }
 
 .sec-menu-search input {
@@ -608,95 +813,175 @@ const currentActiveMeta = computed(() => {
   padding: 2px;
   display: grid;
   place-items: center;
+  cursor: pointer;
 }
 
 .sec-menu-tree {
   flex: 1;
-  padding: 0 10px 20px;
+  padding: 10px 10px 20px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
 
-.menu-cat-block {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.root-cat-caption {
+  padding: 2px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--crm-text-subtle);
+  letter-spacing: 0.03em;
 }
 
-.menu-cat-header {
+.root-cat-item {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 8px;
-  border: 0;
-  border-radius: 6px;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
   background: transparent;
-  color: var(--crm-text-secondary);
-  font-size: 12.5px;
-  font-weight: 600;
   text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s, border-color 0.14s;
 }
 
-.menu-cat-header:hover {
+.root-cat-item:hover {
   background: var(--crm-bg-subtle);
-  color: var(--crm-ink);
 }
 
-.cat-icon {
-  color: var(--crm-text-muted);
+.root-cat-item.active {
+  background: var(--crm-brand-soft);
+  border-color: var(--crm-brand-border);
+}
+
+.rci-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--crm-bg-subtle);
+  color: var(--crm-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-.cat-arrow {
-  margin-left: auto;
-  color: var(--crm-text-subtle);
-  transition: transform 0.18s ease;
+.root-cat-item.active .rci-icon {
+  background: #ffffff;
+  color: var(--crm-brand-active);
 }
 
-.cat-arrow.folded {
-  transform: rotate(-90deg);
-}
-
-.menu-sub-list {
+.rci-text {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.menu-sub-item {
+.rci-text strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--crm-ink);
+}
+
+.root-cat-item.active .rci-text strong {
+  color: var(--crm-brand-active);
+}
+
+.rci-text small {
+  font-size: 11px;
+  color: var(--crm-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rci-arrow {
+  color: var(--crm-text-subtle);
+  flex-shrink: 0;
+}
+
+/* 下钻后的子分类列表（对齐参考图红框 1 简洁排布） */
+.drilled-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.drilled-sub-item {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  height: 36px;
-  padding: 0 10px 0 30px;
+  height: 38px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--crm-text);
-  font-size: 13px;
+  font-size: 13.5px;
   text-align: left;
+  cursor: pointer;
   transition: background-color 0.14s, color 0.14s;
 }
 
-.menu-sub-item:hover {
+.drilled-sub-item:hover {
   background: var(--crm-bg-subtle);
   color: var(--crm-ink);
 }
 
-.menu-sub-item.active {
+.drilled-sub-item.active {
   background: var(--crm-brand-soft);
   color: var(--crm-brand-active);
   font-weight: 600;
 }
 
 .sub-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ext-hint-icon {
+  color: var(--crm-text-subtle);
+}
+
+.drilled-sub-item.active .ext-hint-icon {
+  color: var(--crm-brand-active);
+}
+
+.search-cat-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--crm-bg-hover);
+  color: var(--crm-text-muted);
+  flex-shrink: 0;
+}
+
+.return-all-cats-link {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 0;
+  border-top: 1px solid var(--crm-divider);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--crm-text-muted);
+  cursor: pointer;
+  text-align: left;
+}
+
+.return-all-cats-link:hover {
+  color: var(--crm-brand-active);
 }
 
 .sub-item-badge {
@@ -708,7 +993,7 @@ const currentActiveMeta = computed(() => {
   color: var(--crm-text-muted);
 }
 
-.menu-sub-item.active .sub-item-badge {
+.drilled-sub-item.active .sub-item-badge {
   background: #fde4cf;
   color: var(--crm-brand-active);
 }
@@ -730,7 +1015,7 @@ const currentActiveMeta = computed(() => {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding-top: 8px;
+  padding-top: 10px;
 }
 
 .collapsed-grp-btn {
@@ -742,6 +1027,7 @@ const currentActiveMeta = computed(() => {
   color: var(--crm-text-secondary);
   display: grid;
   place-items: center;
+  cursor: pointer;
 }
 
 .collapsed-grp-btn:hover {
@@ -753,13 +1039,25 @@ const currentActiveMeta = computed(() => {
   color: var(--crm-brand);
 }
 
-/* ==================== 第三栏：右侧二级类目内容工作台 ==================== */
+/* ==================== 第三栏：右侧工作台内容 ==================== */
 .admin-third-content {
   flex: 1;
   min-width: 0;
   padding: 18px 22px 28px;
   display: flex;
   flex-direction: column;
+}
+
+/* 个人设置模式对齐参考图：白色主工作区与左二栏无缝贴合、清爽平铺 */
+.admin-third-content.is-personal-mode {
+  padding: 0;
+  background: #ffffff;
+}
+
+.admin-third-content.is-personal-mode .content-sheet {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .content-sheet {
@@ -779,7 +1077,7 @@ const currentActiveMeta = computed(() => {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 18px 24px 15px;
+  padding: 16px 24px 14px;
   border-bottom: 1px solid var(--crm-divider);
 }
 
@@ -838,9 +1136,13 @@ const currentActiveMeta = computed(() => {
   container-type: inline-size;
   padding: 18px 24px 24px;
   min-width: 0;
+  flex: 1;
 }
 
-/* 让右侧单页卡片自然融入白色主面板，消除双层重边框 */
+.admin-third-content.is-personal-mode .sheet-body {
+  padding: 0;
+}
+
 .sheet-body :deep(.section-card),
 .sheet-body :deep(.logs-card),
 .sheet-body :deep(.fields-main-card),
@@ -943,5 +1245,4 @@ const currentActiveMeta = computed(() => {
     letter-spacing: -0.01em;
   }
 }
-
 </style>
