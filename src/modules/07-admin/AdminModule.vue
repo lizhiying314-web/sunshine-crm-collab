@@ -262,7 +262,7 @@ const allCategories = computed<SecondaryCategory[]>(() => [
   {
     id: 'cat-login',
     title: '平台登录页',
-    summary: '右侧表单 + 左侧贸易背景登录界面、2FA 验证与全屏预览',
+    summary: '品牌标语、贸易插画、账号登录与条款声明',
     items: [
       {
         key: 'platform_login',
@@ -535,12 +535,12 @@ function switchFromLoginToPersonal() {
 
     <!-- ==================== 右侧栏（第三栏）：当前选中项内容区 ==================== -->
     <section class="admin-third-content" :class="{ 'is-personal-mode': currentActiveMeta.groupId === 'cat-personal' }">
-      <div class="content-sheet crm-card">
+      <div class="content-sheet crm-card" :class="{ 'login-sheet': activeMenuKey === 'platform_login' }">
         <CrmPageHeader
           class="sheet-header"
           :title="menuGroups.length ? (currentActiveMeta.pageTitle || currentActiveMeta.label) : '平台管理'"
           :subtitle="
-            menuGroups.length && currentActiveMeta.groupId !== 'cat-personal'
+            menuGroups.length && currentActiveMeta.groupId !== 'cat-personal' && activeMenuKey !== 'platform_login'
               ? currentActiveMeta.desc
               : undefined
           "
@@ -1007,6 +1007,14 @@ function switchFromLoginToPersonal() {
   flex-wrap: wrap;
   padding: 16px 24px 14px;
   border-bottom: 1px solid var(--crm-divider);
+}
+
+.login-sheet .sheet-header {
+  padding-block: 10px;
+}
+
+.login-sheet .sheet-body {
+  padding: 0;
 }
 
 .sheet-header :deep(h1) {

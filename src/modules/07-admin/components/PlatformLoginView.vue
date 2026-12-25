@@ -61,6 +61,27 @@ const errorMsg = ref('')
 const successMsg = ref('')
 const previewFullscreen = ref(false)
 
+const notices = [
+  {
+    title: '使用条款',
+    text: '本测试站供正阳信息团队演示和联调。请使用测试账号和示例数据，勿录入真实客户资料、付款凭证或业务密钥。',
+  },
+  {
+    title: '隐私说明',
+    text: '本测试站在当前浏览器中保存账号资料、测试密码和操作记录。勾选“记住登录状态”后，重新打开浏览器仍可恢复会话。请勿使用真实密码。',
+  },
+  {
+    title: '安全提示',
+    text: '短信验证码和快捷登录仅用于测试。在共用设备上，请取消勾选“记住登录状态”，并在使用后退出登录。',
+  },
+]
+const noticeDialog = ref<HTMLDialogElement>()
+const activeNotice = ref(notices[0])
+function openNotice(item: typeof notices[number]) {
+  activeNotice.value = item
+  noticeDialog.value?.showModal()
+}
+
 // 第二步：2FA 双因素挑战状态
 const pending2fa = ref<{
   challengeId: string
@@ -270,6 +291,10 @@ function handleLogoutToLogin() {
 
 useModalEsc([
   () => {
+    if (noticeDialog.value?.open) {
+      noticeDialog.value.close()
+      return true
+    }
     if (previewFullscreen.value && !props.fullscreen) {
       previewFullscreen.value = false
       return true
@@ -283,54 +308,35 @@ useModalEsc([
   <div
     class="login-canvas"
     :class="{ 'is-fullscreen': isFullOverlay }"
-    :style="{ backgroundImage: `url(${loginBgUrl})` }"
   >
-    <!-- 左上角轻量品牌徽标（与左侧主视觉融为一体） -->
-    <div class="canvas-brand-corner">
-      <img :src="logoUrl" alt="SUNSHINE" class="corner-logo" />
-      <span class="corner-sep"></span>
-      <span class="corner-tag">全球再生资源 B2B 交易与客户协同平台</span>
-    </div>
+    <header class="brand-bar">
+      <div class="brand">
+        <img :src="logoUrl" alt="SUNSHINE" />
+        <span>连接全球再生资源，让贸易更简单</span>
+      </div>
+      <div v-if="!props.fullscreen" class="preview-tools">
+        <span v-if="authenticatedAccount && !isFullOverlay" class="session-label">
+          已登录 · {{ authenticatedAccount.name }}
+        </span>
+        <button v-if="crmAuthSession.isLoggedIn && !isFullOverlay" type="button" @click="handleLogoutToLogin">
+          <LogOut :size="14" /> 退出登录
+        </button>
+        <button type="button" @click="previewFullscreen = !previewFullscreen">
+          <Minimize2 v-if="previewFullscreen" :size="14" />
+          <Maximize2 v-else :size="14" />
+          {{ previewFullscreen ? '退出全屏 (Esc)' : '全屏预览' }}
+        </button>
+      </div>
+    </header>
 
-    <!-- 右上角极简悬浮工具 -->
-    <div v-if="!props.fullscreen" class="canvas-corner-tools">
-      <span class="current-pill">
-        {{
-          authenticatedAccount
-            ? `已登录：${authenticatedAccount.name}`
-            : `未登录（视角：${store.currentUser.value.name}）`
-        }}
-      </span>
-      <button
-        v-if="crmAuthSession.isLoggedIn && !isFullOverlay"
-        type="button"
-        class="ghost-tool-btn"
-        @click="handleLogoutToLogin"
-      >
-        <LogOut :size="13" />
-        退出登录
-      </button>
-      <button
-        type="button"
-        class="ghost-tool-btn"
-        @click="previewFullscreen = !previewFullscreen"
-      >
-        <Minimize2 v-if="previewFullscreen" :size="13" />
-        <Maximize2 v-else :size="13" />
-        {{ previewFullscreen ? '退出全屏 (ESC)' : '全屏预览' }}
-      </button>
-    </div>
-
-    <!-- 主舞台：左侧完整展现国际再生资源贸易插画背景，右侧放置极简登录表单卡片 -->
     <div class="login-stage-row">
-      <div class="login-right-anchor">
+      <img class="login-visual" :src="loginBgUrl" alt="再生资源贸易港口、货轮与物流网络插画" />
+      <section class="login-right-anchor" aria-labelledby="login-heading">
         <div class="login-card">
-          <!-- 表单头 -->
-          <header class="login-header">
-            <img :src="logoUrl" alt="SUNSHINE" class="login-logo" />
+          <header class="login-header" id="login-heading">
             <template v-if="loginStep === 'credentials'">
               <h1>账号登录</h1>
-              <p>欢迎使用正阳信息 SUNSHINE CRM 业务工作台</p>
+              <p>欢迎使用正阳信息 SUNSHINE CRM</p>
             </template>
             <template v-else-if="loginStep === '2fa' && pending2fa">
               <h1>
@@ -419,9 +425,10 @@ useModalEsc([
             </div>
 
             <div class="form-item">
-              <span>验证码</span>
+              <label for="login-captcha">验证码</label>
               <div class="captcha-row">
                 <input
+                  id="login-captcha"
                   v-model="verifyInput"
                   type="text"
                   maxlength="4"
@@ -440,14 +447,17 @@ useModalEsc([
               </div>
             </div>
 
-            <label class="remember-line"><input v-model="simulateAbnormal" type="checkbox" /> 模拟异地登录（测试）</label>
-            <label class="remember-line">
-              <input v-model="rememberMe" type="checkbox" />
-              <span>记住登录状态</span>
-            </label>
+            <div class="login-options">
+              <label class="remember-line">
+                <input v-model="rememberMe" type="checkbox" /> 记住登录状态
+              </label>
+              <label class="remember-line">
+                <input v-model="simulateAbnormal" type="checkbox" /> 模拟异地登录（测试）
+              </label>
+            </div>
 
             <button type="submit" class="login-primary-btn login-submit-btn">
-              登 录
+              登录
             </button>
           </form>
 
@@ -528,9 +538,10 @@ useModalEsc([
               type="button"
               class="quick-demo-toggle"
               :class="{ open: showDemoQuick }"
+              :aria-expanded="showDemoQuick"
               @click="showDemoQuick = !showDemoQuick"
             >
-              <span>测试环境团队账号快捷入口（仅供本地联调）</span>
+              <span>测试账号快捷登录</span>
               <ChevronDown :size="14" class="qd-chevron" />
             </button>
 
@@ -580,148 +591,142 @@ useModalEsc([
             </div>
           </div>
         </div>
-
-        <footer class="login-copyright">
-          © 2026 正阳信息 · SUNSHINE International Recycling B2B Platform
-        </footer>
-      </div>
+      </section>
     </div>
+
+    <footer class="login-footer">
+      <nav aria-label="条款与声明">
+        <button v-for="item in notices" :key="item.title" type="button" @click="openNotice(item)">
+          {{ item.title }}
+        </button>
+      </nav>
+      <span>© 2026 正阳信息 · SUNSHINE CRM</span>
+    </footer>
+
+    <dialog ref="noticeDialog" class="notice-dialog" aria-labelledby="notice-title">
+      <h2 id="notice-title">{{ activeNotice.title }}</h2>
+      <p>{{ activeNotice.text }}</p>
+      <form method="dialog"><button class="crm-btn crm-btn-primary">关闭</button></form>
+    </dialog>
   </div>
 </template>
 
 <style scoped>
 .login-canvas {
-  position: relative;
-  min-height: calc(100vh - 180px);
-  padding: 64px 28px 32px;
-  border-radius: 16px;
-  background-color: #f4f7fa;
-  background-size: cover;
-  background-position: left center;
-  background-repeat: no-repeat;
-  border: 1px solid var(--crm-border);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  overflow: hidden;
+  container-type: inline-size;
+  min-height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+  background: white;
+  color: var(--crm-ink);
+  --bar-padding: 24px;
+  --visual-limit: max(390px, calc(100dvh - 342px));
 }
 
 .login-canvas.is-fullscreen {
   position: fixed;
   inset: 0;
   z-index: 220;
-  min-height: 100vh;
-  border: 0;
-  border-radius: 0;
-  padding: 72px 48px 36px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  --bar-padding: clamp(24px, 4vw, 80px);
+  --visual-limit: calc(100dvh - 184px);
 }
 
-.canvas-brand-corner {
-  position: absolute;
-  top: 20px;
-  left: 24px;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow: 0 2px 10px rgba(24, 39, 60, 0.04);
-}
-
-.corner-logo {
-  height: 22px;
-  width: auto;
-  object-fit: contain;
-}
-
-.corner-sep {
-  width: 1px;
-  height: 13px;
-  background: var(--crm-border-strong);
-}
-
-.corner-tag {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--crm-text-secondary);
-}
-
-.canvas-corner-tools {
-  position: absolute;
-  top: 20px;
-  right: 24px;
+.brand-bar, .brand, .preview-tools, .preview-tools button,
+.login-footer, .login-footer nav, .login-options {
   display: flex;
   align-items: center;
-  gap: 8px;
 }
 
-.current-pill {
-  font-size: 12px;
-  color: var(--crm-text-secondary);
-  padding: 5px 11px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(6px);
-  border: 1px solid var(--crm-border);
+.brand-bar {
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px var(--bar-padding);
+  border-bottom: 1px solid var(--crm-divider);
+  flex-wrap: wrap;
 }
 
-.ghost-tool-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 1px solid var(--crm-border);
-  background: rgba(255, 255, 255, 0.92);
-  font-size: 12px;
+.brand {
+  gap: 20px;
+  font-size: 15px;
+  font-weight: 500;
   color: var(--crm-text-secondary);
+  letter-spacing: .04em;
+}
+
+.brand img {
+  width: 116px;
+  height: auto;
+  flex: none;
+}
+
+.is-fullscreen .brand img { width: 144px; }
+.brand span {
+  padding-left: 20px;
+  border-left: 1px solid var(--crm-border-strong);
+}
+
+.preview-tools {
+  gap: 12px;
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.preview-tools button, .login-footer button {
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s;
+  background: transparent;
+  border: 0;
+  color: var(--crm-text-secondary);
+  font-size: inherit;
+  gap: 6px;
+  padding: 6px 0;
 }
 
-.ghost-tool-btn:hover {
-  border-color: var(--crm-border-strong);
-  color: var(--crm-ink);
+.preview-tools button:hover, .login-footer button:hover {
+  color: var(--crm-brand-active);
 }
 
 .login-stage-row {
-  width: 100%;
-  max-width: 1280px;
-  margin: 0 auto;
-  display: flex;
-  justify-content: flex-end;
+  width: min(100%, 1440px);
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(340px, 1fr);
   align-items: center;
-  padding-right: clamp(12px, 4vw, 64px);
+  padding: 20px var(--bar-padding);
+  gap: clamp(24px, 4cqw, 70px);
+}
+
+.login-visual {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  max-height: var(--visual-limit);
+  object-fit: cover;
+  object-position: left center;
+  border-radius: 18px;
 }
 
 .login-right-anchor {
   width: 100%;
-  max-width: 416px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
+  max-width: 378px;
+  justify-self: center;
 }
 
 .login-card {
-  width: 100%;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(226, 232, 240, 0.95);
-  border-radius: 18px;
-  padding: 36px 34px 28px;
-  box-shadow:
-    0 4px 14px rgba(20, 34, 54, 0.05),
-    0 24px 56px rgba(20, 34, 54, 0.1);
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
 }
+
+.login-options {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.remember-line input { accent-color: var(--crm-brand); }
 
 .login-header {
   display: flex;
@@ -729,18 +734,11 @@ useModalEsc([
   align-items: flex-start;
 }
 
-.login-logo {
-  height: 30px;
-  width: auto;
-  object-fit: contain;
-  margin-bottom: 14px;
-}
-
 .login-header h1 {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 21px;
+  font-size: 26px;
   font-weight: 650;
   color: var(--crm-ink);
   letter-spacing: -0.01em;
@@ -752,7 +750,7 @@ useModalEsc([
 
 .login-header p {
   margin-top: 5px;
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--crm-text-muted);
   line-height: 1.55;
 }
@@ -815,8 +813,9 @@ useModalEsc([
 }
 
 .login-input {
+  min-width: 0;
   width: 100%;
-  height: 42px;
+  height: 44px;
   padding: 0 13px;
   border-radius: 10px;
   border: 1px solid var(--crm-border-strong);
@@ -960,10 +959,10 @@ useModalEsc([
 .login-primary-btn {
   margin-top: 2px;
   width: 100%;
-  height: 44px;
+  height: 46px;
   border: 0;
-  border-radius: 10px;
-  background: var(--crm-brand);
+  border-radius: 24px;
+  background: #d65409;
   color: #ffffff;
   font-size: 14.5px;
   font-weight: 600;
@@ -973,7 +972,7 @@ useModalEsc([
 }
 
 .login-primary-btn:hover {
-  background: var(--crm-brand-hover);
+  background: var(--crm-brand-active);
 }
 
 .login-primary-btn:active {
@@ -1135,46 +1134,53 @@ useModalEsc([
   color: #ffffff;
 }
 
-.login-copyright {
-  font-size: 11.5px;
-  color: #6b7a90;
-  text-align: center;
+.login-footer {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 24px;
+  border-top: 1px solid var(--crm-divider);
+  color: var(--crm-text-muted);
+  font-size: 12px;
+  padding: 13px 16px;
 }
 
-@media (max-width: 900px) {
-  .login-stage-row {
-    justify-content: center;
-    padding-right: 0;
-  }
+.login-footer button { padding-inline: 14px; }
+.login-footer button + button { box-shadow: -1px 0 var(--crm-border); }
 
-  .canvas-brand-corner {
-    position: static;
-    align-self: flex-start;
-    margin-bottom: 14px;
-  }
-
-  .canvas-corner-tools {
-    position: static;
-    align-self: flex-end;
-    margin-bottom: 14px;
-  }
+.notice-dialog {
+  margin: auto;
+  padding: 28px;
+  width: min(420px, 90vw);
+  border: none;
+  border-radius: 16px;
+  color: var(--crm-ink);
 }
 
-@media (max-width: 560px) {
-  .login-card {
-    padding: 28px 20px 22px;
-  }
+.notice-dialog::backdrop { background: rgb(24 39 60 / 38%); }
+.notice-dialog h2 { font-size: 18px; }
+.notice-dialog p { margin: 16px 0 24px; line-height: 1.8; font-size: 14px; }
+.notice-dialog form { text-align: right; }
 
-  .corner-tag {
-    display: none;
-  }
+@media (max-height: 830px) {
+  .login-canvas:not(.is-fullscreen) .login-card { gap: 14px; }
+  .login-canvas:not(.is-fullscreen) .login-form { gap: 12px; }
+  .login-canvas:not(.is-fullscreen) .login-footer { padding-block: 8px; }
+}
 
-  .corner-sep {
-    display: none;
-  }
+@container (max-width: 860px) {
+  .brand { font-size: 13px; gap: 12px; }
+  .brand span { padding-left: 12px; }
+  .session-label { display: none; }
+}
 
-  .demo-account-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+@container (max-width: 700px) {
+  .brand-bar { justify-content: center; padding-inline: 12px; }
+  .brand { flex-direction: column; gap: 6px; }
+  .brand span { padding: 0; border: none; }
+  .login-stage-row { grid-template-columns: minmax(0, 1fr); padding: 20px 12px; }
+  .login-visual { width: min(100%, 378px); height: 156px; justify-self: center; }
+  .login-header h1 { font-size: 22px; }
+  .login-footer { flex-direction: column; }
+  .demo-account-grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
