@@ -16,7 +16,7 @@ import {
 } from 'lucide-vue-next'
 import type { UserRole } from '../../../shared/types'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
-import type { LlmModelConfig, LlmProviderType } from '../adminTypes'
+import type { AiFunctionKey, LlmModelConfig, LlmProviderType } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
 import { useModalEsc } from '../useModalEsc'
 
@@ -27,7 +27,7 @@ const props = defineProps<{
 const store = useCrmStore()
 const { adminState, appendAuditLog, isCurrentUserAdmin, requireAdminAction } = useAdminState()
 
-const activeScenarioKey = ref<'backcheck' | 'credit' | 'followup'>('backcheck')
+const activeScenarioKey = ref<AiFunctionKey>('backcheck')
 const previewCompanyId = ref<string>(store.state.companies[0]?.id || 'comp-meridian')
 const testingModelIds = reactive(new Set<string>())
 const testTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -115,11 +115,13 @@ function onToggleModelEnabled(model: LlmModelConfig, event: Event) {
     return
   }
   model.enabled = checked
+  appendAuditLog({ actionCategory: 'AI模型与脱敏配置', targetLabel: model.brandName,
+    summary: (checked ? '启用' : '停用') + '模型 ' + model.modelId })
 }
 
 // 模拟模型网关连通性测速（支持多卡并发且卸载安全清理）
 function testModelConnection(model: LlmModelConfig) {
-  if (testingModelIds.has(model.id)) return
+  if (!requireAdminAction('测试模型连通性') || testingModelIds.has(model.id)) return
   testingModelIds.add(model.id)
   const existing = testTimers.get(model.id)
   if (existing) clearTimeout(existing)
@@ -136,7 +138,7 @@ function testModelConnection(model: LlmModelConfig) {
     model.healthStatus = 'healthy'
     testingModelIds.delete(model.id)
     testTimers.delete(model.id)
-    notifyToast(`模型网关「${model.brandName} · ${model.modelId}」握手成功，响应耗时 ${simulatedMs} ms！`)
+    notifyToast(`模型网关「${model.brandName} · ${model.modelId}」模拟测试完成，响应耗时 ${simulatedMs} ms！`)
   }, 320)
 
   testTimers.set(model.id, timer)
@@ -147,6 +149,8 @@ function setFallbackModel(target: LlmModelConfig) {
   adminState.llmModels.forEach((m) => {
     m.isFallback = m.id === target.id
   })
+  appendAuditLog({ actionCategory: 'AI模型与脱敏配置', targetLabel: target.brandName,
+    summary: '切换备用模型为 ' + target.modelId })
   notifyToast(`已将「${target.brandName}」设为全局高可用容灾备用 (Fallback) 模型`, 'info')
 }
 
@@ -365,12 +369,16 @@ const sanitizedPayloadPreview = computed(() => {
 const renderedAiOutputPreview = computed(() => {
   const c = previewCompany.value
   if (!c) return ''
+  if (!activeScenario.value.enabled) return '此功能已停用'
   if (activeScenarioKey.value === 'backcheck') {
     return `【${assignedModelForScenario.value?.brandName} 背调输出】\n• 规模核验：${c.aiCredit.companyScale}\n• 海关提单：${c.aiCredit.importExportRecords}\n• 合规记录：${c.aiCredit.newsAndCompliance}\n• 证据来源：${c.aiCredit.evidenceSources.join(' / ')}`
   }
   if (activeScenarioKey.value === 'credit') {
     return `【${assignedModelForScenario.value?.brandName} 信用预评建议】\n• 建议信用等级：${c.aiCredit.suggestedGrade} 级（当前人工确认：${c.aiCredit.confirmedGrade}）\n• 独立维度拆分（严禁混同）：平台活跃度=[${c.aiCredit.platformActivityLevel}] · 付费意向=[${c.aiCredit.paymentIntentLevel}]\n• 人工复核提示：需业务员或主管在 06 模块核对提单后点击确认生效并留痕。`
   }
+  if (activeScenarioKey.value === 'customs_compliance') return c.aiCredit.importExportRecords + ' · ' + c.aiCredit.newsAndCompliance
+  if (activeScenarioKey.value === 'email_polish') return c.aiCredit.englishReplyDraft
+  if (activeScenarioKey.value === 'dedup_normalize') return c.name.trim().toUpperCase().replace(/\\s+/g, ' ')
   return `【${assignedModelForScenario.value?.brandName} 双语跟进建议】\n• 破冰切入点：${c.aiCredit.suggestedTopics.join('；') || '结合近期再生行情发起问候'}\n• 英文回复草稿：\n"${c.aiCredit.englishReplyDraft}"`
 })
 
@@ -414,9 +422,9 @@ useModalEsc([
         <div>
           <h3>
             <Bot :size="17" />
-            多语言大模型接入网关（支持 DeepSeek、ChatGPT、Gemini 等多模型并存与主备路由）
+            模型接入
           </h3>
-          <p>支持按业务场景分配最优大模型（如 DeepSeek 负责深度背调与信用推理，ChatGPT / Gemini 负责地道双语商务话术），故障自动切换备用模型。</p>
+          <p>每个功能可独立指定模型。主模型停用时优先使用已启用的备用模型。</p>
         </div>
         <div class="head-actions">
           <button class="crm-btn crm-btn-outline" @click="openCreateModelModal">
@@ -469,7 +477,7 @@ useModalEsc([
           <div class="llm-status-bar tabular-nums">
             <span v-if="m.latencyMs" class="crm-badge crm-badge-success">
               <CheckCircle2 :size="12" />
-              在线 {{ m.latencyMs }} ms
+              模拟 {{ m.latencyMs }} ms
             </span>
             <span v-else class="crm-badge crm-badge-neutral">待连通性测试</span>
 
@@ -479,7 +487,7 @@ useModalEsc([
               :key="sc.key"
               class="crm-badge crm-badge-brand"
             >
-              主力：{{ sc.key === 'backcheck' ? '企业背调' : sc.key === 'credit' ? '信用预评' : '双语话术' }}
+              {{ sc.title }}
             </span>
           </div>
 
@@ -575,7 +583,7 @@ useModalEsc([
           @click="activeScenarioKey = tpl.key"
         >
           <Sparkles :size="14" />
-          <span>{{ tpl.title }}</span>
+          <span>{{ tpl.title }} · {{ adminState.llmModels.find(m => m.id === tpl.assignedModelConfigId)?.brandName }}</span>
           <span class="crm-badge" :class="tpl.enabled ? 'crm-badge-teal' : 'crm-badge-neutral'">
             {{ tpl.enabled ? '开启' : '停用' }}
           </span>
@@ -592,7 +600,7 @@ useModalEsc([
         <div class="pw-left">
           <div class="pw-row">
             <label class="inline-switch">
-              <input v-model="activeScenario.enabled" type="checkbox" />
+              <input :disabled="!isCurrentUserAdmin()" v-model="activeScenario.enabled" type="checkbox" />
               <strong>启用「{{ activeScenario.title }}」能力</strong>
             </label>
 
@@ -602,12 +610,13 @@ useModalEsc([
             </label>
           </div>
 
-          <p class="sc-sub">{{ activeScenario.subtitle }}</p>
+          <p class="sc-sub">{{ activeScenario.moduleLabel }} · {{ activeScenario.subtitle }}</p>
+          <p v-if="isUsingFallbackRoute" class="sc-sub">指定模型已停用，当前使用 {{ assignedModelForScenario?.brandName }}</p>
 
           <div class="form-grid-2" style="margin-top: 12px">
             <label class="field-item">
               <span>指定调用的大语言模型网关</span>
-              <select v-model="activeScenario.assignedModelConfigId" class="crm-select">
+              <select :disabled="!isCurrentUserAdmin()" v-model="activeScenario.assignedModelConfigId" class="crm-select">
                 <option
                   v-for="m in adminState.llmModels"
                   :key="m.id"
@@ -649,7 +658,7 @@ useModalEsc([
           <label class="field-item">
             <span>系统提示词模板 (System Prompt)</span>
             <textarea
-              v-model="activeScenario.systemPrompt"
+              :disabled="!isCurrentUserAdmin()" v-model="activeScenario.systemPrompt"
               rows="5"
               class="crm-textarea mono-area"
             />
@@ -687,7 +696,7 @@ useModalEsc([
 
           <div class="payload-box">
             <div class="box-label">
-              1. 经脱敏边界过滤后实际发送给 {{ assignedModelForScenario?.brandName }} 的上下文
+              1. 经脱敏边界过滤后模拟发送给 {{ assignedModelForScenario?.brandName }} 的上下文
               <span v-if="isUsingFallbackRoute" class="crm-badge crm-badge-warning">主力停用 · 已自动路由至备用模型</span>：
             </div>
             <pre>{{ sanitizedPayloadPreview }}</pre>
@@ -811,7 +820,7 @@ useModalEsc([
 
 .llm-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns:minmax(0,1fr);
   gap: 14px;
 }
 
@@ -1211,9 +1220,6 @@ useModalEsc([
 }
 
 @media (max-width: 1220px) {
-  .llm-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .prompt-workbench,
   .boundary-cols {
     grid-template-columns: minmax(0, 1fr);
@@ -1227,4 +1233,12 @@ useModalEsc([
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.llm-grid .llm-item { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.45fr); gap:12px 24px; align-items:center }
+.llm-item > * { min-width:0; flex-wrap:wrap; overflow-wrap:anywhere }
+.llm-grid .llm-foot { justify-content:flex-end; border:0; padding:0; margin:0 }
+.llm-grid .llm-status-bar { border:0; margin:0; padding:0 }
+.scenario-tabs { flex-wrap:wrap }
+.prompt-workbench > * { min-width:0 }
+@media(max-width:900px) { .llm-grid .llm-item {grid-template-columns:minmax(0,1fr)} }
 </style>

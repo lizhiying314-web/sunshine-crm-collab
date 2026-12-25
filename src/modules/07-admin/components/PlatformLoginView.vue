@@ -53,6 +53,7 @@ const password = ref('')
 const verifyInput = ref('')
 const verifyCode = ref('S8K4')
 const showPassword = ref(false)
+const simulateAbnormal = ref(false)
 const rememberMe = ref(true)
 const showForgotTip = ref(false)
 const showDemoQuick = ref(false)
@@ -63,7 +64,8 @@ const previewFullscreen = ref(false)
 // 第二步：2FA 双因素挑战状态
 const pending2fa = ref<{
   challengeId: string
-  channel: 'email' | 'authenticator'
+  channel: 'sms' | 'email' | 'authenticator'
+  reasonLabel: string
   targetLabel: string
   demoCodeHint: string
   accountName: string
@@ -167,6 +169,7 @@ function handleLoginOutcome(res: LoginResultPayload) {
     pending2fa.value = {
       challengeId: res.challengeId,
       channel: res.channel,
+      reasonLabel: res.reasonLabel,
       targetLabel: res.targetLabel,
       demoCodeHint: res.demoCodeHint,
       accountName: res.accountName,
@@ -230,6 +233,7 @@ function handleLoginSubmit() {
     identifier: identifier.value,
     password: password.value,
     rememberMe: rememberMe.value,
+    simulateAbnormalEnvironment: simulateAbnormal.value,
     method: '密码登录',
   })
   handleLoginOutcome(res)
@@ -436,6 +440,7 @@ useModalEsc([
               </div>
             </div>
 
+            <label class="remember-line"><input v-model="simulateAbnormal" type="checkbox" /> 模拟异地登录（测试）</label>
             <label class="remember-line">
               <input v-model="rememberMe" type="checkbox" />
               <span>记住登录状态</span>
@@ -453,7 +458,7 @@ useModalEsc([
             @submit.prevent="handleVerify2faSubmit"
           >
             <label class="form-item">
-              <span>6 位动态安全码</span>
+              <span>{{ pending2fa.reasonLabel }} · {{ pending2fa.channel === 'sms' ? '安全手机短信验证码' : '动态安全码' }}</span>
               <input
                 v-model="twoFactorInput"
                 type="text"

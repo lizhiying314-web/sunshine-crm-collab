@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Building2,
   CheckCircle2,
-  Clock,
   Copy,
   CreditCard,
   Download,
@@ -17,7 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-vue-next'
-import { CrmEmptyState, CrmStatCard } from '../../../shared/ui'
+import { CrmEmptyState } from '../../../shared/ui'
 import {
   formatNowTimestamp,
   maskSensitiveText,
@@ -31,15 +30,19 @@ import type {
   OrderPaymentStatus,
   PlatformOrderItem,
 } from '../adminTypes'
-import { useAdminState } from '../useAdminState'
+import { canAccountPerform, useAdminState } from '../useAdminState'
 import { useModalEsc } from '../useModalEsc'
 
-const props = defineProps<{
-  filterPreset?: 'all' | 'pending' | 'paid'
-}>()
 
 const store = useCrmStore()
-const { adminState, appendAuditLog, requireAdminAction } = useAdminState()
+const { adminState, appendAuditLog } = useAdminState()
+function requireOrderAction(action: 'canEdit' | 'canCreate') {
+  const id = store.currentUser.value.id
+  const profile = adminState.permissions.find(p => p.accountId === id)
+  if (canAccountPerform(id, '07-3-1', action) && (action === 'canCreate' || profile?.canEditRecord)) return true
+  notifyToast('当前账号没有这一订单操作权限', 'warning')
+  return false
+}
 
 const keyword = ref('')
 const tierFilter = ref<'all' | OrderMembershipTier>('all')
@@ -50,18 +53,6 @@ const methodFilter = ref<'all' | OrderPaymentMethod>('all')
 const selectedOrderId = ref<string | null>(null)
 const remarkDraft = ref('')
 
-watch(
-  () => props.filterPreset,
-  (preset) => {
-    selectedOrderId.value = null
-    if (preset === 'paid') {
-      statusFilter.value = 'paid'
-    } else {
-      statusFilter.value = 'all'
-    }
-  },
-  { immediate: true }
-)
 
 const viewingOrder = computed<PlatformOrderItem | null>(() => {
   if (!selectedOrderId.value) return null
@@ -72,40 +63,21 @@ watch(viewingOrder, (ord) => {
   remarkDraft.value = ord?.remark || ''
 })
 
-// ==================== 统计指标 ====================
-const kpiStats = computed(() => {
-  const list = adminState.platformOrders
-  const paidList = list.filter((o) => o.paymentStatus === 'paid')
-  const totalPaidUsd = paidList.reduce(
-    (sum, o) => sum + (o.currency === 'USD' ? o.paidAmount : Math.round(o.paidAmount / 7.2)),
-    0
-  )
-  const pendingVerifyCount = list.filter(
-    (o) => o.paymentStatus === 'pending_verify' || o.paymentStatus === 'unpaid'
-  ).length
-  const pendingCrmSyncCount = list.filter(
-    (o) => o.paymentStatus === 'paid' && o.crmSyncState !== 'synced'
-  ).length
-  return {
-    totalCount: list.length,
-    totalPaidUsd,
-    pendingVerifyCount,
-    pendingCrmSyncCount,
-  }
-})
+const startDate = ref('')
+const endDate = ref('')
+const dateField = ref<'createdAt' | 'paidAt'>('createdAt')
+function clearFilters() {
+  startDate.value = endDate.value = keyword.value = ''
+  dateField.value = 'createdAt'
+  tierFilter.value = statusFilter.value = methodFilter.value = 'all'
+}
 
 const filteredOrders = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   return adminState.platformOrders.filter((ord) => {
-    if (props.filterPreset === 'pending') {
-      const isPendingItem =
-        ord.paymentStatus === 'pending_verify' ||
-        ord.paymentStatus === 'unpaid' ||
-        (ord.paymentStatus === 'paid' && ord.crmSyncState !== 'synced')
-      if (!isPendingItem) return false
-    } else if (props.filterPreset === 'paid' && ord.paymentStatus !== 'paid') {
-      return false
-    }
+    const date = ord[dateField.value]?.slice(0, 10)
+    if (startDate.value && (!date || date < startDate.value)) return false
+    if (endDate.value && (!date || date > endDate.value)) return false
 
     if (tierFilter.value !== 'all' && ord.membershipTier !== tierFilter.value) return false
     if (statusFilter.value !== 'all' && ord.paymentStatus !== statusFilter.value) return false
@@ -178,7 +150,7 @@ async function copyOrderNo(orderNo: string) {
 
 // ==================== 核心业务联动动作 ====================
 function handlePullPlatformOrders() {
-  if (!requireAdminAction('拉取同步平台订单')) return
+  if (!requireOrderAction('canEdit')) return
   const now = formatNowTimestamp()
   adminState.platformOrders.forEach((o) => {
     o.lastSyncedAt = now
@@ -248,7 +220,7 @@ function handlePullPlatformOrders() {
 }
 
 function confirmWirePaymentReceived(ord: PlatformOrderItem) {
-  if (!requireAdminAction('确认银行水单核销到账')) return
+  if (!requireOrderAction('canEdit')) return
   const now = formatNowTimestamp()
   ord.paymentStatus = 'paid'
   ord.paidAt = now
@@ -269,7 +241,7 @@ function confirmWirePaymentReceived(ord: PlatformOrderItem) {
 }
 
 function syncOrderToCompanyMembership(ord: PlatformOrderItem) {
-  if (!requireAdminAction('同步订单至客户会员档案')) return
+  if (!requireOrderAction('canEdit')) return
   if (ord.paymentStatus !== 'paid') {
     notifyToast('仅【已支付】状态的订单可同步开通客户会员周期', 'warning')
     return
@@ -326,7 +298,7 @@ function syncOrderToCompanyMembership(ord: PlatformOrderItem) {
 }
 
 function saveOrderRemark(ord: PlatformOrderItem) {
-  if (!requireAdminAction('保存订单核对备注')) return
+  if (!requireOrderAction('canEdit')) return
   const now = formatNowTimestamp()
   ord.remark = remarkDraft.value.trim()
   ord.syncLogs.push({
@@ -334,6 +306,8 @@ function saveOrderRemark(ord: PlatformOrderItem) {
     actor: store.currentUser.value.name,
     action: `更新订单财务/运营备注：${ord.remark || '（清空备注）'}`,
   })
+  appendAuditLog({ actionCategory: '平台审核与同步', actionType: '编辑资料', targetEntity: '平台订单',
+    targetLabel: ord.orderNo, companyId: ord.companyId, summary: '更新订单核对备注' })
   notifyToast('订单备注已保存并记入流转轨迹！')
 }
 
@@ -372,7 +346,7 @@ function recalcSuggestedAmount() {
 }
 
 function openCreateOrderModal() {
-  if (!requireAdminAction('手工登记线下平台订单')) return
+  if (!requireOrderAction('canCreate')) return
   const firstComp = selectableCompanies.value[0]
   createForm.companyId = firstComp?.id || ''
   createForm.operatorName = firstComp?.ownerName || '黄家宝'
@@ -397,7 +371,7 @@ function onCreateCompanyChange() {
 }
 
 function handleCreateOrderSubmit() {
-  if (!requireAdminAction('保存补录平台订单')) return
+  if (!requireOrderAction('canCreate')) return
   const comp = store.state.companies.find((c) => c.id === createForm.companyId)
   if (!comp) {
     notifyToast('请选择订单归属的目标公司客户', 'warning')
@@ -472,6 +446,10 @@ function handleCreateOrderSubmit() {
 }
 
 function exportOrdersCsv() {
+  const profile = adminState.permissions.find(p => p.accountId === store.currentUser.value.id)
+  if (!profile?.canExportData || !profile.level3Perms.some(p => p.code === '07-3-1' && p.canView && p.canImportExport)) {
+    return notifyToast('当前账号没有订单导出权限', 'warning')
+  }
   if (!filteredOrders.value.length) {
     notifyToast('当前筛选条件下没有可导出的订单记录', 'warning')
     return
@@ -849,43 +827,9 @@ useModalEsc([
 
     <!-- ==================== 视图 B：平台同步订单列表 ==================== -->
     <template v-else>
-      <div class="kpi-grid-4">
-        <CrmStatCard
-          label="平台同步总订单"
-          :value="kpiStats.totalCount"
-          unit="笔"
-          hint="关联 06 公司客户真实主档"
-        />
-        <CrmStatCard
-          label="已支付订单总额"
-          :value="`$${kpiStats.totalPaidUsd.toLocaleString('en-US')}`"
-          tone="brand"
-          hint="按实付入账折算 USD 汇总"
-        />
-        <CrmStatCard
-          label="水单待核销 / 待支付"
-          :value="kpiStats.pendingVerifyCount"
-          unit="笔"
-          tone="warning"
-          hint="电汇水单待核验或已出 PI 待付"
-        />
-        <CrmStatCard
-          label="已付待同步客户档案"
-          :value="kpiStats.pendingCrmSyncCount"
-          unit="笔"
-          tone="teal"
-          hint="进入订单详情可一键同步会员周期"
-        />
-      </div>
-
       <section class="crm-card section-card">
         <div class="sec-head">
-          <div>
-            <h3>SUNSHINE 平台会员订单同步中心</h3>
-            <p>
-              实时同步现有平台会员新签、续费与升级补差订单；点击任意订单号或【详情】可进入独立订单详情页核销水单、同步开通 06 客户会员周期。
-            </p>
-          </div>
+          <h3>会员订单</h3>
           <div class="head-actions">
             <button type="button" class="crm-btn crm-btn-soft" @click="handlePullPlatformOrders">
               <RefreshCw :size="14" />
@@ -927,6 +871,7 @@ useModalEsc([
             <option value="pending_verify">水单待核销</option>
             <option value="unpaid">待支付</option>
             <option value="refunded">已退款</option>
+            <option value="cancelled">已关闭</option>
           </select>
 
           <select v-model="methodFilter" class="crm-select">
@@ -935,7 +880,18 @@ useModalEsc([
             <option value="Stripe 企业信用卡">Stripe 企业信用卡</option>
             <option value="PayPal 跨境商户">PayPal 跨境商户</option>
             <option value="人民币对公转账">人民币对公转账</option>
+            <option value="线下展会水单核销">线下展会水单核销</option>
           </select>
+        </div>
+        <div class="filter-strip">
+          <select class="crm-select" v-model="dateField" aria-label="筛选时间类型">
+            <option value="createdAt">下单时间</option><option value="paidAt">支付时间</option>
+          </select>
+          <input type="date" aria-label="开始日期" class="crm-input" v-model="startDate" :max="endDate" />
+          至
+          <input type="date" aria-label="结束日期" class="crm-input" v-model="endDate" :min="startDate" />
+          <button class="crm-btn crm-btn-outline" @click="clearFilters">重置筛选</button>
+          <span v-if="endDate && startDate > endDate" role="alert">结束日期不能早于开始日期</span>
         </div>
 
         <!-- 订单数据主表 -->
@@ -1199,17 +1155,13 @@ useModalEsc([
 </template>
 
 <style scoped>
+.filter-strip input[type=date] { width: 156px; }
 .orders-tab-wrap {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.kpi-grid-4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
 
 .section-card {
   padding: 20px 22px;
@@ -1790,7 +1742,6 @@ useModalEsc([
 }
 
 @media (max-width: 1080px) {
-  .kpi-grid-4,
   .detail-stepper {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1801,7 +1752,6 @@ useModalEsc([
 }
 
 @media (max-width: 720px) {
-  .kpi-grid-4,
   .detail-stepper,
   .form-grid-2,
   .detail-dl {

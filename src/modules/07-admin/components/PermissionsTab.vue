@@ -2,15 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import {
   AlertTriangle,
-  CheckSquare,
   Crown,
   Eye,
   EyeOff,
   Lock,
-  RotateCcw,
   Save,
   ShieldCheck,
-  Sliders,
 } from 'lucide-vue-next'
 import type { UserRole } from '../../../shared/types'
 import {
@@ -22,7 +19,7 @@ import {
 import type {
   AccountPermissionProfile,
   DataVisibilityScope,
-  ModuleGranularPerm,
+  Level3CategoryPerm,
 } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
 
@@ -31,7 +28,7 @@ const {
   adminState,
   appendAuditLog,
   buildPermissionProfileForAccount,
-  buildRoleDefaultModules,
+  buildRoleDefaultLevel3Perms, syncModulesFromLevel3Perms,
   isCurrentUserAdmin,
   requireAdminAction,
 } = useAdminState()
@@ -195,10 +192,9 @@ const auditorComplianceWarning = computed(() => {
     prof.canAssignLead ||
     prof.canAssignCustomer ||
     prof.canBatchMarketing
-  const hasModuleViolation = prof.modules.some(
-    (m) =>
-      m.canView &&
-      (m.canCreate || m.canEdit || m.canDelete || m.canImport || m.canExport || m.canAssign || m.canSpecial)
+  const hasModuleViolation = prof.level3Perms.some(m =>
+    m.canView && (m.canCreate || (m.canEdit && !m.code.startsWith('07-1-')) ||
+      m.canDelete || m.canImportExport || m.canAssign)
   )
   if (hasGlobalViolation || hasModuleViolation) {
     return '合规预警（规划稿 P14）：当前账号为【审核专员】，规范要求审核岗只看审批资料且禁止认领线索/客户、导出或发起外联营销，建议点击套用「审核岗隔离」模板。'
@@ -206,16 +202,18 @@ const auditorComplianceWarning = computed(() => {
   return ''
 })
 
-function onModuleViewToggle(mod: ModuleGranularPerm) {
-  if (!mod.canView) {
-    mod.canCreate = false
-    mod.canEdit = false
-    mod.canDelete = false
-    mod.canImport = false
-    mod.canExport = false
-    mod.canAssign = false
-    mod.canSpecial = false
-  }
+const columns = [
+  ['canView','查看'], ['canCreate','新建'], ['canEdit','编辑'],
+  ['canDelete','删除'], ['canImportExport','导入导出'], ['canAssign','指派'],
+] as const
+const moduleFilter = ref('07-admin')
+const search = ref('')
+const visibleRows = computed(() => draftProfile.value?.level3Perms.filter(row =>
+  (!moduleFilter.value || row.moduleId === moduleFilter.value) &&
+  (row.code + row.level2Name + row.level3Name).toLowerCase().includes(search.value.trim().toLowerCase())
+))
+function onViewChange(row: Level3CategoryPerm) {
+  if (!row.canView) for (const [key] of columns) row[key] = false
 }
 
 function applyPresetTemplate(preset: 'super_admin' | 'manager' | 'sales' | 'auditor') {
@@ -234,7 +232,8 @@ function applyPresetTemplate(preset: 'super_admin' | 'manager' | 'sales' | 'audi
     auditor: 'auditor',
   }
 
-  prof.modules = buildRoleDefaultModules(roleMap[preset], preset === 'super_admin')
+  prof.level3Perms = buildRoleDefaultLevel3Perms(roleMap[preset], preset === 'super_admin')
+  prof.modules = syncModulesFromLevel3Perms(prof.modules, prof.level3Perms)
 
   if (preset === 'super_admin') {
     prof.visibilityScope = 'all_platform'
@@ -293,22 +292,6 @@ function applyPresetTemplate(preset: 'super_admin' | 'manager' | 'sales' | 'audi
   notifyToast(`已载入预设模板至编辑草稿，点击右上角【保存权限生效】即可正式落库留痕！`, 'info')
 }
 
-function toggleModuleFullRow(mod: ModuleGranularPerm, enableAll: boolean) {
-  if (!requireAdminAction('修改模块级权限')) return
-  if (draftProfile.value?.isSuperAdmin && !enableAll) {
-    notifyToast('最高管理员核心模块权限受系统锁保护', 'warning')
-    return
-  }
-  mod.canView = enableAll
-  mod.canCreate = enableAll
-  mod.canEdit = enableAll
-  mod.canDelete = enableAll
-  mod.canImport = enableAll
-  mod.canExport = enableAll
-  mod.canAssign = enableAll
-  mod.canSpecial = enableAll
-}
-
 function describeProfileSnapshot(p: AccountPermissionProfile): string {
   const enabledMods = p.modules.filter((m) => m.canView).length
   return `可见范围=${p.visibilityScope} · 公海脱敏=${p.maskUnclaimedPool ? '开启' : '免脱敏'} · 启用模块=${enabledMods}/7 · 导出=${p.canExportData ? '允许' : '禁止'} · 删除=${p.canDeleteRecord ? '允许' : '禁止'} · 指派=${p.canAssignCustomer ? '允许' : '禁止'}`
@@ -319,6 +302,8 @@ function saveAccountPermissions() {
   const draft = draftProfile.value
   const acc = selectedAccount.value
   if (!draft || !acc) return
+  if (!canEditPerm.value) return
+  draft.modules = syncModulesFromLevel3Perms(draft.modules, draft.level3Perms)
   if (auditorComplianceWarning.value) {
     notifyToast('审核岗仅能查阅审批资料，请先套用审核岗隔离模板。', 'warning')
     return
@@ -326,7 +311,13 @@ function saveAccountPermissions() {
 
   const storedIdx = adminState.permissions.findIndex((p) => p.accountId === acc.id)
   const beforeSnap = storedIdx >= 0 ? describeProfileSnapshot(adminState.permissions[storedIdx]) : '初始默认配置'
-
+  const previous = adminState.permissions[storedIdx]
+  const changes = draft.level3Perms.flatMap(row => {
+    const old = previous?.level3Perms.find(item => item.code === row.code)
+    const changed = columns.filter(([key]) => row[key] !== old?.[key])
+      .map(([key,label]) => (row[key] ? '+' : '−') + label)
+    return changed.length ? [row.level3Name + ' ' + changed.join(' ')] : []
+  })
   draft.updatedAt = formatNowTimestamp()
   draft.updatedBy = store.currentUser.value.name
   const committed = cloneProfile(draft)
@@ -344,9 +335,10 @@ function saveAccountPermissions() {
   appendAuditLog({
     moduleCode: '07 平台管理',
     actionCategory: '账号权限变更',
+    actionType: '修改权限', targetEntity: '权限策略',
     riskLevel: 'sensitive',
     targetLabel: `${committed.accountName} (${acc.roleLabel})`,
-    summary: `单独保存账号「${committed.accountName}」的数据可见范围与 01~07 模块细粒度权限矩阵`,
+    summary: '更新账号可见范围与三级类目权限 ' + changes.join('，'),
     beforeSnapshot: beforeSnap,
     afterSnapshot: afterSnap,
   })
@@ -578,122 +570,29 @@ function saveAccountPermissions() {
           </div>
         </section>
 
-        <!-- 区块 C：01~07 按功能模块单独设置细粒度权限矩阵 -->
         <section class="crm-card perm-block">
-          <div class="pb-head">
-            <h4>
-              <Sliders :size="16" />
-              3. 按一级功能模块（01 My工作台 ~ 07 平台管理）单独设置细粒度操作权限
-            </h4>
-            <span class="pb-hint">支持针对每个业务模块分别控制访问、录入、编辑、删除、导入导出与指派权限</span>
+          <div class="category-tools">
+            <h4>三级类目权限</h4>
+            <select class="crm-select" v-model="moduleFilter" aria-label="权限模块">
+              <option value="">全部模块</option>
+              <option v-for="mod in draftProfile.modules" :key="mod.moduleId" :value="mod.moduleId">{{ mod.moduleName }}</option>
+            </select>
+            <input class="crm-input" v-model="search" placeholder="查找类目名称或编号" />
           </div>
-
+          <p>关闭查看会清除该类目其他权限。导入、导出等敏感操作还需开启对应全局权限。</p>
           <div class="crm-table-wrap">
-            <table class="crm-table matrix-table">
-              <thead>
-                <tr>
-                  <th>功能模块</th>
-                  <th>模块查看</th>
-                  <th>新建/录入</th>
-                  <th>编辑修改</th>
-                  <th>物理删除</th>
-                  <th>批量导入</th>
-                  <th>数据导出</th>
-                  <th>指派/转交</th>
-                  <th>模块专属业务权限</th>
-                  <th>快捷行控制</th>
-                </tr>
-              </thead>
+            <table class="crm-table categories">
+              <thead><tr><th>二级 / 三级类目</th><th v-for="[key,label] in columns" :key="key">{{ label }}</th></tr></thead>
               <tbody>
-                <tr v-for="mod in draftProfile.modules" :key="mod.moduleId">
-                  <td>
-                    <strong>{{ mod.moduleName }}</strong>
-                  </td>
-                  <td>
-                    <input
-                      v-model="mod.canView"
-                      type="checkbox"
-                      :disabled="!canEditPerm"
-                      @change="onModuleViewToggle(mod)"
-                    />
-                  </td>
-                  <td>
-                    <input
-                      v-model="mod.canCreate"
-                      type="checkbox"
-                      :disabled="!canEditPerm || !mod.canView"
-                    />
-                  </td>
-                  <td>
-                    <input
-                      v-model="mod.canEdit"
-                      type="checkbox"
-                      :disabled="!canEditPerm || !mod.canView"
-                    />
-                  </td>
-                  <td>
-                    <input
-                      v-model="mod.canDelete"
-                      type="checkbox"
-                      :disabled="!canEditPerm || !mod.canView"
-                    />
-                  </td>
-                  <td>
-                    <input
-                      v-model="mod.canImport"
-                      type="checkbox"
-                      :disabled="!canEditPerm || !mod.canView"
-                    />
-                  </td>
-                  <td>
-                    <input
-                      v-model="mod.canExport"
-                      type="checkbox"
-                      :disabled="!canEditPerm || !mod.canView"
-                    />
-                  </td>
-                  <td>
-                    <input
-                      v-model="mod.canAssign"
-                      type="checkbox"
-                      :disabled="!canEditPerm || !mod.canView"
-                    />
-                  </td>
-                  <td>
-                    <label class="special-cell">
-                      <input
-                        v-model="mod.canSpecial"
-                        type="checkbox"
-                        :disabled="!canEditPerm || !mod.canView"
-                      />
-                      <span>{{ mod.specialLabel }}</span>
-                    </label>
-                  </td>
-                  <td>
-                    <div v-if="canEditPerm" class="row-mini-btns">
-                      <button
-                        type="button"
-                        class="mini-link"
-                        title="全选本模块"
-                        @click="toggleModuleFullRow(mod, true)"
-                      >
-                        <CheckSquare :size="13" />
-                        全开
-                      </button>
-                      <button
-                        type="button"
-                        class="mini-link muted"
-                        title="关闭本模块"
-                        @click="toggleModuleFullRow(mod, false)"
-                      >
-                        <RotateCcw :size="12" />
-                        禁用
-                      </button>
-                    </div>
-                    <span v-else-if="draftProfile.isSuperAdmin" class="crm-badge crm-badge-brand">最高权限全开</span>
-                    <span v-else class="crm-badge crm-badge-neutral">只读</span>
+                <tr v-for="row in visibleRows" :key="row.code">
+                  <td><small>{{ row.code }} · {{ row.level2Name }}</small>{{ row.level3Name }}</td>
+                  <td v-for="[key,label] in columns" :key="key">
+                    <input type="checkbox" :aria-label="row.level3Name + ' ' + label" v-model="row[key]"
+                      :disabled="!canEditPerm || (key !== 'canView' && !row.canView)"
+                      @change="key === 'canView' && onViewChange(row)" />
                   </td>
                 </tr>
+                <tr v-if="!visibleRows?.length"><td colspan="7">没有匹配的类目</td></tr>
               </tbody>
             </table>
           </div>
@@ -1071,4 +970,10 @@ function saveAccountPermissions() {
     grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   }
 }
+.category-tools {display:flex; gap:12px; flex-wrap:wrap; align-items:center}
+.category-tools input,.category-tools select {width:190px}
+.perm-block p,.categories small {display:block; color:#64748b; margin:6px 0; font-size:12px}
+.categories td:not(:first-child),.categories th:not(:first-child) {text-align:center; width:8%; padding:10px 7px}
+.categories td:first-child {white-space:normal; min-width:185px}
+.categories input {width:16px; height:16px; accent-color:var(--crm-brand)}
 </style>

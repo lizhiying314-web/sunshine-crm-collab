@@ -1,3 +1,4 @@
+import { observeOperations } from './operationHistory'
 import { reactive, ref, watch } from 'vue'
 import type { ModuleId, UserRole } from '../../shared/types'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../shared/crmSharedStore'
@@ -10,93 +11,243 @@ import type {
   AuditRiskLevel,
   AvatarThemeKey,
   BlacklistPolicyConfig,
+  BoundMailboxItem,
   CrmFieldConfig,
   DataVisibilityScope,
   DepartmentGroup,
+  Level3CategoryMeta,
+  Level3CategoryPerm,
   LlmModelConfig,
   ModuleGranularPerm,
+  OperationActionType,
+  OperationTargetEntity,
   PersonalAccountProfile,
   PlatformOrderItem,
   PlatformSyncTicket,
   RecycleRulesConfig,
+  TwoFactorVerifyChannel,
 } from './adminTypes'
 
-const ADMIN_STORAGE_KEY = 'sunshine.crm.admin.v3'
+const ADMIN_STORAGE_KEY = 'sunshine.crm.admin.v4'
 const AUTH_STORAGE_KEY = 'sunshine.crm.auth.v1'
 export const DEFAULT_DEMO_PASSWORD = 'Sun@2026'
 
-const MODULE_LIST: { id: ModuleId; name: string; specialLabel: string }[] = [
+export const MODULE_LIST: { id: ModuleId; name: string; specialLabel: string }[] = [
   { id: '01-workbench', name: '01 My工作台', specialLabel: '代办改期与跨组督办' },
   { id: '02-dashboard', name: '02 数据看板', specialLabel: '查看全团队业绩排行' },
-  { id: '03-email', name: '03 邮件中心', specialLabel: '发起客群批量营销群发' },
+  { id: '03-email', name: '03 邮件', specialLabel: '发起客群批量营销群发' },
   { id: '04-dedup', name: '04 客户查重', specialLabel: '执行主副档案合并归并' },
   { id: '05-leads', name: '05 线索库', specialLabel: '公海认领与线索转客户' },
   { id: '06-customers', name: '06 公司客户', specialLabel: '信用评级确认与会员登记' },
   { id: '07-admin', name: '07 平台管理', specialLabel: '修改系统规则与解除禁联' },
 ]
 
-export function buildRoleDefaultModules(role: UserRole, isSuperAdmin = false): ModuleGranularPerm[] {
-  return MODULE_LIST.map((m) => {
+/**
+ * 全平台 01~07 一级类目 -> 二级类目 -> 三级类目权威权限目录
+ * 支持针对每个员工账号单独配置到任意一个三级类目的访问与操作权限
+ */
+export const CRM_LEVEL3_CATALOG: Level3CategoryMeta[] = [
+  // 01 My工作台
+  { code: '01-1-1', moduleId: '01-workbench', level1Name: '01 My工作台', level2Name: '日程与待办协同', level3Name: '我的日程（月历/周历与新建改期）', desc: '查看个人月历/周历、新建待办、保留原承诺日期改期' },
+  { code: '01-1-2', moduleId: '01-workbench', level1Name: '01 My工作台', level2Name: '日程与待办协同', level3Name: '待办办结与下次回访预约', desc: '登记沟通结论办结任务并自动预约下一轮回访' },
+  { code: '01-2-1', moduleId: '01-workbench', level1Name: '01 My工作台', level2Name: '业务提醒中心', level3Name: '今日新增线索与首联安排', desc: '查看今日新入库线索并一键认领或生成首联日程' },
+  { code: '01-2-2', moduleId: '01-workbench', level1Name: '01 My工作台', level2Name: '业务提醒中心', level3Name: '新邮件与公海回信优先提醒', desc: '优先响应海外买家实质回复与公海客户主动回信' },
+  { code: '01-2-3', moduleId: '01-workbench', level1Name: '01 My工作台', level2Name: '业务提醒中心', level3Name: '30天会员续签到期提醒', desc: '分列跟踪体验期转正与年费会员 30 天到期续签' },
+  { code: '01-3-1', moduleId: '01-workbench', level1Name: '01 My工作台', level2Name: '团队督办管理', level3Name: '团队逾期与无计划异常督办', desc: '主管视角催办逾期任务、未首联及无下一步计划客户' },
+
+  // 02 数据看板
+  { code: '02-1-1', moduleId: '02-dashboard', level1Name: '02 数据看板', level2Name: '客户与线索增长看板', level3Name: '客户总览（线索人数/客户家数双计数）', desc: '查看总线索人数、公司客户家数、在跟占比与到期汇总' },
+  { code: '02-1-2', moduleId: '02-dashboard', level1Name: '02 数据看板', level2Name: '客户与线索增长看板', level3Name: '新增趋势与跨展会来源分析', desc: '按日/周/月对比新增曲线及展会/官网/社媒渠道分布' },
+  { code: '02-2-1', moduleId: '02-dashboard', level1Name: '02 数据看板', level2Name: '跟进与转化经营分析', level3Name: '五阶段跟进质量分析', desc: '核查跟进中/待首联/暂停/结束/公海分布与久未有效沟通名单' },
+  { code: '02-2-2', moduleId: '02-dashboard', level1Name: '02 数据看板', level2Name: '跟进与转化经营分析', level3Name: '会员转化漏斗与五档分布', desc: '查看注册、认证、体验激活及五档付费会员结构' },
+  { code: '02-2-3', moduleId: '02-dashboard', level1Name: '02 数据看板', level2Name: '跟进与转化经营分析', level3Name: '主管周报六大指标与明细穿透', desc: '响应率、补件率、激活率、转付费率、续费率及穿透查明细' },
+
+  // 03 邮件
+  { code: '03-1-1', moduleId: '03-email', level1Name: '03 邮件', level2Name: '邮箱配置与收发归档', level3Name: '多邮箱绑定（IMAP/SMTP配置与测试）', desc: '绑定多个工作邮箱、配置加密端口并测试收发连通状态' },
+  { code: '03-1-2', moduleId: '03-email', level1Name: '03 邮件', level2Name: '邮箱配置与收发归档', level3Name: '跨箱文件夹与邮件会话收发', desc: '跨邮箱查看未读/待跟进邮件，支持会话串回复与转待办' },
+  { code: '03-1-3', moduleId: '03-email', level1Name: '03 邮件', level2Name: '邮箱配置与收发归档', level3Name: '邮件自动归档与多企冲突确认', desc: '自动归档往来邮件至客户主档，人工确认共用邮箱归属企业' },
+  { code: '03-2-1', moduleId: '03-email', level1Name: '03 邮件', level2Name: '即时会话与分群营销', level3Name: 'WhatsApp / 官网即时会话归档', desc: '按天归档外贸即时聊天记录至对应联系人和公司' },
+  { code: '03-2-2', moduleId: '03-email', level1Name: '03 邮件', level2Name: '即时会话与分群营销', level3Name: '客群分群营销批次投递', desc: '调用线索客群与公司客群批量发送双语邮件并拦截退订/禁联' },
+
+  // 04 客户查重
+  { code: '04-1-1', moduleId: '04-dedup', level1Name: '04 客户查重', level2Name: '跨库检索与导入清洗', level3Name: '七类跨库标准化查重查询', desc: '按公司名、邮箱、后缀、姓名、电话、社媒跨线索与客户库检索' },
+  { code: '04-1-2', moduleId: '04-dedup', level1Name: '04 客户查重', level2Name: '跨库检索与导入清洗', level3Name: '录入清洗与批量导入查重报告', desc: '标准化英文企业后缀与域名，输出分批导入疑似重复报告' },
+  { code: '04-1-3', moduleId: '04-dedup', level1Name: '04 客户查重', level2Name: '跨库检索与导入清洗', level3Name: '跨展会重复接触识别与净新增核定', desc: '追加新展会接触场次并锁定首次建档来源归因不变' },
+  { code: '04-2-1', moduleId: '04-dedup', level1Name: '04 客户查重', level2Name: '档案归并与风控拦截', level3Name: '重复记录核实与主副档案合并', desc: '合并重复自然人或企业档案并完整迁移历史沟通与未结日程' },
+  { code: '04-2-2', moduleId: '04-dedup', level1Name: '04 客户查重', level2Name: '档案归并与风控拦截', level3Name: '个人退订与整企黑名单拦截核查', desc: '区分单个邮箱退订与整企禁联黑名单并在流转前自动拦截' },
+
+  // 05 线索库
+  { code: '05-1-1', moduleId: '05-leads', level1Name: '05 线索库', level2Name: '个人线索主档管理', level3Name: '我的线索（已认领未转化跟进）', desc: '管理本人名下已认领但尚未转化为公司客户的个人线索' },
+  { code: '05-1-2', moduleId: '05-leads', level1Name: '05 线索库', level2Name: '个人线索主档管理', level3Name: '全部线索与多渠道采集归因', desc: '按渠道、展会场次与邀请人查看线索全貌及标签完整度' },
+  { code: '05-1-3', moduleId: '05-leads', level1Name: '05 线索库', level2Name: '个人线索主档管理', level3Name: '线索公海认领与负责人指派', desc: '从线索公海认领线索或由主管按区域品类指派转交' },
+  { code: '05-2-1', moduleId: '05-leads', level1Name: '05 线索库', level2Name: '线索客群与转化', level3Name: '线索客群构建与注册邀约派单', desc: '按个人主档筛选动态/固定线索客群并发起平台注册邀约' },
+  { code: '05-2-2', moduleId: '05-leads', level1Name: '05 线索库', level2Name: '线索客群与转化', level3Name: '线索跟进动态与个人平台行为', desc: '记录线索跟进并查看个人账号废料价格浏览与快讯发布动态' },
+  { code: '05-2-3', moduleId: '05-leads', level1Name: '05 线索库', level2Name: '线索客群与转化', level3Name: '线索转化为公司客户（继承历史）', desc: '查重关联已有公司或新建公司，完整继承原编号、沟通与日程' },
+
+  // 06 公司客户
+  { code: '06-1-1', moduleId: '06-customers', level1Name: '06 公司客户', level2Name: '公司客户库与客群', level3Name: '我的客户档案维护', desc: '维护本人名下公司客户基础信息、跟进阶段与障碍卡点' },
+  { code: '06-1-2', moduleId: '06-customers', level1Name: '06 公司客户', level2Name: '公司客户库与客群', level3Name: '所有客户与公海客户认领', desc: '浏览授权范围内客户库并从客户公海一键认领企业' },
+  { code: '06-1-3', moduleId: '06-customers', level1Name: '06 公司客户', level2Name: '公司客户库与客群', level3Name: '公司客群构建与续费回访跟踪', desc: '按公司去重构建客群，派发续费回访并自动复用未结任务' },
+  { code: '06-2-1', moduleId: '06-customers', level1Name: '06 公司客户', level2Name: '360 客户深度档案', level3Name: '多联系人与集团关联企业管理', desc: '维护公司名下多联系人任职记录及母子公司独立建档关联' },
+  { code: '06-2-2', moduleId: '06-customers', level1Name: '06 公司客户', level2Name: '360 客户深度档案', level3Name: '跟进摘要与统一时间线记录', desc: '区分最近联系与最近有效沟通双时间戳，统一查阅全渠道往来' },
+  { code: '06-2-3', moduleId: '06-customers', level1Name: '06 公司客户', level2Name: '360 客户深度档案', level3Name: '企业平台动态与审核跳转', desc: '查看认证三态、店铺上线状态、双市场互动并跳转现有审核后台' },
+  { code: '06-2-4', moduleId: '06-customers', level1Name: '06 公司客户', level2Name: '360 客户深度档案', level3Name: 'AI 企业背调与 S/A/B/C 信用评估', desc: '调用 AI 背调海关提单数据并人工复核确认企业信用等级' },
+  { code: '06-2-5', moduleId: '06-customers', level1Name: '06 公司客户', level2Name: '360 客户深度档案', level3Name: '商机 PI 跟踪与会员周期登记', desc: '推进商机阶段、记录未成交复查日、核对会员周期使用成果' },
+
+  // 07 平台管理
+  { code: '07-1-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '个人设置', level3Name: '账号信息与安全手机', desc: '维护个人中英文姓名、头像、密码修改、安全手机与安全登录', adminSubMenuKey: 'personal_account' },
+  { code: '07-1-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '个人设置', level3Name: '消息通知设置', desc: '配置日程到期、客户回信、会员续签及回收预警通知偏好', adminSubMenuKey: 'personal_notify' },
+  { code: '07-1-3', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '个人设置', level3Name: '邮箱绑定查看与跳转', desc: '查看已绑定邮箱正常/异常状态并跳转邮件模块新增绑定', adminSubMenuKey: 'personal_email' },
+  { code: '07-2-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '组织与权限', level3Name: '部门管理', desc: '管理一级部门编号、名称、多负责人及部门关联账号查看', adminSubMenuKey: 'dept_manage' },
+  { code: '07-2-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '组织与权限', level3Name: '账号管理', desc: '管理员工中英文姓名、手机号、所属部门、启停与离职交接', adminSubMenuKey: 'account_manage' },
+  { code: '07-2-3', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '组织与权限', level3Name: '权限管理（三级类目授权）', desc: '按单账号配置数据可见范围及全平台三级类目细粒度权限', adminSubMenuKey: 'perm_manage' },
+  { code: '07-3-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '订单管理', level3Name: '全部订单与订单详情核销', desc: '按时间/等级/状态筛选同步平台订单，核销水单并同步会员周期', adminSubMenuKey: 'orders_all' },
+  { code: '07-4-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: 'AI 服务配置', level3Name: '大模型网关接入与脱敏边界', desc: '一行一个管理 DeepSeek/ChatGPT/Gemini 接入及隐私脱敏红线', adminSubMenuKey: 'ai_models' },
+  { code: '07-4-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: 'AI 服务配置', level3Name: '单功能模型路由与场景权限', desc: '按单个 AI 功能分别指定不同大模型、适用岗位与提示词模板', adminSubMenuKey: 'ai_prompts' },
+  { code: '07-5-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '字段设置', level3Name: '公司客户字段与展会字典', desc: '管理 06 公司客户预设字段、自定义扩展字段与参展场次字典', adminSubMenuKey: 'fields_company' },
+  { code: '07-5-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '字段设置', level3Name: '线索库字段设置', desc: '管理 05 线索库预设字段、自定义字段、展示隐藏与表单预览', adminSubMenuKey: 'fields_lead' },
+  { code: '07-6-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '客户与黑名单规则', level3Name: '客户与线索回收规则', desc: '配置超期未联系移回总线索库/客户公海阈值及豁免保护策略', adminSubMenuKey: 'recycle_rules' },
+  { code: '07-6-2', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '客户与黑名单规则', level3Name: '黑名单设置', desc: '独立管理整企黑名单禁联风控名单、禁联域名词库与解封审批', adminSubMenuKey: 'blacklist_manage' },
+  { code: '07-8-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '平台登录页', level3Name: '平台登录界面', desc: '测试登录与异常验证', adminSubMenuKey: 'platform_login' },
+  { code: '07-7-1', moduleId: '07-admin', level1Name: '07 平台管理', level2Name: '平台日志', level3Name: '操作日志', desc: '汇总全平台各账号对线索、客户、密码、权限等全部操作并多维筛选', adminSubMenuKey: 'operation_logs' },
+]
+
+export function buildRoleDefaultLevel3Perms(
+  role: UserRole,
+  isSuperAdmin = false
+): Level3CategoryPerm[] {
+  return CRM_LEVEL3_CATALOG.map((item) => {
     if (isSuperAdmin || role === 'admin') {
       return {
-        moduleId: m.id,
-        moduleName: m.name,
+        code: item.code,
+        moduleId: item.moduleId,
+        level2Name: item.level2Name,
+        level3Name: item.level3Name,
         canView: true,
         canCreate: true,
         canEdit: true,
         canDelete: true,
-        canImport: true,
-        canExport: true,
+        canImportExport: true,
         canAssign: true,
-        specialLabel: m.specialLabel,
-        canSpecial: true,
       }
     }
+
+    const isPersonalSetting = item.code.startsWith('07-1-') || item.code === '07-8-1'
+
     if (role === 'manager') {
-      const isAdminMod = m.id === '07-admin'
+      const isOrderView = item.code === '07-3-1'
+      const isLogView = item.code === '07-7-1'
+      const isSysAdmin = item.moduleId === '07-admin' && !isPersonalSetting && !isOrderView && !isLogView
       return {
-        moduleId: m.id,
-        moduleName: m.name,
-        canView: true,
-        canCreate: !isAdminMod,
-        canEdit: !isAdminMod,
-        canDelete: m.id === '05-leads' || m.id === '04-dedup',
-        canImport: !isAdminMod,
-        canExport: true,
-        canAssign: !isAdminMod,
-        specialLabel: m.specialLabel,
-        canSpecial: !isAdminMod,
+        code: item.code,
+        moduleId: item.moduleId,
+        level2Name: item.level2Name,
+        level3Name: item.level3Name,
+        canView: !isSysAdmin,
+        canCreate: !isSysAdmin && !isLogView && !isOrderView,
+        canEdit: !isSysAdmin && !isLogView && !isOrderView,
+        canDelete: item.moduleId === '05-leads' || item.moduleId === '04-dedup',
+        canImportExport: !isSysAdmin,
+        canAssign: !isSysAdmin && !isPersonalSetting,
       }
     }
+
     if (role === 'auditor') {
-      const canSee = m.id === '06-customers' || m.id === '04-dedup' || m.id === '07-admin'
+      const auditorViewCodes = new Set([
+        '04-1-1',
+        '04-2-2',
+        '06-1-2',
+        '06-2-3',
+        '06-2-4',
+        '07-1-1',
+        '07-1-2',
+        '07-1-3', '07-8-1',
+      ])
       return {
-        moduleId: m.id,
-        moduleName: m.name,
-        canView: canSee,
+        code: item.code,
+        moduleId: item.moduleId,
+        level2Name: item.level2Name,
+        level3Name: item.level3Name,
+        canView: auditorViewCodes.has(item.code),
         canCreate: false,
-        canEdit: false,
+        canEdit: item.code.startsWith('07-1-'),
         canDelete: false,
-        canImport: false,
-        canExport: false,
+        canImportExport: false,
         canAssign: false,
-        specialLabel: m.specialLabel,
-        canSpecial: false,
       }
     }
-    const isSysAdmin = m.id === '07-admin'
+
+    // sales 一线业务员默认三级类目权限
+    const salesHiddenCodes = new Set([
+      '01-3-1', // 团队异常督办（主管功能）
+      '02-2-3', // 主管经营周报
+    ])
+    const isAdminOther = item.moduleId === '07-admin' && !isPersonalSetting
+    const canView = !isAdminOther && !salesHiddenCodes.has(item.code)
+    const isReadOnlyDashboard = item.moduleId === '02-dashboard'
+    return {
+      code: item.code,
+      moduleId: item.moduleId,
+      level2Name: item.level2Name,
+      level3Name: item.level3Name,
+      canView,
+      canCreate: canView && !isReadOnlyDashboard,
+      canEdit: canView && !isReadOnlyDashboard,
+      canDelete: false,
+      canImportExport: canView && (item.code === '04-1-2' || item.code === '05-1-2'),
+      canAssign: false,
+    }
+  })
+}
+
+export function buildRoleDefaultModules(role: UserRole, isSuperAdmin = false): ModuleGranularPerm[] {
+  const l3 = buildRoleDefaultLevel3Perms(role, isSuperAdmin)
+  return MODULE_LIST.map((m) => {
+    const children = l3.filter((x) => x.moduleId === m.id)
+    // 对于 07-admin，仅含「个人设置」时不视为拥有完整系统后台管理模块权限，除非勾选了后台治理类三级类目或原本允许访问
+    const nonPersonalChildren =
+      m.id === '07-admin'
+        ? children.filter((x) => !x.code.startsWith('07-1-'))
+        : children
+    const effectiveChildren =
+      m.id === '07-admin' && role === 'sales' ? nonPersonalChildren : children
     return {
       moduleId: m.id,
       moduleName: m.name,
-      canView: !isSysAdmin,
-      canCreate: !isSysAdmin && m.id !== '02-dashboard',
-      canEdit: !isSysAdmin && m.id !== '02-dashboard',
-      canDelete: false,
-      canImport: m.id === '05-leads' || m.id === '06-customers',
-      canExport: false,
-      canAssign: false,
+      canView: effectiveChildren.some((c) => c.canView),
+      canCreate: children.some((c) => c.canCreate),
+      canEdit: children.some((c) => c.canEdit),
+      canDelete: children.some((c) => c.canDelete),
+      canImport: children.some((c) => c.canImportExport),
+      canExport: children.some((c) => c.canImportExport),
+      canAssign: children.some((c) => c.canAssign),
       specialLabel: m.specialLabel,
-      canSpecial: m.id === '05-leads' || m.id === '03-email' || m.id === '06-customers',
+      canSpecial: isSuperAdmin || role === 'admin' || role === 'manager',
+    }
+  })
+}
+
+/** 根据三级类目勾选结果自动汇总同步一级模块级开关，确保左侧一级导航可见性与三级类目完全一致 */
+export function syncModulesFromLevel3Perms(
+  modules: ModuleGranularPerm[],
+  level3Perms: Level3CategoryPerm[]
+): ModuleGranularPerm[] {
+  return MODULE_LIST.map((m) => {
+    const prev = modules.find((x) => x.moduleId === m.id)
+    const children = level3Perms.filter((x) => x.moduleId === m.id)
+    const anyView = children.some((c) => c.canView)
+    return {
+      moduleId: m.id,
+      moduleName: m.name,
+      canView: anyView,
+      canCreate: anyView && children.some((c) => c.canView && c.canCreate),
+      canEdit: anyView && children.some((c) => c.canView && c.canEdit),
+      canDelete: anyView && children.some((c) => c.canView && c.canDelete),
+      canImport: anyView && children.some((c) => c.canView && c.canImportExport),
+      canExport: anyView && children.some((c) => c.canView && c.canImportExport),
+      canAssign: anyView && children.some((c) => c.canView && c.canAssign),
+      specialLabel: m.specialLabel,
+      canSpecial: anyView && Boolean(prev?.canSpecial || children.some((c) => c.canView && c.canAssign)),
     }
   })
 }
@@ -110,6 +261,9 @@ export function buildPermissionProfileForAccount(acc: AdminAccountItem): Account
   if (isSuper) visibilityScope = 'all_platform'
   else if (isMgr) visibilityScope = 'department'
   else if (isAud) visibilityScope = 'audit_only'
+
+  const level3Perms = buildRoleDefaultLevel3Perms(acc.role, isSuper)
+  const baseModules = buildRoleDefaultModules(acc.role, isSuper)
 
   return {
     accountId: acc.id,
@@ -127,9 +281,10 @@ export function buildPermissionProfileForAccount(acc: AdminAccountItem): Account
     canShareSegment: isSuper || isMgr,
     canLiftBlacklist: isSuper,
     canModifyPermissions: isSuper,
-    updatedAt: '2026-12-24 09:00',
+    updatedAt: '2026-12-25 09:00',
     updatedBy: '刘刚',
-    modules: buildRoleDefaultModules(acc.role, isSuper),
+    modules: syncModulesFromLevel3Perms(baseModules, level3Perms),
+    level3Perms,
   }
 }
 
@@ -139,93 +294,103 @@ const SEED_PERSONAL_EXTRAS: Record<
     theme: AvatarThemeKey
     enName: string
     enTitle: string
-    ext: string
-    whatsapp: string
-    linkedin: string
-    wechat: string
-    bio: string
+    securityPhone: string
   }
 > = {
   'staff-liu': {
     theme: 'brand',
     enName: 'Allan Liu',
     enTitle: 'General Manager',
-    ext: '0574-8790-8001',
-    whatsapp: '+86 138 0013 8001',
-    linkedin: 'https://www.linkedin.com/in/allan-liu-sunshine',
-    wechat: 'Sunshine_Allan',
-    bio: '全面统筹 SUNSHINE 国际再生资源 B2B 平台运营、风控决策与全球大客户合作。',
+    securityPhone: '+86 138-0013-8001',
   },
   'staff-huang': {
     theme: 'teal',
     enName: 'Jacob Huang',
     enTitle: 'Team Lead · North America & Europe',
-    ext: '0574-8790-8002',
-    whatsapp: '+86 138 0013 8002',
-    linkedin: 'https://www.linkedin.com/in/jacob-huang-scrap',
-    wechat: 'Sunshine_Jiabao',
-    bio: '负责欧美再生铜铝、废钢及再生塑料大客户团队管理与年度会员续签。',
+    securityPhone: '+86 138-0013-8002',
   },
   'staff-li': {
     theme: 'navy',
     enName: 'Zhiying Li',
     enTitle: 'Senior Account Specialist',
-    ext: '0574-8790-8003',
-    whatsapp: '+86 138 0013 8003',
-    linkedin: 'https://www.linkedin.com/in/zhiying-li-sunshine',
-    wechat: 'Sunshine_Zhiying',
-    bio: '专注海外再生资源企业客户深耕、展会转化与企业信用评级跟进。',
+    securityPhone: '+86 138-0013-8003',
   },
   'staff-chen': {
     theme: 'amber',
     enName: 'Qianqian Chen',
     enTitle: 'Global Trade Specialist',
-    ext: '0574-8790-8004',
-    whatsapp: '+86 138 0013 8004',
-    linkedin: 'https://www.linkedin.com/in/qianqian-chen-recycling',
-    wechat: 'Sunshine_Qianqian',
-    bio: '负责北美无涂层亮铜、HDPE/PET 再生颗粒采购商日常对接与续费回访。',
+    securityPhone: '+86 138-0013-8004',
   },
   'staff-shan': {
     theme: 'slate',
     enName: 'Lintao Shan',
     enTitle: 'Global Trade Specialist',
-    ext: '0574-8790-8005',
-    whatsapp: '+86 138 0013 8005',
-    linkedin: 'https://www.linkedin.com/in/lintao-shan-sunshine',
-    wechat: 'Sunshine_Lintao',
-    bio: '负责海外再生金属供需开发、客群精准邮件触达与询盘撮合。',
+    securityPhone: '+86 138-0013-8005',
   },
   'staff-wu': {
     theme: 'rose',
     enName: 'Xinhua Wu',
     enTitle: 'Account & Data Specialist',
-    ext: '0574-8790-8006',
-    whatsapp: '+86 138 0013 8006',
-    linkedin: 'https://www.linkedin.com/in/xinhua-wu-sunshine',
-    wechat: 'Sunshine_Xinhua',
-    bio: '负责新兴市场采购商开发、跨渠道客户查重归并与主档维护。',
+    securityPhone: '+86 138-0013-8006',
   },
   'staff-xiao': {
     theme: 'teal',
     enName: 'Nan Xiao',
     enTitle: 'Lead Development Specialist',
-    ext: '0574-8790-8007',
-    whatsapp: '+86 138 0013 8007',
-    linkedin: 'https://www.linkedin.com/in/nan-xiao-sunshine',
-    wechat: 'Sunshine_XiaoNan',
-    bio: '负责国际展会与官网新注册个人线索首联跟进及高潜客户孵化。',
+    securityPhone: '+86 138-0013-8007',
   },
   'staff-auditor': {
     theme: 'slate',
-    enName: 'Compliance Audit Desk',
+    enName: 'Audit Desk',
     enTitle: 'Platform Verification Auditor',
-    ext: '0574-8790-8008',
-    whatsapp: '',
-    linkedin: '',
-    wechat: 'Sunshine_Audit',
-    bio: '负责对接 SUNSHINE 平台后台企业资质认证与会员店铺合规核验。',
+    securityPhone: '+86 138-0013-8008',
   },
+}
+
+export function buildDefaultBoundMailboxes(acc: AdminAccountItem): BoundMailboxItem[] {
+  const emailPrefix = acc.email.split('@')[0] || 'member'
+  const list: BoundMailboxItem[] = [
+    {
+      id: `mb-pri-${acc.id}`,
+      email: acc.email,
+      label: '企业主工作邮箱',
+      isPrimary: true,
+      protocol: 'IMAP/SMTP (SSL)',
+      serverHost: 'imap.sunshinescrap.com:993 / smtp.sunshinescrap.com:465',
+      bindStatus: 'normal',
+      statusReason: 'IMAP 收件与 SMTP 发件双向握手正常，新回信实时归档中',
+      lastSyncAt: '2026-12-25 11:20',
+      boundAt: '2026-09-01 09:00',
+    },
+  ]
+
+  if (acc.isSystemSeed && acc.role !== 'auditor') {
+    list.push({
+      id: `mb-trade-${acc.id}`,
+      email: `${emailPrefix}.trade@sunshine-b2b.com`,
+      label: '外贸客户开发信邮箱',
+      isPrimary: false,
+      protocol: 'IMAP/SMTP (SSL)',
+      serverHost: 'mail.sunshine-b2b.com:993',
+      bindStatus: 'normal',
+      statusReason: '连接正常 · 近 30 天客群营销与询盘同步无退信阻断',
+      lastSyncAt: '2026-12-25 11:15',
+      boundAt: '2026-11-10 10:30',
+    })
+    list.push({
+      id: `mb-expo-${acc.id}`,
+      email: `${emailPrefix}.expo@sunshine-global.org`,
+      label: '海外展会名片回执邮箱',
+      isPrimary: false,
+      protocol: 'IMAP/SMTP (SSL)',
+      serverHost: 'smtp.sunshine-global.org:465',
+      bindStatus: 'anomaly',
+      statusReason: '连接异常：SMTP 客户端专用授权码已过期（错误码 535 Authentication Failed），发信暂停，请前往【邮件】模块重新授权',
+      lastSyncAt: '2026-12-24 18:05',
+      boundAt: '2026-11-22 14:15',
+    })
+  }
+  return list
 }
 
 export function buildDefaultPersonalProfile(
@@ -235,12 +400,27 @@ export function buildDefaultPersonalProfile(
   const extra = SEED_PERSONAL_EXTRAS[acc.id]
   const emailPrefix = acc.email.split('@')[0] || 'member'
   const seedTotpSuffix = acc.staffCode.replace(/[^A-Z0-9]/gi, '').padEnd(4, 'X').slice(0, 4).toUpperCase()
+  const resolvedEnName =
+    acc.englishName?.trim() ||
+    extra?.enName ||
+    emailPrefix
+      .replace(/[._-]+/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+  const resolvedSecPhone =
+    extra?.securityPhone ||
+    (acc.phone && acc.phone !== '-'
+      ? acc.phone.startsWith('+')
+        ? acc.phone
+        : `+86 ${acc.phone}`
+      : '')
+  const mailboxes = buildDefaultBoundMailboxes(acc)
+
   return {
     accountId: acc.id,
     avatarDataUrl: '',
     avatarTheme: extra?.theme || (acc.isSuperAdmin ? 'brand' : 'teal'),
     avatarText: acc.name.slice(0, 1),
-    englishName: extra?.enName || emailPrefix.replace(/[._-]/g, ' '),
+    englishName: resolvedEnName,
     jobTitleEn:
       extra?.enTitle ||
       (acc.role === 'admin'
@@ -250,27 +430,22 @@ export function buildDefaultPersonalProfile(
           : acc.role === 'auditor'
             ? 'Compliance Auditor'
             : 'Global Trade Specialist'),
+    securityPhone: resolvedSecPhone,
+    securityPhoneVerified: Boolean(extra?.securityPhone),
+    abnormalLoginSmsGuard: true,
     primaryEmailVerified: true,
-    secondaryEmails:
-      acc.role !== 'auditor'
-        ? [
-            {
-              id: `sec-mail-${acc.id}`,
-              email: `${emailPrefix}.trade@sunshine-b2b.com`,
-              label: '外贸业务备份邮箱',
-              verified: true,
-              boundAt: '2026-11-15 10:00',
-            },
-          ]
-        : [],
-    officePhone: extra?.ext || '0574-8790-8000',
-    publicEmail: acc.email,
-    faxNumber: '',
-    backupContact: '',
-    officeLocation: '浙江宁波 · 正阳信息总部大厦',
-    bioNote: extra?.bio || '负责 SUNSHINE 国际再生资源平台海外客户拓展与贸易服务。',
-    sunshinePlatformAccount: '',
-    autoLaunchDesktopClient: true,
+    boundMailboxes: mailboxes,
+    secondaryEmails: mailboxes
+      .filter((m) => !m.isPrimary)
+      .map((m) => ({
+        id: m.id,
+        email: m.email,
+        label: m.label,
+        verified: m.bindStatus === 'normal',
+        boundAt: m.boundAt,
+        bindStatus: m.bindStatus,
+        statusReason: m.statusReason,
+      })),
     notificationPrefs: {
       taskDueRemind: true,
       taskAdvanceMinutes: 30,
@@ -279,31 +454,17 @@ export function buildDefaultPersonalProfile(
       platformAuditStatusChange: true,
       recycleWarningNotice: true,
     },
-    localePrefs: {
-      uiLanguage: 'zh-CN',
-      localTimezone: 'UTC+08:00 中国标准时间 (北京 / 宁波)',
-      customerRefTimezone: 'UTC-05:00 北美东部时间 (纽约 / 休斯顿)',
-      dateFormat: 'YYYY-MM-DD',
-    },
-    socialLinks: {
-      whatsapp: extra?.whatsapp || '',
-      linkedin: extra?.linkedin || '',
-      wechat: extra?.wechat || '',
-      telegram: '',
-      skype: '',
-    },
     passwordPlain: initialPassword,
     passwordUpdatedAt: '2026-12-01 09:00',
     mustChangePassword: false,
     twoFactorEnabled: false,
-    twoFactorChannel: 'email',
+    twoFactorChannel: 'sms',
     totpSecret: `JBSW Y3DP EHPK ${seedTotpSuffix}`,
     totpBound: false,
     failedLoginAttempts: 0,
     lockoutUntil: null,
-    // 初始不再伪造“当前浏览器在线”会话；仅真实登录后才产生当前在线终端记录
     sessions: [],
-    updatedAt: '2026-12-24 09:00',
+    updatedAt: '2026-12-25 09:00',
   }
 }
 
@@ -337,121 +498,129 @@ function createInitialAdminState() {
       id: 'staff-liu',
       staffCode: 'SUN-001',
       name: '刘刚',
+      englishName: 'Allan Liu',
       email: 'allan.liu@sunshinescrap.com',
       phone: '138-0013-8001',
       department: '平台总经办',
-      groupName: '系统管理与经营决策组',
+      groupName: '',
       role: 'admin',
       roleLabel: '总经理',
       isSuperAdmin: true,
       isSystemSeed: true,
       status: 'active',
-      lastLoginAt: '2026-12-24 14:50',
+      lastLoginAt: '2026-12-25 10:50',
     },
     {
       id: 'staff-huang',
       staffCode: 'SUN-002',
       name: '黄家宝',
+      englishName: 'Jacob Huang',
       email: 'jiabao.huang@sunshinescrap.com',
       phone: '138-0013-8002',
       department: '国际业务一部',
-      groupName: '北美与欧洲大客户组 (A组)',
+      groupName: '',
       role: 'manager',
       roleLabel: '业务组长',
       isSuperAdmin: false,
       isSystemSeed: true,
       status: 'active',
-      lastLoginAt: '2026-12-24 14:20',
+      lastLoginAt: '2026-12-25 10:20',
     },
     {
       id: 'staff-li',
       staffCode: 'SUN-003',
       name: '李志颖',
+      englishName: 'Zhiying Li',
       email: 'zhiying.li@sunshinescrap.com',
       phone: '138-0013-8003',
       department: '国际业务一部',
-      groupName: '新兴市场与展会转化组 (B组)',
+      groupName: '',
       role: 'sales',
       roleLabel: '业务员（框架总控）',
       isSuperAdmin: false,
       isSystemSeed: true,
       status: 'active',
-      lastLoginAt: '2026-12-24 14:35',
+      lastLoginAt: '2026-12-25 10:35',
     },
     {
       id: 'staff-chen',
       staffCode: 'SUN-004',
       name: '陈倩倩',
+      englishName: 'Qianqian Chen',
       email: 'qianqian.chen@sunshinescrap.com',
       phone: '138-0013-8004',
       department: '国际业务一部',
-      groupName: '北美与欧洲大客户组 (A组)',
+      groupName: '',
       role: 'sales',
       roleLabel: '业务员',
       isSuperAdmin: false,
       isSystemSeed: true,
       status: 'active',
-      lastLoginAt: '2026-12-24 13:55',
+      lastLoginAt: '2026-12-25 09:55',
     },
     {
       id: 'staff-shan',
       staffCode: 'SUN-005',
       name: '单林涛',
+      englishName: 'Lintao Shan',
       email: 'lintao.shan@sunshinescrap.com',
       phone: '138-0013-8005',
       department: '国际业务一部',
-      groupName: '北美与欧洲大客户组 (A组)',
+      groupName: '',
       role: 'sales',
       roleLabel: '业务员',
       isSuperAdmin: false,
       isSystemSeed: true,
       status: 'active',
-      lastLoginAt: '2026-12-24 11:40',
+      lastLoginAt: '2026-12-25 09:40',
     },
     {
       id: 'staff-wu',
       staffCode: 'SUN-006',
       name: '吴欣华',
+      englishName: 'Xinhua Wu',
       email: 'xinhua.wu@sunshinescrap.com',
       phone: '138-0013-8006',
       department: '国际业务一部',
-      groupName: '新兴市场与展会转化组 (B组)',
+      groupName: '',
       role: 'sales',
       roleLabel: '业务员',
       isSuperAdmin: false,
       isSystemSeed: true,
       status: 'active',
-      lastLoginAt: '2026-12-24 10:25',
+      lastLoginAt: '2026-12-25 09:25',
     },
     {
       id: 'staff-xiao',
       staffCode: 'SUN-007',
       name: '肖楠',
+      englishName: 'Nan Xiao',
       email: 'nan.xiao@sunshinescrap.com',
       phone: '138-0013-8007',
       department: '国际业务一部',
-      groupName: '新兴市场与展会转化组 (B组)',
+      groupName: '',
       role: 'sales',
       roleLabel: '业务员',
       isSuperAdmin: false,
       isSystemSeed: true,
       status: 'active',
-      lastLoginAt: '2026-12-24 11:12',
+      lastLoginAt: '2026-12-25 09:12',
     },
     {
       id: 'staff-auditor',
       staffCode: 'SUN-008',
       name: '平台审核岗',
+      englishName: 'Audit Desk',
       email: 'audit@sunshinescrap.com',
       phone: '138-0013-8008',
       department: '风控审核组',
-      groupName: '平台资质与店铺合规组',
+      groupName: '',
       role: 'auditor',
       roleLabel: '审核专员（仅阅审批）',
       isSuperAdmin: false,
       isSystemSeed: true,
       status: 'active',
-      lastLoginAt: '2026-12-24 09:30',
+      lastLoginAt: '2026-12-24 17:30',
     },
   ]
 
@@ -478,7 +647,7 @@ function createInitialAdminState() {
       isPrimaryFor: ['backcheck', 'credit'],
       isFallback: false,
       latencyMs: 380,
-      lastTestedAt: '2026-12-24 09:15',
+      lastTestedAt: '2026-12-25 09:15',
       healthStatus: 'healthy',
     },
     {
@@ -492,10 +661,10 @@ function createInitialAdminState() {
       temperature: 0.4,
       maxTokens: 4096,
       enabled: true,
-      isPrimaryFor: ['followup'],
+      isPrimaryFor: ['followup', 'email_polish'],
       isFallback: false,
       latencyMs: 520,
-      lastTestedAt: '2026-12-24 09:16',
+      lastTestedAt: '2026-12-25 09:16',
       healthStatus: 'healthy',
     },
     {
@@ -509,10 +678,10 @@ function createInitialAdminState() {
       temperature: 0.3,
       maxTokens: 8192,
       enabled: true,
-      isPrimaryFor: [],
+      isPrimaryFor: ['customs_compliance', 'dedup_normalize'],
       isFallback: true,
       latencyMs: 440,
-      lastTestedAt: '2026-12-24 09:18',
+      lastTestedAt: '2026-12-25 09:18',
       healthStatus: 'healthy',
     },
   ]
@@ -529,45 +698,91 @@ function createInitialAdminState() {
     blockPiPriceAndBankSlip: true,
   }
 
+  // 支持按单个具体 AI 功能点独立选择不同大模型网关与授权岗位
   const aiTemplates: AiScenarioTemplate[] = [
     {
       key: 'backcheck',
-      title: '企业背调与海关提单核验模型',
-      subtitle: '拉取企业规模、主营再生品类、进出口记录与合规风险摘要',
+      moduleLabel: '06 公司客户',
+      title: '企业工商规模与主营背调',
+      subtitle: '拉取企业实体规模、主营再生废料品类、ISRI/BIR 行业资质与官网概况',
       enabled: true,
       assignedModelConfigId: 'llm-deepseek',
       allowedRoles: ['admin', 'manager', 'sales'],
       requireHumanConfirm: false,
       variables: ['{{company_name}}', '{{country}}', '{{company_type}}', '{{main_materials}}', '{{website}}'],
       systemPrompt:
-        '你是 SUNSHINE 国际再生资源 B2B 平台的高级企业背调分析师。请针对企业 {{company_name}}（国家：{{country}}，类型：{{company_type}}，主营废料：{{main_materials}}，官网：{{website}}），从企业实体规模、海关进出口提单频次、ISRI/BIR/EuRIC 行业协会资质及巴塞尔合规角度输出结构化背调报告。严禁臆造未验证的联系方式。',
-      updatedAt: '2026-12-23 18:20',
+        '你是 SUNSHINE 国际再生资源 B2B 平台的高级企业背调分析师。请针对企业 {{company_name}}（国家：{{country}}，类型：{{company_type}}，主营废料：{{main_materials}}，官网：{{website}}），输出实体规模、拆解货场产能与行业协会资质结构化报告。严禁臆造未验证的联系方式。',
+      updatedAt: '2026-12-25 09:10',
+    },
+    {
+      key: 'customs_compliance',
+      moduleLabel: '06 公司客户',
+      title: '海关进出口提单与环保合规核验',
+      subtitle: '长上下文分析跨境海运提单频次、巴塞尔公约准入许可及制裁负面新闻',
+      enabled: true,
+      assignedModelConfigId: 'llm-gemini',
+      allowedRoles: ['admin', 'manager', 'sales', 'auditor'],
+      requireHumanConfirm: false,
+      variables: ['{{company_name}}', '{{country}}', '{{import_export}}', '{{compliance_note}}'],
+      systemPrompt:
+        '请针对 {{company_name}}（{{country}}）的海关进出口摘要（{{import_export}}）与公开合规新闻（{{compliance_note}}），核验其近 12 个月再生金属/塑料集装箱到港稳定性及环保准入风险，并列出可追溯证据来源。',
+      updatedAt: '2026-12-25 09:12',
     },
     {
       key: 'credit',
-      title: 'S / A / B / C 企业信用预评模板',
-      subtitle: '严格遵守会议圈注：企业信用、平台活跃度、付费意向三者分开评估，须人工复核留痕',
+      moduleLabel: '06 公司客户',
+      title: '企业 S / A / B / C 信用等级预评',
+      subtitle: '严格遵守会议圈注：企业信用、平台活跃度、付费意向三者分开评估，强制人工复核留痕',
       enabled: true,
       assignedModelConfigId: 'llm-deepseek',
       allowedRoles: ['admin', 'manager', 'sales'],
       requireHumanConfirm: true,
       variables: ['{{company_name}}', '{{company_scale}}', '{{import_export}}', '{{compliance_note}}', '{{activity_level}}'],
       systemPrompt:
-        '请基于 {{company_name}} 的实体规模（{{company_scale}}）、海关提单（{{import_export}}）与合规记录（{{compliance_note}}），给出 S / A / B / C 四档企业信用预评建议与核验依据。注意红线：不得将平台活跃度（{{activity_level}}）或短期付费意向混入企业信用等级，最终评级必须经业务员或主管人工复核确认。',
-      updatedAt: '2026-12-23 18:25',
+        '请基于 {{company_name}} 的实体规模（{{company_scale}}）、海关提单（{{import_export}}）与合规记录（{{compliance_note}}），给出 S / A / B / C 四档企业信用预评建议与核验依据。注意红线：不得将平台活跃度（{{activity_level}}）或短期付费意向混入企业信用等级，最终评级必须经人工复核确认。',
+      updatedAt: '2026-12-25 09:15',
     },
     {
       key: 'followup',
-      title: '中英双语跟进建议与破冰话术模板',
-      subtitle: '结合会员周期 ROI 成果账单、当前卡点与行情订阅偏好生成外贸跟进草稿',
+      moduleLabel: '05 线索库 / 06 公司客户',
+      title: '中英双语跟进破冰话术生成',
+      subtitle: '结合会员周期 ROI 成果账单、当前跟进阻碍与废料行情偏好生成外贸跟进草稿',
       enabled: true,
       assignedModelConfigId: 'llm-chatgpt',
       allowedRoles: ['admin', 'manager', 'sales'],
       requireHumanConfirm: false,
       variables: ['{{company_name}}', '{{contact_title}}', '{{current_tier}}', '{{outcomes_summary}}', '{{current_obstacle}}'],
       systemPrompt:
-        '你是资深国际废金属与再生塑料大客户顾问。针对 {{company_name}}（对接人职务：{{contact_title}}，当前会员：{{current_tier}}），结合其本周期站内成果（{{outcomes_summary}}）与当前跟进阻碍（{{current_obstacle}}），输出：1) 两条中文破冰切入建议；2) 一封地道、克制且有数据支撑的英文商务跟进邮件/WhatsApp草稿。',
-      updatedAt: '2026-12-24 09:05',
+        '你是资深国际废金属与再生塑料大客户顾问。针对 {{company_name}}（对接人职务：{{contact_title}}，当前会员：{{current_tier}}），结合其本周期站内成果（{{outcomes_summary}}）与当前跟进阻碍（{{current_obstacle}}），输出两条中文破冰建议与一封地道克制的英文商务邮件/WhatsApp草稿。',
+      updatedAt: '2026-12-25 09:18',
+    },
+    {
+      key: 'email_polish',
+      moduleLabel: '03 邮件',
+      title: '分群营销邮件英文润色与防退信检测',
+      subtitle: '优化续费回访与注册邀约群发主题行、地道商务措辞及垃圾邮件触发词规避',
+      enabled: true,
+      assignedModelConfigId: 'llm-chatgpt',
+      allowedRoles: ['admin', 'manager', 'sales'],
+      requireHumanConfirm: false,
+      variables: ['{{company_name}}', '{{country}}', '{{main_materials}}', '{{current_tier}}'],
+      systemPrompt:
+        '请将发往 {{country}} 采购商 {{company_name}}（关注品类：{{main_materials}}，会员档位：{{current_tier}}）的外贸营销邮件润色为高打开率、无 Spam 敏感词的地道欧美商务英文，并自动附带合规退订礼貌提示。',
+      updatedAt: '2026-12-25 09:20',
+    },
+    {
+      key: 'dedup_normalize',
+      moduleLabel: '04 客户查重',
+      title: '跨展会企业名称归一化与母子公司识别',
+      subtitle: '智能剥离各国公司后缀（GmbH / Sp. z o.o. / FZE / LLC），辅助判断重复建档或集团关联',
+      enabled: true,
+      assignedModelConfigId: 'llm-gemini',
+      allowedRoles: ['admin', 'manager', 'sales', 'auditor'],
+      requireHumanConfirm: false,
+      variables: ['{{company_name}}', '{{country}}', '{{website}}'],
+      systemPrompt:
+        '请对录入企业 {{company_name}}（{{country}}，官网：{{website}}）执行法定主体名称归一化清洗，识别潜在同义缩写或跨国母子公司集团关系，提示业务员应该“合并重复档案”还是“关联企业独立建档”。',
+      updatedAt: '2026-12-25 09:22',
     },
   ]
 
@@ -936,118 +1151,379 @@ function createInitialAdminState() {
       companyName: 'Apex Global Recycling FZE',
       eventType: '企业行为流同步',
       syncState: 'anomaly',
-      failReason: '迪拜总部账号与荷兰鹿特丹子公司共享同一企业 SSO 令牌，站内活跃事件流出现归属延迟，系统已置为 syncStatus = anomaly（自动豁免未活跃误判）',
+      failReason: '迪拜总部账号与荷兰鹿特丹子公司共享同一企业 SSO 令牌，站内活跃事件流出现归属延迟',
       occurredAt: '2026-12-23 10:12',
       lastSyncAt: '2026-12-24 08:30',
       isHistoricalBackfill: false,
     },
-    {
-      id: 'sync-2',
-      eventId: 'EVT-20261223-88410',
-      platformAccount: 'evan.lee@cedarmetals.com',
-      companyId: 'comp-cedar',
-      companyCode: 'CUS-2026-0319',
-      companyName: 'Cedar Metals Corp.',
-      eventType: '企业认证状态推送',
-      syncState: 'synced',
-      failReason: 'V1 缺佐治亚州营业执照驳回；当前记录为【驳回·销售已提醒补件】，等待客户在平台重新提交后触发自动结案',
-      occurredAt: '2026-12-20 15:02',
-      lastSyncAt: '2026-12-24 09:00',
-      isHistoricalBackfill: false,
-    },
-    {
-      id: 'sync-3',
-      eventId: 'EVT-20261222-77305',
-      platformAccount: 'ana.lin@harborcopper.ca',
-      companyId: 'comp-harbor',
-      companyCode: 'CUS-2026-0142',
-      companyName: 'Harbor Copper Recycling Ltd.',
-      eventType: '店铺视频审核回调',
-      syncState: 'conflict_pending',
-      failReason: '企业认证已通过且铜牌会员在期，但 12-18 补传的货场航拍视频仍在现有平台后台排队待审（店铺上线状态独立记录）',
-      occurredAt: '2026-12-18 17:40',
-      lastSyncAt: '2026-12-24 09:00',
-      isHistoricalBackfill: false,
-    },
-    {
-      id: 'sync-4',
-      eventId: 'EVT-20251108-10294-DUP',
-      platformAccount: 'ella.park@meridianplastics.com',
-      companyId: 'comp-meridian',
-      companyCode: 'CUS-2026-0108',
-      companyName: 'Meridian Plastics Inc.',
-      eventType: '历史补录幂等校验',
-      syncState: 'idempotent_skipped',
-      failReason: '命中相同 eventId + companyCode 重复推送，幂等网关自动去重跳过（历史补录不触发过期回访任务）',
-      occurredAt: '2026-12-23 23:00',
-      lastSyncAt: '2026-12-23 23:00',
-      isHistoricalBackfill: true,
-    },
   ]
 
+  // 全平台各账号业务与管理操作汇总审计记录（涵盖添加、导入、导出、删除、合并、转移、改密、安全手机、三级权限等全部场景）
   const auditLogs: AdminAuditLogItem[] = [
     {
-      id: 'log-init-1',
-      occurredAt: '2026-12-24 09:30',
-      actorName: '刘刚',
-      actorRole: '总经理（最高管理员）',
-      moduleCode: '07 平台管理',
-      actionCategory: 'AI模型与脱敏配置',
+      id: 'log-op-01',
+      occurredAt: '2026-12-25 11:18',
+      actorId: 'staff-xiao',
+      actorName: '肖楠',
+      actorDept: '国际业务一部',
+      actorRole: '业务员',
+      moduleCode: '05 线索库',
+      actionCategory: '线索与客户操作',
+      actionType: '导入数据',
+      targetEntity: '线索',
       riskLevel: 'sensitive',
-      targetLabel: 'DeepSeek-V3 / ChatGPT-4o / Gemini-2.5-Pro',
-      summary: '启用多模型主备路由并锁定外部大模型 PII 隐私脱敏边界（禁止传输未脱敏私人手机、邮箱及 PI 银行水单）',
-      beforeSnapshot: '单模型直连 · 脱敏规则待定',
-      afterSnapshot: '3模型主备网关在线 · 3项核心隐私红线强制拦截开启',
-      ipAddress: '192.168.10.18',
+      resultStatus: '成功',
+      targetLabel: '2026 亚特兰大金属回收展名片批次 (BATCH-ATL-1225)',
+      summary: '批量导入展会采集个人线索 86 人（自动清洗新增 78 人，跨展会重复接触归并 6 人，黑名单域名拦截 2 人）',
+      beforeSnapshot: '线索总库 1,240 人',
+      afterSnapshot: '线索总库 1,318 人 · 重复名片已追加参展接触记录',
+      ipAddress: '192.168.10.37',
+      deviceLabel: 'Windows · Chrome',
     },
     {
-      id: 'log-init-2',
-      occurredAt: '2026-12-23 18:10',
+      id: 'log-op-02',
+      occurredAt: '2026-12-25 10:56',
+      actorId: 'staff-li',
+      actorName: '李志颖',
+      actorDept: '国际业务一部',
+      actorRole: '业务员（框架总控）',
+      moduleCode: '06 公司客户',
+      actionCategory: '线索与客户操作',
+      actionType: '添加线索/客户',
+      targetEntity: '公司客户',
+      companyId: 'comp-harbor',
+      riskLevel: 'normal',
+      resultStatus: '成功',
+      targetLabel: 'Harbor Copper Recycling Ltd. (CUS-2026-0142)',
+      summary: '新建加拿大温哥华废紫铜供应商公司档案并补充主联系人 Ana Lin，同步创建首联回访日程',
+      afterSnapshot: '归属负责人=李志颖 · 阶段=跟进中 · 认证状态=独立记录',
+      ipAddress: '192.168.10.23',
+      deviceLabel: 'Windows · Edge',
+    },
+    {
+      id: 'log-op-03',
+      occurredAt: '2026-12-25 10:42',
+      actorId: 'staff-wu',
+      actorName: '吴欣华',
+      actorDept: '国际业务一部',
+      actorRole: '业务员',
+      moduleCode: '04 客户查重',
+      actionCategory: '线索与客户操作',
+      actionType: '合并档案',
+      targetEntity: '公司客户',
+      companyId: 'comp-baltic',
+      riskLevel: 'sensitive',
+      resultStatus: '成功',
+      targetLabel: 'Baltic Scrap Trading Sp. z o.o. (CUS-2026-0278)',
+      summary: '核实英文后缀变形重复建档，将副本档案 CUS-2026-0304 合并入主档 CUS-2026-0278，完整迁移 4 条往来邮件与 1 条未结回访日程',
+      beforeSnapshot: '主档 CUS-2026-0278 + 重复副档 CUS-2026-0304',
+      afterSnapshot: '保留主档 CUS-2026-0278（首次来源锁死为展会，看板家数去重剔除副档）',
+      ipAddress: '192.168.10.36',
+      deviceLabel: 'Windows · Chrome',
+    },
+    {
+      id: 'log-op-04',
+      occurredAt: '2026-12-25 10:25',
+      actorId: 'staff-liu',
       actorName: '刘刚',
-      actorRole: '总经理（最高管理员）',
+      actorDept: '平台总经办',
+      actorRole: '总经理',
       moduleCode: '07 平台管理',
       actionCategory: '账号权限变更',
+      actionType: '修改权限',
+      targetEntity: '权限策略',
       riskLevel: 'sensitive',
-      targetLabel: '平台审核岗 (SUN-008)',
-      summary: '按规划稿 P14 锁定审核专员模块级权限：仅开放审批资料查阅，禁用 05 线索库与 06 公司客户的公海认领、导出与批量营销权限',
-      beforeSnapshot: '默认角色模板',
-      afterSnapshot: '可见范围=仅审批资料 · 认领=禁止 · 批量营销=禁止 · 导出=禁止',
+      resultStatus: '成功',
+      targetLabel: '单林涛 (SUN-005) · 三级类目权限矩阵',
+      summary: '单独调整账号「单林涛」的三级类目权限：开启【03-2-2 客群分群营销批次投递】与【06-1-3 公司客群构建】导入导出权限',
+      beforeSnapshot: '可见范围=仅本人+公海脱敏 · 03-2-2 导出=关闭',
+      afterSnapshot: '可见范围=仅本人+公海脱敏 · 03-2-2 批量投递与导出=开启',
       ipAddress: '192.168.10.18',
+      deviceLabel: 'Windows · Edge',
     },
     {
-      id: 'log-init-3',
-      occurredAt: '2026-12-23 10:15',
-      actorName: '系统同步守护',
-      actorRole: '自动化网关',
+      id: 'log-op-05',
+      occurredAt: '2026-12-25 10:08',
+      actorId: 'staff-huang',
+      actorName: '黄家宝',
+      actorDept: '国际业务一部',
+      actorRole: '业务组长',
+      moduleCode: '06 公司客户',
+      actionCategory: '数据导入导出与指派',
+      actionType: '转移/指派',
+      targetEntity: '公司客户',
+      companyId: 'comp-northstar',
+      riskLevel: 'sensitive',
+      resultStatus: '成功',
+      targetLabel: 'Northstar Metal GmbH (CUS-2026-0205)',
+      summary: '将德国废铜采购商客户「Northstar Metal GmbH」由组长池指派转移给陈倩倩跟进，同步移交 2 条未结回访任务并保留原承诺日期',
+      beforeSnapshot: '原负责人=黄家宝',
+      afterSnapshot: '新负责人=陈倩倩（保留历史沟通与 2026-12-27 原定回访承诺日）',
+      ipAddress: '192.168.10.22',
+      deviceLabel: 'macOS · Chrome',
+    },
+    {
+      id: 'log-op-06',
+      occurredAt: '2026-12-25 09:50',
+      actorId: 'staff-chen',
+      actorName: '陈倩倩',
+      actorDept: '国际业务一部',
+      actorRole: '业务员',
+      moduleCode: '07 平台管理',
+      actionCategory: '账号安全与登录',
+      actionType: '修改密码/安全手机',
+      targetEntity: '员工账号',
+      riskLevel: 'sensitive',
+      resultStatus: '成功',
+      targetLabel: '陈倩倩 (SUN-004 · Qianqian Chen)',
+      summary: '通过安全手机 (+86 138****8004) 短信验证码核验身份，完成个人登录密码修改并自动下线其余 1 台旧设备会话',
+      beforeSnapshot: '密码上次更新 2026-11-12 · 在线设备 2 台',
+      afterSnapshot: '新密码已生效 · 仅保留当前认证终端在线',
+      ipAddress: '192.168.10.29',
+      deviceLabel: 'Windows · Chrome',
+    },
+    {
+      id: 'log-op-07',
+      occurredAt: '2026-12-25 09:32',
+      actorId: 'staff-xiao',
+      actorName: '肖楠',
+      actorDept: '国际业务一部',
+      actorRole: '业务员',
+      moduleCode: '05 线索库',
+      actionCategory: '线索与客户操作',
+      actionType: '线索转客户',
+      targetEntity: '线索',
+      companyId: 'comp-westloop',
+      riskLevel: 'normal',
+      resultStatus: '成功',
+      targetLabel: 'Marcus Vance (LEAD-2026-0819 → Westloop Metals LLC)',
+      summary: '查重核验后将已认领个人线索 Marcus Vance 转化为公司客户「Westloop Metals LLC」主联系人，完整继承原线索编号、邮件会话及约定回访日',
+      beforeSnapshot: '05 我的线索 LEAD-2026-0819',
+      afterSnapshot: '06 公司客户 CUS-2026-0115 联系人（保留原线索溯源编号）',
+      ipAddress: '192.168.10.37',
+      deviceLabel: 'Windows · Chrome',
+    },
+    {
+      id: 'log-op-08',
+      occurredAt: '2026-12-24 18:40',
+      actorId: 'staff-wu',
+      actorName: '吴欣华',
+      actorDept: '国际业务一部',
+      actorRole: '业务员',
+      moduleCode: '05 线索库',
+      actionCategory: '线索与客户操作',
+      actionType: '删除记录',
+      targetEntity: '线索',
+      riskLevel: 'sensitive',
+      resultStatus: '成功',
+      targetLabel: '无效测试线索 test_bot_991@tempmail.org (LEAD-2026-0942)',
+      summary: '清理官网表单垃圾广告测试线索 1 条（经核查无历史成交、无关联公司及未结任务）',
+      beforeSnapshot: 'LEAD-2026-0942 (状态：待清洗无效录入)',
+      afterSnapshot: '已物理移除并记入删除审计台账',
+      ipAddress: '192.168.10.36',
+      deviceLabel: 'Windows · Chrome',
+    },
+    {
+      id: 'log-op-09',
+      occurredAt: '2026-12-24 17:25',
+      actorId: 'staff-liu',
+      actorName: '刘刚',
+      actorDept: '平台总经办',
+      actorRole: '总经理',
+      moduleCode: '06 公司客户',
+      actionCategory: '线索与客户操作',
+      actionType: '删除记录',
+      targetEntity: '公司客户',
+      riskLevel: 'critical',
+      resultStatus: '成功',
+      targetLabel: 'Demo Sandbox Scrap Co. (CUS-2026-0998)',
+      summary: '管理员审批删除内部联调误建的空白测试公司客户档案 1 家',
+      beforeSnapshot: 'CUS-2026-0998（0联系人 · 0订单 · 测试沙盒建档）',
+      afterSnapshot: '已从公司客户主档彻底删除',
+      ipAddress: '192.168.10.18',
+      deviceLabel: 'Windows · Edge',
+    },
+    {
+      id: 'log-op-10',
+      occurredAt: '2026-12-24 16:45',
+      actorId: 'staff-shan',
+      actorName: '单林涛',
+      actorDept: '国际业务一部',
+      actorRole: '业务员',
+      moduleCode: '03 邮件',
+      actionCategory: '线索与客户操作',
+      actionType: '邮件与日程协同',
+      targetEntity: '邮件与日程',
+      riskLevel: 'normal',
+      resultStatus: '成功',
+      targetLabel: '北美30天内到期金牌客户续签客群 (18 家)',
+      summary: '调用动态公司客群发起双语续签提醒邮件批次投递（命中 18 家，自动剔除退订联系人 1 人、黑名单企业 1 家，实发 16 封）',
+      ipAddress: '192.168.10.31',
+      deviceLabel: 'Windows · Chrome',
+    },
+    {
+      id: 'log-op-11',
+      occurredAt: '2026-12-24 15:30',
+      actorId: 'staff-huang',
+      actorName: '黄家宝',
+      actorDept: '国际业务一部',
+      actorRole: '业务组长',
       moduleCode: '07 平台管理',
       actionCategory: '平台审核与同步',
-      riskLevel: 'normal',
-      targetLabel: 'Apex Global Recycling FZE (CUS-2026-0012)',
-      summary: '捕获跨子公司 SSO 事件延迟，自动标记 syncStatus = anomaly 并纳入超期回收豁免保护名单',
-      beforeSnapshot: 'syncStatus = normal',
-      afterSnapshot: 'syncStatus = anomaly（豁免未登录/未沟通误判）',
-      ipAddress: '10.0.4.102',
+      actionType: '订单与会员核销',
+      targetEntity: '平台订单',
+      companyId: 'comp-apex',
+      riskLevel: 'sensitive',
+      resultStatus: '成功',
+      targetLabel: 'ORD-20261224-8901 · Apex Global Recycling FZE',
+      summary: '核销阿联酋买家 $22,000.00 国际电汇水单并一键同步开通 2 年期 Diamond 钻石会员周期至 06 客户档案',
+      beforeSnapshot: '支付状态=水单待核销 · 会员同步=待同步',
+      afterSnapshot: '支付状态=已支付 · 2026-12-24~2028-12-23 Diamond 周期已写入',
+      ipAddress: '192.168.10.22',
+      deviceLabel: 'macOS · Chrome',
     },
     {
-      id: 'log-init-4',
-      occurredAt: '2026-12-19 16:40',
-      actorName: '刘刚 / 黄家宝',
-      actorRole: '双人风控复核',
-      moduleCode: '06 公司客户 / 07 平台管理',
+      id: 'log-op-12',
+      occurredAt: '2026-12-24 14:15',
+      actorId: 'staff-chen',
+      actorName: '陈倩倩',
+      actorDept: '国际业务一部',
+      actorRole: '业务员',
+      moduleCode: '06 公司客户',
+      actionCategory: '线索与客户操作',
+      actionType: '认领/退回公海',
+      targetEntity: '公司客户',
+      companyId: 'comp-meridian',
+      riskLevel: 'normal',
+      resultStatus: '成功',
+      targetLabel: 'Meridian Plastics Inc. (CUS-2026-0108)',
+      summary: '从公司客户公海认领美国再生塑料采购商「Meridian Plastics Inc.」归入我的客户，自动解除号码脱敏并派发首联待办至 My工作台',
+      beforeSnapshot: '归属=客户公海 (联系方式脱敏)',
+      afterSnapshot: '归属=陈倩倩 (我的客户 · 首联日程已创建)',
+      ipAddress: '192.168.10.29',
+      deviceLabel: 'Windows · Chrome',
+    },
+    {
+      id: 'log-op-13',
+      occurredAt: '2026-12-24 11:50',
+      actorId: 'staff-wu',
+      actorName: '吴欣华',
+      actorDept: '国际业务一部',
+      actorRole: '业务员',
+      moduleCode: '04 客户查重',
+      actionCategory: '线索与客户操作',
+      actionType: '合并档案',
+      targetEntity: '线索',
+      riskLevel: 'normal',
+      resultStatus: '成功',
+      targetLabel: 'Carlos Mendez (LEAD-2026-0612 & LEAD-2026-0788)',
+      summary: '核实同一外商采购经理使用企业邮箱与 Gmail 重复留资，合并两条个人线索并保留两场展会接触轨迹',
+      beforeSnapshot: '2 条独立个人线索记录',
+      afterSnapshot: '合并为主线索 LEAD-2026-0612（双邮箱均归入同一自然人名下）',
+      ipAddress: '192.168.10.36',
+      deviceLabel: 'Windows · Chrome',
+    },
+    {
+      id: 'log-op-14',
+      occurredAt: '2026-12-24 10:20',
+      actorId: 'staff-huang',
+      actorName: '黄家宝',
+      actorDept: '国际业务一部',
+      actorRole: '业务组长',
+      moduleCode: '02 数据看板',
+      actionCategory: '数据导入导出与指派',
+      actionType: '导出数据',
+      targetEntity: '公司客户',
+      riskLevel: 'sensitive',
+      resultStatus: '成功',
+      targetLabel: '国际业务一部 12 月待续签付费会员明细表 (CSV)',
+      summary: '导出本部门未来 30 天到期付费会员跟进台账，共 24 家企业记录（导出行为自动记入合规留痕）',
+      ipAddress: '192.168.10.22',
+      deviceLabel: 'macOS · Chrome',
+    },
+    {
+      id: 'log-op-15',
+      occurredAt: '2026-12-23 19:05',
+      actorId: 'staff-shan',
+      actorName: '单林涛',
+      actorDept: '国际业务一部',
+      actorRole: '业务员',
+      moduleCode: '07 平台管理',
+      actionCategory: '账号安全与登录',
+      actionType: '登录与会话',
+      targetEntity: '员工账号',
+      riskLevel: 'sensitive',
+      resultStatus: '成功',
+      targetLabel: '单林涛 (SUN-005 · Lintao Shan)',
+      summary: '检测到新移动网络 IP 登录请求，自动唤起安全手机 (+86 138****8005) 6 位短信验证码核验通过后放行登录',
+      ipAddress: '115.236.48.92 · 浙江宁波移动网络',
+      deviceLabel: 'macOS · Safari',
+    },
+    {
+      id: 'log-op-16',
+      occurredAt: '2026-12-23 16:40',
+      actorId: 'staff-li',
+      actorName: '李志颖',
+      actorDept: '国际业务一部',
+      actorRole: '业务员（框架总控）',
+      moduleCode: '06 公司客户',
+      actionCategory: '线索与客户操作',
+      actionType: '编辑资料',
+      targetEntity: '公司客户',
+      companyId: 'comp-apex',
+      riskLevel: 'normal',
+      resultStatus: '成功',
+      targetLabel: 'Apex Global Recycling FZE (CUS-2026-0012)',
+      summary: '结合 AI 海关提单背调报告人工复核确认企业信用等级为【S 级】（与平台活跃度、短期付费意向独立分开归档）',
+      beforeSnapshot: 'AI 预评=S 级 · 人工确认=未确认',
+      afterSnapshot: '人工确认信用等级=S 级（复核人：李志颖）',
+      ipAddress: '192.168.10.23',
+      deviceLabel: 'Windows · Edge',
+    },
+    {
+      id: 'log-op-17',
+      occurredAt: '2026-12-23 11:15',
+      actorId: 'staff-liu',
+      actorName: '刘刚',
+      actorDept: '平台总经办',
+      actorRole: '总经理',
+      moduleCode: '07 平台管理',
+      actionCategory: 'AI模型与脱敏配置',
+      actionType: '系统与AI配置',
+      targetEntity: '系统规则',
+      riskLevel: 'sensitive',
+      resultStatus: '成功',
+      targetLabel: 'AI 单功能模型路由（6 项业务功能）',
+      summary: '按单个功能分别绑定模型网关：企业背调与信用预评使用 DeepSeek-V3，海关合规与查重归一化使用 Gemini 2.5 Pro，双语话术与邮件润色使用 ChatGPT-4o',
+      ipAddress: '192.168.10.18',
+      deviceLabel: 'Windows · Edge',
+    },
+    {
+      id: 'log-op-18',
+      occurredAt: '2026-12-22 16:40',
+      actorId: 'staff-liu',
+      actorName: '刘刚',
+      actorDept: '平台总经办',
+      actorRole: '总经理',
+      moduleCode: '07 平台管理',
       actionCategory: '黑名单风控加解锁',
+      actionType: '黑名单风控',
+      targetEntity: '公司客户',
       riskLevel: 'critical',
+      resultStatus: '成功',
       targetLabel: 'Shadow Alloys Trading Co. (CUS-2026-0099)',
-      summary: '核实伪造装柜检验照片及虚假提单欺诈证据，执行【整企黑名单禁联】，全链路冻结邮件群发、派单与公海认领',
+      summary: '双人风控复核确认伪造装柜检验照片欺诈证据，执行【整企黑名单禁联】，全平台冻结邮件营销、派单与公海认领',
       beforeSnapshot: 'isBlacklisted = false · 阶段 = 跟进中',
       afterSnapshot: 'isBlacklisted = true · 整企禁联生效（仅管理员可解封）',
       ipAddress: '192.168.10.18',
+      deviceLabel: 'Windows · Edge',
     },
   ]
 
   const platformOrders: PlatformOrderItem[] = [
     {
       id: 'ord-1',
-      orderNo: 'ORD-20261224-8901',
+      orderNo: 'ORD-20261225-8905',
       companyId: 'comp-apex',
       companyCode: 'CUS-2026-0012',
       companyName: 'Apex Global Recycling FZE',
@@ -1060,8 +1536,8 @@ function createInitialAdminState() {
       membershipTier: 'Diamond',
       durationYears: '2 年',
       yearCount: 2,
-      periodStart: '2026-12-24',
-      periodEnd: '2028-12-23',
+      periodStart: '2026-12-25',
+      periodEnd: '2028-12-24',
       paymentMethod: '国际电汇 (T/T Wire)',
       paymentStatus: 'paid',
       currency: 'USD',
@@ -1072,16 +1548,16 @@ function createInitialAdminState() {
       transactionRef: 'SWIFT-EBILAEAD-8842910',
       invoiceStatus: '已开具 Commercial Invoice',
       crmSyncState: 'synced',
-      createdAt: '2026-12-22 15:10',
-      paidAt: '2026-12-24 10:35',
-      lastSyncedAt: '2026-12-24 10:38',
-      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261224-8901',
+      createdAt: '2026-12-25 09:40',
+      paidAt: '2026-12-25 10:35',
+      lastSyncedAt: '2026-12-25 10:38',
+      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261225-8905',
       deliverablesSummary: 'Diamond 钻石定向授牌 2 年期 · 无限供需市场解锁 + 旗舰认证视频店铺 + 全球重点撮合专席',
       remark: '迪拜自贸区头部废铜铝贸易商，2年连签享 $2,000 老客户折扣，水单已核销并同步会员周期。',
       syncLogs: [
-        { time: '2026-12-22 15:10', actor: 'SUNSHINE 官网订单网关', action: '买家确认 PI-SUN-2026-1201 并生成平台订单' },
-        { time: '2026-12-24 10:35', actor: '财务结算中心', action: '核验阿联酋 Emirates NBD 国际电汇水单到账 $22,000.00' },
-        { time: '2026-12-24 10:38', actor: '黄家宝', action: '订单状态自动同步至 CRM 06 客户会员周期档案' },
+        { time: '2026-12-25 09:40', actor: 'SUNSHINE 官网订单网关', action: '买家确认 PI-SUN-2026-1201 并生成平台订单' },
+        { time: '2026-12-25 10:35', actor: '财务结算中心', action: '核验阿联酋 Emirates NBD 国际电汇水单到账 $22,000.00' },
+        { time: '2026-12-25 10:38', actor: '黄家宝', action: '订单状态自动同步至 CRM 06 客户会员周期档案' },
       ],
     },
     {
@@ -1116,7 +1592,7 @@ function createInitialAdminState() {
       lastSyncedAt: '2026-12-24 16:09',
       platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261224-8902',
       deliverablesSummary: 'Gold 金牌会员 1 年续签 · Supply & Demand Market 无限查看 + 完整企业店铺 + 月度供求直推',
-      remark: '平台 Stripe 在线收款成功，待点击【同步会员周期】更新 06 客户档案到期日（原剩 3 天到期）。',
+      remark: '平台 Stripe 在线收款成功，待点击【同步会员周期】更新 06 客户档案到期日。',
       syncLogs: [
         { time: '2026-12-24 16:05', actor: '陈倩倩', action: '发送续签优惠链接与 PI-SUN-2026-1219' },
         { time: '2026-12-24 16:08', actor: 'Stripe Webhook', action: '企业信用卡在线扣款成功 $6,500.00，推送订单至 CRM 待同步队列' },
@@ -1124,7 +1600,7 @@ function createInitialAdminState() {
     },
     {
       id: 'ord-3',
-      orderNo: 'ORD-20261224-8903',
+      orderNo: 'ORD-20261223-8903',
       companyId: 'comp-northstar',
       companyCode: 'CUS-2026-0205',
       companyName: 'Northstar Metal GmbH',
@@ -1152,7 +1628,7 @@ function createInitialAdminState() {
       createdAt: '2026-12-23 18:20',
       paidAt: null,
       lastSyncedAt: '2026-12-24 11:30',
-      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261224-8903',
+      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261223-8903',
       deliverablesSummary: 'Gold 金牌会员 2 年新签 · 完整企业认证店铺 + 无限市场查看 + 欧洲废铜买家专场对接',
       remark: '德国买家已于平台后台上传 Deutsche Bank 电汇水单，待核验入账后同步开通会员周期。',
       syncLogs: [
@@ -1162,7 +1638,7 @@ function createInitialAdminState() {
     },
     {
       id: 'ord-4',
-      orderNo: 'ORD-20261223-8876',
+      orderNo: 'ORD-20261220-8876',
       companyId: 'comp-harbor',
       companyCode: 'CUS-2026-0142',
       companyName: 'Harbor Copper Recycling Ltd.',
@@ -1175,8 +1651,8 @@ function createInitialAdminState() {
       membershipTier: 'Silver',
       durationYears: '1 年',
       yearCount: 1,
-      periodStart: '2026-12-23',
-      periodEnd: '2027-12-22',
+      periodStart: '2026-12-20',
+      periodEnd: '2027-12-19',
       paymentMethod: 'PayPal 跨境商户',
       paymentStatus: 'paid',
       currency: 'USD',
@@ -1187,20 +1663,20 @@ function createInitialAdminState() {
       transactionRef: 'PAYID-M5K92018US771234K',
       invoiceStatus: '已开具 Commercial Invoice',
       crmSyncState: 'synced',
-      createdAt: '2026-12-23 09:12',
-      paidAt: '2026-12-23 09:18',
-      lastSyncedAt: '2026-12-23 09:20',
-      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261223-8876',
+      createdAt: '2026-12-20 09:12',
+      paidAt: '2026-12-20 09:18',
+      lastSyncedAt: '2026-12-20 09:20',
+      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261220-8876',
       deliverablesSummary: 'Silver 银牌会员 1 年升级 · 完整企业店铺 + 无限供求市场查看 + 每月 60 次 Leads 解锁',
       remark: '由体验期铜牌升级至 Silver 银牌年费会员，PayPal 实时到账并已同步档案。',
       syncLogs: [
-        { time: '2026-12-23 09:12', actor: '李志颖', action: '发起铜牌升银牌补差订单' },
-        { time: '2026-12-23 09:18', actor: 'PayPal Gateway', action: '实时收款 $3,800.00 成功并完成 CRM 档案同步' },
+        { time: '2026-12-20 09:12', actor: '李志颖', action: '发起铜牌升银牌补差订单' },
+        { time: '2026-12-20 09:18', actor: 'PayPal Gateway', action: '实时收款 $3,800.00 成功并完成 CRM 档案同步' },
       ],
     },
     {
       id: 'ord-5',
-      orderNo: 'ORD-20261221-8840',
+      orderNo: 'ORD-20261212-8840',
       companyId: 'comp-westloop',
       companyCode: 'CUS-2026-0115',
       companyName: 'Westloop Metals LLC',
@@ -1225,19 +1701,19 @@ function createInitialAdminState() {
       transactionRef: '等待买家安排付款',
       invoiceStatus: '待开票',
       crmSyncState: 'pending_sync',
-      createdAt: '2026-12-21 14:40',
+      createdAt: '2026-12-12 14:40',
       paidAt: null,
-      lastSyncedAt: '2026-12-21 14:42',
-      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261221-8840',
+      lastSyncedAt: '2026-12-12 14:42',
+      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261212-8840',
       deliverablesSummary: 'Bronze 铜牌会员 1 年期 · 基础企业店铺 + 每月 20 次供需市场查看 + 30 次快讯解锁',
-      remark: '已向客户财务发送 PI，预计圣诞假期后完成电汇打款。',
+      remark: '已向客户财务发送 PI，预计月底前完成电汇打款。',
       syncLogs: [
-        { time: '2026-12-21 14:40', actor: '单林涛', action: '生成 Bronze 铜牌年费订单并发送形式发票 PI-SUN-2026-1182' },
+        { time: '2026-12-12 14:40', actor: '单林涛', action: '生成 Bronze 铜牌年费订单并发送形式发票 PI-SUN-2026-1182' },
       ],
     },
     {
       id: 'ord-6',
-      orderNo: 'ORD-20261218-8795',
+      orderNo: 'ORD-20261128-8795',
       companyId: 'comp-baltic',
       companyCode: 'CUS-2026-0278',
       companyName: 'Baltic Scrap Trading Sp. z o.o.',
@@ -1250,8 +1726,8 @@ function createInitialAdminState() {
       membershipTier: 'Silver',
       durationYears: '3 年',
       yearCount: 3,
-      periodStart: '2026-12-18',
-      periodEnd: '2029-12-17',
+      periodStart: '2026-11-28',
+      periodEnd: '2029-11-27',
       paymentMethod: 'Stripe 企业信用卡',
       paymentStatus: 'refunded',
       currency: 'USD',
@@ -1262,15 +1738,15 @@ function createInitialAdminState() {
       transactionRef: 're_3QWp11BalticRefund',
       invoiceStatus: '已作废',
       crmSyncState: 'synced',
-      createdAt: '2026-12-18 11:05',
-      paidAt: '2026-12-18 11:07',
-      lastSyncedAt: '2026-12-19 16:30',
-      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261218-8795',
+      createdAt: '2026-11-28 11:05',
+      paidAt: '2026-11-28 11:07',
+      lastSyncedAt: '2026-11-29 16:30',
+      platformOrderUrl: 'https://admin.sunshinescrap.com/orders/ORD-20261128-8795',
       deliverablesSummary: 'Silver 银牌会员 3 年期（因集团改用母公司主体签约，原单全额原路退回）',
       remark: '买家申请改由德国集团母公司统一签 Gold 合同，本笔信用卡付款已原路退款冲正。',
       syncLogs: [
-        { time: '2026-12-18 11:07', actor: 'Stripe Webhook', action: '信用卡收款 $9,900.00' },
-        { time: '2026-12-19 16:30', actor: '刘刚', action: '审批通过主体变更原路退款申请，同步作废对应发票' },
+        { time: '2026-11-28 11:07', actor: 'Stripe Webhook', action: '信用卡收款 $9,900.00' },
+        { time: '2026-11-29 16:30', actor: '刘刚', action: '审批通过主体变更原路退款申请，同步作废对应发票' },
       ],
     },
   ]
@@ -1333,7 +1809,7 @@ function normalizePersistedDepartments(rawList: unknown[]): DepartmentGroup[] {
 function loadPersistedAdminState() {
   if (typeof window === 'undefined') return null
   try {
-    const raw = window.localStorage.getItem(ADMIN_STORAGE_KEY)
+    const raw = window.localStorage.getItem(ADMIN_STORAGE_KEY) || window.localStorage.getItem('sunshine.crm.admin.v3')
     if (!raw) return null
     const parsed = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object') return null
@@ -1342,13 +1818,31 @@ function loadPersistedAdminState() {
     const normalizedDepts = Array.isArray(parsed.departments)
       ? normalizePersistedDepartments(parsed.departments)
       : []
-    const resolvedAccounts: AdminAccountItem[] =
+    const rawAccounts: AdminAccountItem[] =
       Array.isArray(parsed.accounts) && parsed.accounts.length
         ? parsed.accounts
         : defaults.accounts
     const persistedProfiles: PersonalAccountProfile[] = Array.isArray(parsed.personalProfiles)
       ? parsed.personalProfiles
       : []
+
+    const resolvedAccounts: AdminAccountItem[] = rawAccounts.map((acc) => {
+      const seedAcc = defaults.accounts.find((d) => d.id === acc.id)
+      const profMatch = persistedProfiles.find((p) => p && p.accountId === acc.id)
+      const fallbackEn =
+        (typeof acc.englishName === 'string' && acc.englishName.trim()) ||
+        (typeof profMatch?.englishName === 'string' && profMatch.englishName.trim()) ||
+        seedAcc?.englishName ||
+        SEED_PERSONAL_EXTRAS[acc.id]?.enName ||
+        (acc.email?.split('@')[0] || 'Member')
+          .replace(/[._-]+/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase())
+      return {
+        ...acc,
+        englishName: fallbackEn,
+      }
+    })
+
     const mergedPersonalProfiles: PersonalAccountProfile[] = resolvedAccounts.map((acc) => {
       const base = buildDefaultPersonalProfile(acc)
       const found = persistedProfiles.find((p) => p && p.accountId === acc.id)
@@ -1356,9 +1850,30 @@ function loadPersistedAdminState() {
       const rawSessions = Array.isArray(found.sessions)
         ? found.sessions.filter((s) => s && typeof s.id === 'string' && !s.id.startsWith('sess-cur-'))
         : base.sessions
+      const boundMailboxes =
+        Array.isArray(found.boundMailboxes) ? found.boundMailboxes : [
+          ...base.boundMailboxes.filter(m => m.isPrimary),
+          ...(found.secondaryEmails || []).map(m => ({
+            ...m, protocol: 'IMAP/SMTP (SSL)' as const, serverHost: '', lastSyncAt: '未同步',
+            bindStatus: m.bindStatus || (m.verified ? 'normal' as const : 'anomaly' as const),
+            statusReason: m.statusReason || (m.verified ? '已验证' : '待重新授权'),
+          })),
+        ]
       return {
         ...base,
         ...found,
+        englishName: acc.englishName || found.englishName || base.englishName,
+        securityPhone:
+          typeof found.securityPhone === 'string' && found.securityPhone.trim()
+            ? found.securityPhone
+            : base.securityPhone,
+        securityPhoneVerified:
+          typeof found.securityPhoneVerified === 'boolean'
+            ? found.securityPhoneVerified
+            : base.securityPhoneVerified,
+        abnormalLoginSmsGuard:
+          typeof found.abnormalLoginSmsGuard === 'boolean' ? found.abnormalLoginSmsGuard : true,
+        boundMailboxes,
         totpSecret:
           typeof found.totpSecret === 'string' && found.totpSecret.trim()
             ? found.totpSecret
@@ -1367,17 +1882,9 @@ function loadPersistedAdminState() {
         failedLoginAttempts:
           typeof found.failedLoginAttempts === 'number' ? found.failedLoginAttempts : 0,
         lockoutUntil: typeof found.lockoutUntil === 'number' ? found.lockoutUntil : null,
-        socialLinks: {
-          ...base.socialLinks,
-          ...(found.socialLinks || {}),
-        },
         notificationPrefs: {
           ...base.notificationPrefs,
           ...(found.notificationPrefs || {}),
-        },
-        localePrefs: {
-          ...base.localePrefs,
-          ...(found.localePrefs || {}),
         },
         secondaryEmails: Array.isArray(found.secondaryEmails)
           ? found.secondaryEmails
@@ -1385,29 +1892,67 @@ function loadPersistedAdminState() {
         sessions: rawSessions,
       }
     })
+
+    const rawPerms: AccountPermissionProfile[] =
+      Array.isArray(parsed.permissions) && parsed.permissions.length
+        ? parsed.permissions
+        : defaults.permissions
+    const mergedPermissions: AccountPermissionProfile[] = resolvedAccounts.map((acc) => {
+      const defPerm = buildPermissionProfileForAccount(acc)
+      const found = rawPerms.find((p) => p && p.accountId === acc.id)
+      if (!found) return defPerm
+      const existingL3 = Array.isArray(found.level3Perms) ? found.level3Perms : []
+      const normalizedL3: Level3CategoryPerm[] = defPerm.level3Perms.map((dItem) => {
+        const hit = existingL3.find((x) => x && x.code === dItem.code)
+        if (hit) return { ...dItem, ...hit }
+        const legacy = found.modules?.find(mod => mod.moduleId === dItem.moduleId)
+        if (existingL3.length || !legacy || dItem.code.startsWith('07-1-') || dItem.code === '07-8-1') return dItem
+        return {
+          ...dItem, canView: dItem.canView && legacy.canView,
+          canCreate: dItem.canCreate && legacy.canCreate, canEdit: dItem.canEdit && legacy.canEdit,
+          canAssign: dItem.canAssign && legacy.canAssign, canDelete: dItem.canDelete && legacy.canDelete,
+          canImportExport: dItem.canImportExport && (legacy.canImport || legacy.canExport),
+        }
+      })
+      const baseMods = Array.isArray(found.modules) && found.modules.length ? found.modules : defPerm.modules
+      return {
+        ...defPerm,
+        ...found,
+        accountName: acc.name,
+        level3Perms: normalizedL3,
+        modules: syncModulesFromLevel3Perms(baseMods, normalizedL3),
+      }
+    })
+
+    const rawAiTemplates: AiScenarioTemplate[] = Array.isArray(parsed.aiTemplates)
+      ? parsed.aiTemplates
+      : []
+    const mergedAiTemplates: AiScenarioTemplate[] = defaults.aiTemplates.map((defTpl) => {
+      const hit = rawAiTemplates.find((t) => t && t.key === defTpl.key)
+      return hit ? { ...defTpl, ...hit, moduleLabel: hit.moduleLabel || defTpl.moduleLabel } : defTpl
+    })
+
     return {
       departments: normalizedDepts.length ? normalizedDepts : defaults.departments,
       accounts: resolvedAccounts,
-      permissions: Array.isArray(parsed.permissions) && parsed.permissions.length
-        ? parsed.permissions
-        : defaults.permissions,
+      permissions: mergedPermissions,
       personalProfiles: mergedPersonalProfiles,
-      llmModels: Array.isArray(parsed.llmModels) && parsed.llmModels.length
-        ? parsed.llmModels
-        : defaults.llmModels,
+      llmModels:
+        Array.isArray(parsed.llmModels) && parsed.llmModels.length
+          ? parsed.llmModels
+          : defaults.llmModels,
       aiBoundary: {
         ...defaults.aiBoundary,
         ...(parsed.aiBoundary && typeof parsed.aiBoundary === 'object' ? parsed.aiBoundary : {}),
       },
-      aiTemplates: Array.isArray(parsed.aiTemplates) && parsed.aiTemplates.length
-        ? parsed.aiTemplates
-        : defaults.aiTemplates,
-      fields: Array.isArray(parsed.fields) && parsed.fields.length
-        ? parsed.fields
-        : defaults.fields,
+      aiTemplates: mergedAiTemplates,
+      fields:
+        Array.isArray(parsed.fields) && parsed.fields.length ? parsed.fields : defaults.fields,
       recycleRules: {
         ...defaults.recycleRules,
-        ...(parsed.recycleRules && typeof parsed.recycleRules === 'object' ? parsed.recycleRules : {}),
+        ...(parsed.recycleRules && typeof parsed.recycleRules === 'object'
+          ? parsed.recycleRules
+          : {}),
       },
       blacklistPolicy: {
         ...defaults.blacklistPolicy,
@@ -1421,15 +1966,18 @@ function loadPersistedAdminState() {
           ? parsed.blacklistPolicy.riskKeywords
           : defaults.blacklistPolicy.riskKeywords,
       },
-      syncTickets: Array.isArray(parsed.syncTickets) && parsed.syncTickets.length
-        ? parsed.syncTickets
-        : defaults.syncTickets,
-      platformOrders: Array.isArray(parsed.platformOrders) && parsed.platformOrders.length
-        ? parsed.platformOrders
-        : defaults.platformOrders,
-      auditLogs: Array.isArray(parsed.auditLogs) && parsed.auditLogs.length
-        ? parsed.auditLogs
-        : defaults.auditLogs,
+      syncTickets:
+        Array.isArray(parsed.syncTickets) && parsed.syncTickets.length
+          ? parsed.syncTickets
+          : defaults.syncTickets,
+      platformOrders:
+        Array.isArray(parsed.platformOrders) && parsed.platformOrders.length
+          ? parsed.platformOrders
+          : defaults.platformOrders,
+      auditLogs:
+        Array.isArray(parsed.auditLogs) && parsed.auditLogs.length
+          ? parsed.auditLogs
+          : defaults.auditLogs,
     } as ReturnType<typeof createInitialAdminState>
   } catch {
     return null
@@ -1456,21 +2004,57 @@ watch(
   },
   { deep: true }
 )
+observeOperations(adminState)
+
+// 功能配置是主模型归属的唯一来源，保持旧版模型列表上的反向索引同步。
+watch(
+  () => [adminState.aiTemplates.map(t => [t.key,t.assignedModelConfigId]), adminState.llmModels.map(m => m.id)],
+  () => {
+    for (const model of adminState.llmModels) {
+      model.isPrimaryFor = adminState.aiTemplates.filter(t => t.assignedModelConfigId === model.id).map(t => t.key)
+    }
+  },
+  { immediate: true }
+)
+
+export function canAccountPerform(accountId: string, code: string, action: 'canEdit' | 'canCreate' | 'canAssign' | 'canDelete' | 'canImportExport') {
+  if (!canAccountViewLevel3(accountId, code)) return false
+  const profile = adminState.permissions.find(item => item.accountId === accountId)
+  if (!profile) return false
+  if (profile.isSuperAdmin) return true
+  const permission = profile.level3Perms.find(row => row.code === code)
+  return Boolean(permission?.[action])
+}
 
 /**
- * 账号能否看到某个一级大模块（供左侧一级导航、全局搜索与路由守卫调用）。
- * - 最高管理员始终可见全部模块，避免把自己锁在系统之外；
- * - 已停用账号看不到任何模块；
- * - 其余账号以「权限管理」里该账号的「可见」开关为准，没有单独配置时回落到岗位默认值；
- * - 不在平台管理账号表内的视角不做拦截。
- * 读取的是响应式状态，在 computed 中调用时开关一变，导航会立即跟着变。
+ * 账号能否访问某个具体三级类目（供 07 模块二级菜单与各子模块权限校验调用）
  */
-export function canAccountViewModule(accountId: string, moduleId: ModuleId): boolean {
+export function canAccountViewLevel3(accountId: string, level3Code: string): boolean {
   const account = adminState.accounts.find((a) => a.id === accountId)
-  if (!account) return true
+  if (!account) return false
   if (account.status !== 'active') return false
   if (account.isSuperAdmin || account.role === 'admin') return true
   const profile = adminState.permissions.find((p) => p.accountId === accountId)
+  const l3List = profile?.level3Perms?.length
+    ? profile.level3Perms
+    : buildRoleDefaultLevel3Perms(account.role, false)
+  const hit = l3List.find((x) => x.code === level3Code)
+  return hit ? hit.canView : false
+}
+
+/**
+ * 账号能否看到某个一级大模块（供左侧一级导航、全局搜索与路由守卫调用）。
+ * 若该一级模块下没有任何可见的三级类目（或模块级查看被关闭），则在账号下不显示该大模块。
+ */
+export function canAccountViewModule(accountId: string, moduleId: ModuleId): boolean {
+  const account = adminState.accounts.find((a) => a.id === accountId)
+  if (!account) return false
+  if (account.status !== 'active') return false
+  if (account.isSuperAdmin || account.role === 'admin') return true
+  const profile = adminState.permissions.find((p) => p.accountId === accountId)
+  if (profile?.level3Perms?.length) {
+    return profile.level3Perms.some((x) => x.moduleId === moduleId && x.canView)
+  }
   const modules = profile?.modules?.length ? profile.modules : buildRoleDefaultModules(account.role, false)
   const matched = modules.find((m) => m.moduleId === moduleId)
   return matched ? matched.canView : false
@@ -1562,8 +2146,9 @@ export function ensurePersonalProfile(
       id: accountId,
       staffCode: 'SUN-999',
       name: '成员',
+      englishName: 'Team Member',
       email: 'member@sunshinescrap.com',
-      phone: '-',
+      phone: '138-0013-8899',
       department: '国际业务一部',
       groupName: '',
       role: 'sales' as UserRole,
@@ -1577,11 +2162,7 @@ export function ensurePersonalProfile(
   return created
 }
 
-/**
- * 页面启动或刷新时，根据持久化登录会话恢复真实登录身份（支持自定义新建账号，并剔除已停用/已踢下线的失效会话）
- */
 export function restoreAuthenticatedUserOnBoot() {
-  // 校准所有账号的 sessions.isCurrent 标记，杜绝未登录账号残留“当前终端在线”
   adminState.personalProfiles.forEach((p) => {
     p.sessions.forEach((s) => {
       s.isCurrent =
@@ -1629,6 +2210,18 @@ export function getAccountAvatarDisplay(accountId: string): {
   }
 }
 
+export function maskPhoneDisplay(phone: string): string {
+  const trimmed = (phone || '').trim()
+  if (!trimmed) return '未绑定'
+  const digits = trimmed.replace(/\D/g, '')
+  if (digits.length >= 11) {
+    const tail = digits.slice(-4)
+    const head = trimmed.startsWith('+') ? `${trimmed.slice(0, 7)}` : digits.slice(0, 3)
+    return `${head}****${tail}`
+  }
+  return trimmed.length > 5 ? `${trimmed.slice(0, 3)}****${trimmed.slice(-2)}` : trimmed
+}
+
 function detectBrowserDeviceLabel(): string {
   if (typeof navigator === 'undefined') return 'Web Browser · 当前终端'
   const ua = navigator.userAgent || ''
@@ -1674,7 +2267,8 @@ export function computeSimulatedTotpCode(secret: string): string {
 interface PendingTwoFactorChallenge {
   challengeId: string
   accountId: string
-  channel: 'email' | 'authenticator'
+  channel: TwoFactorVerifyChannel
+  reasonLabel: string
   targetLabel: string
   expectedCode: string
   expiresAt: number
@@ -1711,7 +2305,8 @@ export type LoginResultPayload =
       stage: 'require_2fa'
       message: string
       challengeId: string
-      channel: 'email' | 'authenticator'
+      channel: TwoFactorVerifyChannel
+      reasonLabel: string
       targetLabel: string
       demoCodeHint: string
       accountName: string
@@ -1725,30 +2320,40 @@ export type LoginResultPayload =
     }
 
 function writeSystemAuthAuditLog(params: {
+  actorId?: string
   actorName: string
+  actorDept?: string
   actorRole: string
   riskLevel: AuditRiskLevel
+  actionType?: OperationActionType
   targetLabel: string
   summary: string
 }) {
   adminState.auditLogs.unshift({
     id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     occurredAt: formatNowTimestamp(),
+    actorId: params.actorId,
     actorName: params.actorName,
+    actorDept: params.actorDept,
     actorRole: params.actorRole,
     moduleCode: '07 平台管理',
-    actionCategory: '部门与账号管理',
+    actionCategory: '账号安全与登录',
+    actionType: params.actionType || '登录与会话',
+    targetEntity: '员工账号',
     riskLevel: params.riskLevel,
+    resultStatus: /失败|锁定|错误|拦截|拒绝/.test(params.summary) ? '已拦截' : '成功',
     targetLabel: params.targetLabel,
     summary: params.summary,
     ipAddress: '192.168.10.18',
+    deviceLabel: detectBrowserDeviceLabel(),
   })
 }
 
 function finalizeLoginSession(
   acc: AdminAccountItem,
   rememberMe: boolean,
-  method: '密码登录' | '测试快捷登录'
+  method: '密码登录' | '测试快捷登录',
+  extraAuditNote = ''
 ): LoginResultPayload {
   const prof = ensurePersonalProfile(acc.id)
   const now = formatNowTimestamp()
@@ -1783,19 +2388,19 @@ function finalizeLoginSession(
   syncStoreUserFromAccount(acc)
 
   writeSystemAuthAuditLog({
+    actorId: acc.id,
     actorName: acc.name,
+    actorDept: acc.department,
     actorRole: acc.roleLabel,
     riskLevel: 'normal',
     targetLabel: `${acc.name} (${acc.staffCode})`,
-    summary: `通过【${method}】成功登录 SUNSHINE CRM 平台（${
-      rememberMe ? '记住登录状态' : '仅本次会话'
-    }）`,
+    summary: `通过【${method}】成功登录 SUNSHINE CRM 平台${extraAuditNote ? `（${extraAuditNote}）` : ''}`,
   })
 
   return {
     ok: true,
     stage: 'done',
-    message: `登录成功，当前登录身份：${acc.name}（${acc.roleLabel}）`,
+    message: `登录成功，当前登录身份：${acc.name}（${acc.englishName} · ${acc.roleLabel}）`,
     account: acc,
   }
 }
@@ -1827,6 +2432,7 @@ export function authenticateCrmLogin(params: {
   password?: string
   rememberMe: boolean
   method?: '密码登录' | '测试快捷登录'
+  simulateAbnormalEnvironment?: boolean
 }): LoginResultPayload {
   const method = params.method || '密码登录'
   const idInput = params.identifier.trim()
@@ -1838,12 +2444,15 @@ export function authenticateCrmLogin(params: {
     (a) =>
       a.email.toLowerCase() === idInput.toLowerCase() ||
       a.staffCode.toLowerCase() === idInput.toLowerCase() ||
-      a.name === idInput
+      a.name === idInput ||
+      a.englishName.toLowerCase() === idInput.toLowerCase()
   )
 
   if (acc && acc.status !== 'active') {
     writeSystemAuthAuditLog({
+      actorId: acc.id,
       actorName: acc.name,
+      actorDept: acc.department,
       actorRole: acc.roleLabel,
       riskLevel: 'sensitive',
       targetLabel: `${acc.name} (${acc.staffCode})`,
@@ -1861,7 +2470,9 @@ export function authenticateCrmLogin(params: {
     if (prof.lockoutUntil && Date.now() <= prof.lockoutUntil) {
       const remainMin = Math.max(1, Math.ceil((prof.lockoutUntil - Date.now()) / 60000))
       writeSystemAuthAuditLog({
+        actorId: acc.id,
         actorName: acc.name,
+        actorDept: acc.department,
         actorRole: acc.roleLabel,
         riskLevel: 'sensitive',
         targetLabel: `${acc.name} (${acc.staffCode})`,
@@ -1879,7 +2490,9 @@ export function authenticateCrmLogin(params: {
     }
   }
 
-  // 密码登录模式：严格校验密码，统一错误提示防账号枚举，并记录失败次数与审计日志
+  let priorFailedBeforeSuccess = 0
+
+  // 密码登录模式：严格校验密码
   if (method === '密码登录') {
     const prof = acc ? ensurePersonalProfile(acc.id) : null
     if (!acc || !prof || params.password !== prof.passwordPlain) {
@@ -1889,7 +2502,9 @@ export function authenticateCrmLogin(params: {
           prof.lockoutUntil = Date.now() + LOGIN_LOCKOUT_DURATION_MS
           prof.failedLoginAttempts = 0
           writeSystemAuthAuditLog({
+            actorId: acc.id,
             actorName: acc.name,
+            actorDept: acc.department,
             actorRole: acc.roleLabel,
             riskLevel: 'critical',
             targetLabel: `${acc.name} (${acc.staffCode})`,
@@ -1902,7 +2517,9 @@ export function authenticateCrmLogin(params: {
           }
         }
         writeSystemAuthAuditLog({
+          actorId: acc.id,
           actorName: acc.name,
+          actorDept: acc.department,
           actorRole: acc.roleLabel,
           riskLevel: 'sensitive',
           targetLabel: `${acc.name} (${acc.staffCode})`,
@@ -1923,8 +2540,7 @@ export function authenticateCrmLogin(params: {
         message: '账号或登录密码不正确，请核对后重试（连续输错 5 次将安全锁定 15 分钟）。',
       }
     }
-    prof.failedLoginAttempts = 0
-    prof.lockoutUntil = null
+    priorFailedBeforeSuccess = prof.failedLoginAttempts || 0
   }
 
   if (!acc) {
@@ -1937,19 +2553,51 @@ export function authenticateCrmLogin(params: {
 
   const prof = ensurePersonalProfile(acc.id)
 
-  // 若开启了 2FA 双因素保护，进入第二步动态验证码核验
-  if (prof.twoFactorEnabled) {
-    const useTotp = prof.twoFactorChannel === 'authenticator' && prof.totpBound
-    const channel: 'email' | 'authenticator' = useTotp ? 'authenticator' : 'email'
-    const expectedCode = useTotp
-      ? computeSimulatedTotpCode(prof.totpSecret)
-      : String(Math.floor(100000 + Math.random() * 900000))
+  // 触发条件 1：异常登录环境（异地新设备 / 此前出现过密码试探失败）且已绑定安全手机 -> 强制唤起安全手机短信验证码！
+  const hasBoundSecurityPhone = Boolean(prof.securityPhone && prof.securityPhoneVerified)
+  const newDevice = prof.sessions.length > 0 &&
+    !prof.sessions.some(session => session.deviceLabel === detectBrowserDeviceLabel())
+  const isAbnormalTriggered =
+    hasBoundSecurityPhone &&
+    prof.abnormalLoginSmsGuard &&
+    (newDevice || Boolean(params.simulateAbnormalEnvironment) || priorFailedBeforeSuccess >= 1)
+
+  if (isAbnormalTriggered || prof.twoFactorEnabled || (prof.mustChangePassword && hasBoundSecurityPhone)) {
+    let channel: TwoFactorVerifyChannel = 'sms'
+    let reasonLabel = '安全登录验证'
+
+    if (isAbnormalTriggered) {
+      channel = 'sms'
+      reasonLabel = newDevice || params.simulateAbnormalEnvironment
+        ? '异地 / 新终端异常登录保护'
+        : '密码连续试探后异常登录保护'
+    } else if (prof.mustChangePassword && hasBoundSecurityPhone) {
+      reasonLabel = '修改临时密码验证'
+    } else if (prof.twoFactorChannel === 'authenticator' && prof.totpBound) {
+      channel = 'authenticator'
+    } else if (prof.twoFactorChannel === 'sms' && hasBoundSecurityPhone) {
+      channel = 'sms'
+    } else {
+      channel = 'email'
+    }
+
+    const expectedCode =
+      channel === 'authenticator'
+        ? computeSimulatedTotpCode(prof.totpSecret)
+        : String(Math.floor(100000 + Math.random() * 900000))
     const challengeId = `2fa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-    const targetLabel = useTotp ? 'TOTP 手机身份验证器' : maskEmailAddress(acc.email)
+    const targetLabel =
+      channel === 'sms'
+        ? maskPhoneDisplay(prof.securityPhone || acc.phone)
+        : channel === 'authenticator'
+          ? 'TOTP 手机身份验证器'
+          : maskEmailAddress(acc.email)
+
     pendingTwoFactorChallenges.set(challengeId, {
       challengeId,
       accountId: acc.id,
       channel,
+      reasonLabel,
       targetLabel,
       expectedCode,
       expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
@@ -1957,17 +2605,22 @@ export function authenticateCrmLogin(params: {
       rememberMe: params.rememberMe,
       method,
     })
+
     return {
       ok: false,
       stage: 'require_2fa',
       challengeId,
       channel,
+      reasonLabel,
       targetLabel,
       demoCodeHint: expectedCode,
       accountName: acc.name,
-      message: useTotp
-        ? '请输入手机身份验证器上的 6 位动态验证码'
-        : `动态验证码已发送至绑定企业邮箱 ${targetLabel}（5 分钟内有效）`,
+      message:
+        channel === 'sms'
+          ? `【${reasonLabel}】6 位短信验证码已发往安全手机 ${targetLabel}（5 分钟内有效）`
+          : channel === 'authenticator'
+            ? '请输入手机身份验证器上的 6 位动态验证码'
+            : `动态验证码已发送至绑定企业邮箱 ${targetLabel}（5 分钟内有效）`,
     }
   }
 
@@ -2006,25 +2659,34 @@ export function verifyTwoFactorChallenge(params: {
 
   if (!validCode) {
     ch.attempts += 1
+    if (ch.attempts < 5) {
+      writeSystemAuthAuditLog({
+        actorId: acc.id, actorName: acc.name, actorDept: acc.department,
+        actorRole: acc.roleLabel, riskLevel: 'sensitive', targetLabel: acc.staffCode,
+        summary: ch.reasonLabel + '验证码错误',
+      })
+    }
     if (ch.attempts >= 5) {
       pendingTwoFactorChallenges.delete(params.challengeId)
       writeSystemAuthAuditLog({
+        actorId: acc.id,
         actorName: acc.name,
+        actorDept: acc.department,
         actorRole: acc.roleLabel,
         riskLevel: 'sensitive',
         targetLabel: `${acc.name} (${acc.staffCode})`,
-        summary: '双因素验证连续 5 次输入错误，本次二次验证挑战已作废',
+        summary: `${ch.reasonLabel}连续 5 次验证码输入错误，本次验证挑战已作废`,
       })
       return {
         ok: false,
         stage: 'error',
-        message: '动态验证码错误次数过多，本次验证已失效，请返回重新登录。',
+        message: '验证码错误次数过多，本次验证已失效，请返回重新登录。',
       }
     }
     return {
       ok: false,
       stage: 'error',
-      message: '6 位动态验证码不正确，请核对后重试。',
+      message: '6 位验证码不正确，请核对后重试。',
     }
   }
 
@@ -2032,7 +2694,12 @@ export function verifyTwoFactorChallenge(params: {
   if (prof.mustChangePassword) {
     return issuePasswordChangeToken(acc, ch.rememberMe, ch.method)
   }
-  return finalizeLoginSession(acc, ch.rememberMe, ch.method)
+  return finalizeLoginSession(
+    acc,
+    ch.rememberMe,
+    ch.method,
+    ch.channel === 'sms' ? `通过安全手机 ${ch.targetLabel} 短信核验（${ch.reasonLabel}）` : ch.reasonLabel
+  )
 }
 
 export function completeMandatoryPasswordChange(params: {
@@ -2069,15 +2736,17 @@ export function completeMandatoryPasswordChange(params: {
   prof.passwordPlain = params.newPassword
   prof.passwordUpdatedAt = now
   prof.mustChangePassword = false
-  // 改密后强制清空其他全部旧设备会话
   prof.sessions = []
   prof.updatedAt = now
   pendingPasswordChangeTokens.delete(params.resetToken)
 
   writeSystemAuthAuditLog({
+    actorId: acc.id,
     actorName: acc.name,
+    actorDept: acc.department,
     actorRole: acc.roleLabel,
     riskLevel: 'sensitive',
+    actionType: '修改密码/安全手机',
     targetLabel: `${acc.name} (${acc.staffCode})`,
     summary: '首次登录完成强制修改临时密码，并自动清理历史登录会话',
   })
@@ -2087,6 +2756,12 @@ export function completeMandatoryPasswordChange(params: {
 
 /** 停用、离职或删除账号时，立即吊销该账号全部会话并踢出当前登录态 */
 export function revokeAccountAllSessions(accountId: string) {
+  for (const [key, challenge] of pendingTwoFactorChallenges) {
+    if (challenge.accountId === accountId) pendingTwoFactorChallenges.delete(key)
+  }
+  for (const [key, token] of pendingPasswordChangeTokens) {
+    if (token.accountId === accountId) pendingPasswordChangeTokens.delete(key)
+  }
   const prof = adminState.personalProfiles.find((p) => p.accountId === accountId)
   if (prof) {
     prof.sessions = []
@@ -2104,14 +2779,12 @@ export function revokeAccountAllSessions(accountId: string) {
 
 export function logoutCrmSession() {
   const store = useCrmStore()
-  const now = formatNowTimestamp()
   const activeAcc = crmAuthSession.loggedInAccountId
     ? adminState.accounts.find((a) => a.id === crmAuthSession.loggedInAccountId)
     : null
   const actorName = activeAcc?.name || store.currentUser.value.name
   const actorRole = activeAcc?.roleLabel || store.currentUser.value.roleLabel
 
-  // 退出时从活跃会话列表中移除当前浏览器终端会话，不再残留“在线”
   if (crmAuthSession.loggedInAccountId) {
     const prof = adminState.personalProfiles.find(
       (p) => p.accountId === crmAuthSession.loggedInAccountId
@@ -2124,7 +2797,9 @@ export function logoutCrmSession() {
   }
 
   writeSystemAuthAuditLog({
+    actorId: activeAcc?.id,
     actorName,
+    actorDept: activeAcc?.department,
     actorRole,
     riskLevel: 'normal',
     targetLabel: actorName,
@@ -2140,12 +2815,183 @@ export function logoutCrmSession() {
   notifyToast('已安全退出当前登录账号', 'info')
 }
 
+export interface UnifiedAccountEditPatch {
+  name: string
+  englishName: string
+  email: string
+  phone: string
+  department: string
+  groupName: string
+  role: UserRole
+  roleLabel: string
+  avatarDataUrl: string
+  avatarTheme: AvatarThemeKey
+  avatarText: string
+}
+
+/**
+ * 统一更新账号与个人资料（供「个人设置 → 编辑」与「账号管理 → 编辑」共用同一套字段落库逻辑）
+ */
+export function updateUnifiedAccountProfile(
+  accountId: string,
+  patch: UnifiedAccountEditPatch,
+  allowOrgRoleEdit = false
+): { ok: boolean; message: string } {
+  const store = useCrmStore()
+  const target = adminState.accounts.find((a) => a.id === accountId)
+  if (!target) return { ok: false, message: '未找到对应员工账号' }
+  const actorId = store.currentUser.value.id
+  const personalId = crmAuthSession.isLoggedIn ? crmAuthSession.loggedInAccountId : actorId
+  const manager = adminState.accounts.find(a => a.id === actorId)
+  if (allowOrgRoleEdit ? !(manager?.status === 'active' && manager.isSuperAdmin) :
+      (personalId !== accountId || target.status !== 'active' || patch.email !== target.email)) {
+    return { ok: false, message: '当前账号无权执行该修改' }
+  }
+  const prof = ensurePersonalProfile(target.id)
+
+  const cnName = patch.name.trim()
+  const enName = patch.englishName.trim()
+  const email = patch.email.trim().toLowerCase()
+  const phone = patch.phone.trim()
+
+  if (!cnName || !enName) {
+    return { ok: false, message: '请完整填写中文姓名与英文姓名' }
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, message: '请输入格式正确的企业登录邮箱' }
+  }
+  const digits = phone.replace(/\D/g, '')
+  if (!/^\+?[\d ()-]+$/.test(phone) || digits.length < 7 || digits.length > 16) {
+    return { ok: false, message: '请输入格式正确的手机号码（7~16 位数字）' }
+  }
+
+  const dup = adminState.accounts.find(
+    (a) =>
+      a.id !== target.id &&
+      (a.name === cnName || a.email.toLowerCase() === email)
+  )
+  if (adminState.personalProfiles.some(p => p.boundMailboxes.some(box =>
+    !box.isPrimary && box.email.toLowerCase() === email))) {
+    return { ok: false, message: '该邮箱已绑定为其他工作邮箱' }
+  }
+  if (dup) {
+    return { ok: false, message: `中文姓名或登录邮箱已与账号「${dup.name} (${dup.staffCode})」冲突` }
+  }
+
+  if (allowOrgRoleEdit && target.id === 'staff-liu' && patch.role !== 'admin') {
+    return { ok: false, message: '安全保护：系统最高管理员（刘刚）不可降级角色！' }
+  }
+
+  const oldName = target.name
+  const oldRole = target.role
+  const beforeSnap = `${target.name} (${target.englishName}) · ${target.email} · ${maskPhoneDisplay(target.phone)} · ${target.department} · ${target.roleLabel}`
+
+  target.name = cnName
+  target.englishName = enName
+  target.email = email
+  target.phone = phone
+
+  if (allowOrgRoleEdit) {
+    target.department = patch.department || target.department
+    target.groupName = patch.groupName.trim()
+    target.role = patch.role
+    target.roleLabel = patch.roleLabel.trim() || target.roleLabel
+    target.isSuperAdmin = target.id === 'staff-liu' ? true : patch.role === 'admin'
+  }
+
+  prof.englishName = enName
+  prof.avatarDataUrl = patch.avatarDataUrl
+  prof.avatarTheme = patch.avatarTheme
+  prof.avatarText = (patch.avatarText.trim() || cnName.slice(0, 1)).slice(0, 2)
+  // 同步主工作邮箱显示
+  const priMb = prof.boundMailboxes.find((m) => m.isPrimary)
+  if (priMb) {
+    priMb.email = email
+  }
+  prof.updatedAt = formatNowTimestamp()
+
+  // 中文姓名变更时，事务级级联同步跨模块业务归属
+  if (oldName !== cnName) {
+    store.state.companies.forEach((c) => {
+      if (c.ownerName === oldName) c.ownerName = cnName
+      c.deals.forEach((d) => {
+        if (d.ownerName === oldName) d.ownerName = cnName
+      })
+    })
+    store.state.leads.forEach((l) => {
+      if (l.ownerName === oldName) l.ownerName = cnName
+    })
+    store.state.tasks.forEach((t) => {
+      if (t.ownerName === oldName) t.ownerName = cnName
+    })
+    store.state.companySegments.forEach((s) => {
+      if (s.ownerName === oldName) s.ownerName = cnName
+    })
+    adminState.departments.forEach((d) => {
+      d.leaderNames = d.leaderNames.map((n) => (n === oldName ? cnName : n))
+    })
+    adminState.platformOrders.forEach((o) => {
+      if (o.operatorName === oldName) o.operatorName = cnName
+    })
+  }
+
+  const permIdx = adminState.permissions.findIndex((p) => p.accountId === target.id)
+  if (permIdx >= 0) {
+    if (allowOrgRoleEdit && oldRole !== target.role) {
+      adminState.permissions[permIdx] = buildPermissionProfileForAccount(target)
+    } else {
+      adminState.permissions[permIdx].accountName = cnName
+      adminState.permissions[permIdx].isSuperAdmin = target.isSuperAdmin
+    }
+  } else {
+    adminState.permissions.push(buildPermissionProfileForAccount(target))
+  }
+
+  if (store.currentUser.value.id === target.id) {
+    store.currentUser.value = {
+      id: target.id,
+      name: target.name,
+      department: target.department,
+      role: target.role,
+      roleLabel: target.roleLabel,
+    }
+  }
+
+  const actor = allowOrgRoleEdit ? store.currentUser.value : target
+  adminState.auditLogs.unshift({
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    occurredAt: formatNowTimestamp(),
+    actorId: actor.id,
+    actorName: actor.name,
+    actorDept: actor.department,
+    actorRole: actor.roleLabel,
+    moduleCode: '07 平台管理',
+    actionCategory: '部门与账号管理',
+    actionType: '编辑资料',
+    targetEntity: '员工账号',
+    riskLevel: allowOrgRoleEdit ? 'sensitive' : 'normal',
+    resultStatus: '成功',
+    targetLabel: `${target.name} / ${target.englishName} (${target.staffCode})`,
+    summary: `更新员工账号资料（${target.name} / ${target.englishName} · ${target.department}）`,
+    beforeSnapshot: beforeSnap,
+    afterSnapshot: `${target.name} (${target.englishName}) · ${target.email} · ${maskPhoneDisplay(target.phone)} · ${target.department} · ${target.roleLabel}`,
+    ipAddress: '192.168.10.18',
+    deviceLabel: detectBrowserDeviceLabel(),
+  })
+
+  store.pushBusEvent('07 平台管理', '全平台账号中心', store.currentUser.value.name, '更新员工资料 ' + cnName)
+  return { ok: true, message: `账号「${target.name} (${target.englishName})」资料已保存更新！` }
+}
+
 export function useAdminState() {
   const store = useCrmStore()
 
   function appendAuditLog(params: {
     moduleCode?: string
     actionCategory: AdminAuditLogItem['actionCategory']
+    actionType?: OperationActionType
+    targetEntity?: OperationTargetEntity
+    companyId?: string
     riskLevel?: AuditRiskLevel
     targetLabel: string
     summary: string
@@ -2157,21 +3003,28 @@ export function useAdminState() {
     adminState.auditLogs.unshift({
       id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       occurredAt: formatNowTimestamp(),
+      actorId: user.id,
       actorName: user.name,
+      actorDept: acc?.department || user.department,
       actorRole: acc?.roleLabel || user.roleLabel,
       moduleCode: params.moduleCode || '07 平台管理',
       actionCategory: params.actionCategory,
+      actionType: params.actionType,
+      targetEntity: params.targetEntity,
+      companyId: params.companyId,
       riskLevel: params.riskLevel || 'normal',
+      resultStatus: '成功',
       targetLabel: params.targetLabel,
       summary: params.summary,
       beforeSnapshot: params.beforeSnapshot,
       afterSnapshot: params.afterSnapshot,
       ipAddress: '192.168.10.18',
+      deviceLabel: detectBrowserDeviceLabel(),
     })
   }
 
   function isCurrentUserAdmin(): boolean {
-    const matched = adminState.accounts.find(a => a.id === store.currentUser.value.id)
+    const matched = adminState.accounts.find((a) => a.id === store.currentUser.value.id)
     return matched?.status === 'active' && (matched.isSuperAdmin || matched.role === 'admin')
   }
 
@@ -2188,11 +3041,21 @@ export function useAdminState() {
     if (!requireAdminAction('重置平台管理全部配置')) return
     if (!window.confirm('确认重置平台配置及账号？共享业务数据与操作日志将保留。')) return
     const fresh = createInitialAdminState()
-    const removed = new Set(adminState.accounts.filter(a => !fresh.accounts.some(x => x.name === a.name)).map(a => a.name))
-    const assigned = [...store.state.leads, ...store.state.companySegments, ...store.state.companies,
-      ...store.state.tasks.filter(t => t.status !== 'completed'),
-      ...store.state.companies.flatMap(c => c.deals.filter(d => d.stage !== '赢单开通' && d.stage !== '未成交'))]
-    if (assigned.some(item => item.ownerName && removed.has(item.ownerName))) {
+    const removed = new Set(
+      adminState.accounts
+        .filter((a) => !fresh.accounts.some((x) => x.name === a.name))
+        .map((a) => a.name)
+    )
+    const assigned = [
+      ...store.state.leads,
+      ...store.state.companySegments,
+      ...store.state.companies,
+      ...store.state.tasks.filter((t) => t.status !== 'completed'),
+      ...store.state.companies.flatMap((c) =>
+        c.deals.filter((d) => d.stage !== '赢单开通' && d.stage !== '未成交')
+      ),
+    ]
+    if (assigned.some((item) => item.ownerName && removed.has(item.ownerName))) {
       notifyToast('重置会移除仍持有业务的账号，请先完成交接。', 'warning')
       return
     }
@@ -2209,11 +3072,15 @@ export function useAdminState() {
     adminState.syncTickets = fresh.syncTickets
     adminState.platformOrders = fresh.platformOrders
     appendAuditLog({
-      actionCategory: '账号权限变更', riskLevel: 'critical',
-      targetLabel: '平台管理配置', summary: '恢复默认配置及账号，保留既有操作审计记录',
+      actionCategory: '账号权限变更',
+      actionType: '系统与AI配置',
+      targetEntity: '系统规则',
+      riskLevel: 'critical',
+      targetLabel: '平台管理配置',
+      summary: '恢复默认配置及账号，保留既有操作审计记录',
     })
 
-    notifyToast('已将【07 平台管理】全部规则、权限矩阵与模型配置恢复为默认演示基线！', 'info')
+    notifyToast('已将【07 平台管理】全部规则、三级权限矩阵与模型配置恢复为默认演示基线！', 'info')
   }
 
   function setAccountPasswordByAdmin(
@@ -2228,7 +3095,6 @@ export function useAdminState() {
     prof.failedLoginAttempts = 0
     prof.lockoutUntil = null
     prof.updatedAt = prof.passwordUpdatedAt
-    // 管理员重置密码后，立即吊销该账号全部已在线会话，要求用新临时密码登录并强制改密
     revokeAccountAllSessions(accountId)
   }
 
@@ -2239,8 +3105,11 @@ export function useAdminState() {
     requireAdminAction,
     resetAdminConfigToDefault,
     buildRoleDefaultModules,
+    buildRoleDefaultLevel3Perms,
+    syncModulesFromLevel3Perms,
     buildPermissionProfileForAccount,
     ensurePersonalProfile,
     setAccountPasswordByAdmin,
+    updateUnifiedAccountProfile,
   }
 }

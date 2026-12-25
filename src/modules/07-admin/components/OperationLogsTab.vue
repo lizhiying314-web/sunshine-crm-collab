@@ -5,7 +5,6 @@ import {
   Eye,
   FileClock,
   Radio,
-  Search,
   ShieldAlert,
   X,
 } from 'lucide-vue-next'
@@ -13,74 +12,49 @@ import { CrmEmptyState } from '../../../shared/ui'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import type { AdminAuditLogItem } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
+import { classifyAction, classifyEntity } from '../operationHistory'
 import { useModalEsc } from '../useModalEsc'
 
 const store = useCrmStore()
 const { adminState, appendAuditLog, isCurrentUserAdmin } = useAdminState()
 
-const keyword = ref('')
-const categoryFilter = ref('all')
-const riskFilter = ref<'all' | 'normal' | 'sensitive' | 'critical'>('all')
 const selectedLogDetail = ref<AdminAuditLogItem | null>(null)
-
-const categoryOptions = [
-  '部门与账号管理',
-  '账号权限变更',
-  'AI模型与脱敏配置',
-  '字段与字典设置',
-  '客户回收规则',
-  '黑名单风控加解锁',
-  '平台审核与同步',
-  '数据导入导出与指派',
-]
-
-function inferBusEventCategory(summary: string, source: string): AdminAuditLogItem['actionCategory'] {
-  if (/黑名单|禁联/.test(summary)) return '黑名单风控加解锁'
-  if (/认证|补件|同步|anomaly/.test(summary) || source.includes('同步')) return '平台审核与同步'
-  if (/权限/.test(summary)) return '账号权限变更'
-  if (/模型|AI|信用/.test(summary)) return 'AI模型与脱敏配置'
-  if (/字段|字典/.test(summary)) return '字段与字典设置'
-  if (/公海|移除|回收/.test(summary)) return '客户回收规则'
-  return '数据导入导出与指派'
-}
-
-// 合并模块内结构化审计日志与其他模块 (01~06) 的跨模块总线事件，剔除 07 本模块自身脉冲防止双倍重复日志
-const unifiedLogs = computed<AdminAuditLogItem[]>(() => {
-  const busMapped: AdminAuditLogItem[] = store.busActivityLog.value
-    .filter((ev) => !ev.sourceModule.startsWith('07'))
-    .map((ev) => ({
-      id: `bus-map-${ev.id}`,
-      occurredAt: ev.time,
-      actorName: ev.actor,
-      actorRole: '跨模块业务联动',
-      moduleCode: `${ev.sourceModule} → ${ev.targetModules}`,
-      actionCategory: inferBusEventCategory(ev.summary, ev.sourceModule),
-      riskLevel: 'normal',
-      targetLabel: ev.targetModules,
-      summary: ev.summary,
-      ipAddress: '192.168.10.25',
-    }))
-
-  return [...adminState.auditLogs, ...busMapped].sort((a, b) =>
-    b.occurredAt.localeCompare(a.occurredAt)
-  )
+const emptyFilters = () => ({
+  keyword: '', actor: '', department: '', module: '', category: '', entity: '',
+  risk: '', result: '', start: '', end: '', actions: [] as string[],
 })
-
+const filters = ref(emptyFilters())
+const unifiedLogs = computed(() => adminState.auditLogs.map(log => {
+  const employee = adminState.accounts.find(a => log.actorId ? a.id === log.actorId : a.name === log.actorName)
+  return {
+    ...log, actorDept: log.actorDept || employee?.department || '未登记',
+    actorKey: log.actorId || employee?.id || log.actorName,
+    actionType: log.actionType || classifyAction(log.summary,log.actionCategory),
+    targetEntity: classifyEntity(log), resultStatus: log.resultStatus || '成功',
+  }
+}).sort((a,b) => b.occurredAt.localeCompare(a.occurredAt)))
+const actorOptions = computed(() => {
+  const options = new Map(unifiedLogs.value.map(log => [log.actorKey, log.actorName]))
+  for (const acc of adminState.accounts) options.set(acc.id, acc.name + ' · ' + acc.staffCode)
+  return options
+})
+function options(key: 'actorDept' | 'moduleCode' | 'targetEntity' | 'actionType' | 'actionCategory') {
+  return [...new Set(unifiedLogs.value.map(row => row[key]))].sort()
+}
 const filteredLogs = computed(() => {
-  const q = keyword.value.trim().toLowerCase()
-  return unifiedLogs.value.filter((item) => {
-    if (categoryFilter.value !== 'all' && item.actionCategory !== categoryFilter.value) return false
-    if (riskFilter.value !== 'all' && item.riskLevel !== riskFilter.value) return false
-    if (!q) return true
-    return (
-      item.actorName.toLowerCase().includes(q) ||
-      item.moduleCode.toLowerCase().includes(q) ||
-      item.targetLabel.toLowerCase().includes(q) ||
-      item.summary.toLowerCase().includes(q)
-    )
+  const f = filters.value
+  const query = f.keyword.trim().toLowerCase()
+  return unifiedLogs.value.filter(l => {
+    const date = l.occurredAt.slice(0,10)
+    return (!f.start || date >= f.start) && (!f.end || date <= f.end) &&
+      (!f.actor || l.actorKey === f.actor) && (!f.department || l.actorDept === f.department) &&
+      (!f.module || l.moduleCode === f.module) && (!f.category || l.actionCategory === f.category) &&
+      (!f.entity || l.targetEntity === f.entity) && (!f.risk || l.riskLevel === f.risk) &&
+      (!f.result || l.resultStatus === f.result) && (!f.actions.length || f.actions.includes(l.actionType)) &&
+      (!query || [l.id, l.actorName, actorOptions.value.get(l.actorKey), l.actorDept, l.moduleCode,
+        l.targetLabel, l.summary, l.ipAddress, l.deviceLabel, l.actionType].join(' ').toLowerCase().includes(query))
   })
 })
-
 const riskMeta = {
   normal: { label: '常规操作', badge: 'crm-badge-neutral' },
   sensitive: { label: '敏感变更', badge: 'crm-badge-warning' },
@@ -98,8 +72,8 @@ function canCurrentUserExportLogs(): boolean {
   if (isCurrentUserAdmin()) return true
   const cur = store.currentUser.value
   const prof = adminState.permissions.find(p => p.accountId === cur.id)
-  return Boolean(prof?.canExportData && prof.modules.some(m =>
-    m.moduleId === '07-admin' && m.canView && m.canExport))
+  return Boolean(prof?.canExportData && prof.level3Perms.some(m =>
+    m.code === '07-7-1' && m.canView && m.canImportExport))
 }
 
 function exportAuditCsv() {
@@ -110,17 +84,19 @@ function exportAuditCsv() {
     )
     return
   }
-  const headers = ['操作时间', '操作人', '岗位角色', '涉及模块', '动作分类', '审计等级', '操作对象', '详细审计摘要', '终端IP']
+  const headers = ['操作时间','操作人','岗位角色','部门','操作类型','对象类型','结果','涉及模块','动作分类','审计等级','操作对象','详细审计摘要','终端IP','设备','流水号']
   const rows = filteredLogs.value.map((l) => [
     l.occurredAt,
     l.actorName,
     l.actorRole,
+    l.actorDept,l.actionType,l.targetEntity,l.resultStatus,
     l.moduleCode,
     l.actionCategory,
     riskMeta[l.riskLevel].label,
     l.targetLabel,
     l.summary,
     l.ipAddress,
+    l.deviceLabel || '—',l.id,
   ])
 
   const csvContent =
@@ -166,40 +142,52 @@ useModalEsc([
         <div>
           <h3>
             <FileClock :size="18" />
-            全平台操作审计日志管理（不可篡改 · 敏感权限与数据流转全程留痕）
+            账号操作记录
           </h3>
           <p>
-            自动汇聚部门与员工账号变更、账号模块级权限调整、AI 脱敏模型变更、字段字典增删、客户移除公海、黑名单加解锁、批量导出与跨模块总线写操作。
+            汇总本浏览器的测试记录、账号操作与跨模块事件。可多选操作类型，导出当前筛选结果。
           </p>
         </div>
 
         <button class="crm-btn crm-btn-outline" @click="exportAuditCsv">
           <Download :size="15" />
-          导出审计日志 CSV（自动留痕）
+          导出 CSV
         </button>
       </div>
 
-      <div class="filter-bar">
-        <div class="search-wrap">
-          <Search :size="15" class="s-icon" />
-          <input
-            v-model="keyword"
-            class="crm-input s-input"
-            placeholder="搜索操作人、目标企业/账号、涉及模块或日志详情..."
-          />
-        </div>
-
-        <select v-model="categoryFilter" class="crm-select">
-          <option value="all">全部操作审计分类</option>
-          <option v-for="cat in categoryOptions" :key="cat" :value="cat">{{ cat }}</option>
+      <div class="log-filters">
+        <input class="crm-input" v-model="filters.keyword" placeholder="搜索姓名、工号、对象、IP 或摘要" />
+        <select v-model="filters.actor" class="crm-select" aria-label="账号"><option value="">全部账号</option>
+          <option v-for="[id,name] in actorOptions" :value="id" :key="id">{{ name }}</option>
         </select>
-
-        <select v-model="riskFilter" class="crm-select">
-          <option value="all">全部审计风险等级</option>
-          <option value="critical">高危风控（拉黑 / 解封禁联）</option>
-          <option value="sensitive">敏感变更（权限 / 导出 / 规则）</option>
-          <option value="normal">常规操作与跨模块联动</option>
+        <select class="crm-select" v-model="filters.department" aria-label="部门"><option value="">全部部门</option>
+          <option v-for="v in options('actorDept')" :key="v">{{ v }}</option>
         </select>
+        <select class="crm-select" v-model="filters.module" aria-label="模块"><option value="">全部模块</option>
+          <option v-for="v in options('moduleCode')" :key="v">{{ v }}</option>
+        </select>
+        <select class="crm-select" v-model="filters.entity" aria-label="对象"><option value="">全部对象</option>
+          <option v-for="v in options('targetEntity')" :key="v">{{ v }}</option>
+        </select>
+        <select class="crm-select" v-model="filters.category" aria-label="分类"><option value="">全部分类</option>
+          <option v-for="v in options('actionCategory')" :key="v">{{ v }}</option>
+        </select>
+        <select class="crm-select" v-model="filters.risk" aria-label="风险"><option value="">全部风险等级</option>
+          <option v-for="(v,key) in riskMeta" :key="key" :value="key">{{ v.label }}</option>
+        </select>
+        <select class="crm-select" v-model="filters.result" aria-label="结果"><option value="">全部结果</option><option>成功</option><option>已拦截</option></select>
+      </div>
+      <div class="log-dates">
+        操作日期 <input type="date" aria-label="开始日期" class="crm-input" v-model="filters.start" :max="filters.end" />
+        至 <input type="date" aria-label="结束日期" class="crm-input" v-model="filters.end" :min="filters.start" />
+        <span v-if="filters.end && filters.start > filters.end" role="alert">结束日期不能早于开始日期</span>
+        <button class="crm-btn crm-btn-outline" @click="filters = emptyFilters()">重置筛选</button>
+        <strong>共 {{ filteredLogs.length }} 条</strong>
+      </div>
+      <div class="action-picks">
+        <label v-for="v in options('actionType')" :key="v" :class="{ picked: filters.actions.includes(v) }">
+          <input v-model="filters.actions" type="checkbox" :value="v" /> {{ v }}
+        </label>
       </div>
 
       <div v-if="filteredLogs.length" class="crm-table-wrap">
@@ -224,15 +212,15 @@ useModalEsc([
 
               <td>
                 <strong>{{ log.actorName }}</strong>
-                <div class="ip-sub">{{ log.actorRole }}</div>
+                <div class="ip-sub">{{ log.actorDept }} · {{ log.actorRole }}</div>
               </td>
 
               <td>
                 <div class="mod-line">
-                  <Radio v-if="log.id.startsWith('bus-map-')" :size="12" style="color: var(--crm-teal)" />
+                  <Radio v-if="log.id.startsWith('bus-')" :size="12" style="color: var(--crm-teal)" />
                   <span>{{ log.moduleCode }}</span>
                 </div>
-                <div class="ip-sub">{{ log.actionCategory }}</div>
+                <div class="ip-sub">{{ log.actionType }} · {{ log.resultStatus }}</div>
               </td>
 
               <td>
@@ -243,7 +231,9 @@ useModalEsc([
               </td>
 
               <td>
-                <strong class="target-col">{{ log.targetLabel }}</strong>
+                <button v-if="log.companyId && store.state.companies.some(c => c.id === log.companyId)" class="crm-btn crm-btn-soft crm-btn-sm target-col" @click="store.openCompanyDrawer(log.companyId)">{{ log.targetLabel }}</button>
+                <strong v-else class="target-col">{{ log.targetLabel }}</strong>
+                <div class="ip-sub">{{ log.targetEntity }}</div>
               </td>
 
               <td class="summary-col">
@@ -286,6 +276,8 @@ useModalEsc([
 
         <div class="modal-body detail-grid">
           <div><span>操作执行人：</span><strong>{{ selectedLogDetail.actorName }}（{{ selectedLogDetail.actorRole }}）</strong></div>
+          <div><span>操作与结果</span>{{ selectedLogDetail.actionType }} · {{ selectedLogDetail.resultStatus }}</div>
+          <div><span>设备</span>{{ selectedLogDetail.deviceLabel || '未记录' }}</div>
           <div><span>终端来源 IP：</span><code>{{ selectedLogDetail.ipAddress }}</code></div>
           <div><span>关联功能模块：</span><strong>{{ selectedLogDetail.moduleCode }}</strong></div>
           <div><span>审计分类等级：</span><strong>{{ selectedLogDetail.actionCategory }} · {{ riskMeta[selectedLogDetail.riskLevel].label }}</strong></div>
@@ -503,4 +495,13 @@ useModalEsc([
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.log-filters {display:grid; grid-template-columns:1.55fr 1.1fr 1fr 1fr; gap:10px}
+.log-filters > * { min-width:0; width:100% }
+.log-dates,.action-picks { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:13px; margin:14px 0 }
+.log-dates input {width:157px}
+.log-dates strong {margin-left:auto}
+.action-picks label {display:flex; align-items:center; gap:5px; background:#f5f7fa; padding:6px 9px; border-radius:6px; cursor:pointer; font-size:12px}
+.action-picks .picked {background:#fff1e7; color:#a34009}
+.action-picks input {accent-color:var(--crm-brand)}
+.logs-card .target-col {white-space:normal; overflow-wrap:anywhere; max-width:190px; height:auto}
 </style>

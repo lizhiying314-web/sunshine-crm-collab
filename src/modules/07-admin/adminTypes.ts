@@ -13,7 +13,8 @@ export interface DepartmentGroup {
 export interface AdminAccountItem {
   id: string
   staffCode: string
-  name: string
+  name: string        // 中文姓名
+  englishName: string // 英文姓名
   email: string
   phone: string
   department: string
@@ -28,20 +29,29 @@ export interface AdminAccountItem {
 
 export type AvatarThemeKey = 'brand' | 'teal' | 'navy' | 'amber' | 'rose' | 'slate'
 
+export type BoundMailboxStatus = 'normal' | 'anomaly'
+
+export interface BoundMailboxItem {
+  id: string
+  email: string
+  label: string
+  isPrimary?: boolean
+  protocol: 'IMAP/SMTP (SSL)' | 'Exchange / OAuth2' | 'POP3/SMTP'
+  serverHost: string
+  bindStatus: BoundMailboxStatus
+  statusReason: string
+  lastSyncAt: string
+  boundAt: string
+}
+
 export interface SecondaryBoundEmail {
   id: string
   email: string
   label: string
   verified: boolean
   boundAt: string
-}
-
-export interface PersonalSocialLinks {
-  whatsapp: string
-  linkedin: string
-  wechat: string
-  telegram: string
-  skype: string
+  bindStatus?: BoundMailboxStatus
+  statusReason?: string
 }
 
 export interface LoginDeviceSession {
@@ -63,18 +73,12 @@ export interface PersonalNotificationPrefs {
   recycleWarningNotice: boolean
 }
 
-export interface PersonalLocalePrefs {
-  uiLanguage: 'zh-CN' | 'en-US'
-  localTimezone: string
-  customerRefTimezone: string
-  dateFormat: 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY'
-}
-
 export type PersonalSubTabKey =
   | 'account_info'
   | 'notification_prefs'
-  | 'locale_timezone'
   | 'email_settings'
+
+export type TwoFactorVerifyChannel = 'sms' | 'email' | 'authenticator'
 
 export interface PersonalAccountProfile {
   accountId: string
@@ -83,24 +87,18 @@ export interface PersonalAccountProfile {
   avatarText: string
   englishName: string
   jobTitleEn: string
+  securityPhone: string
+  securityPhoneVerified: boolean
+  abnormalLoginSmsGuard: boolean
   primaryEmailVerified: boolean
+  boundMailboxes: BoundMailboxItem[]
   secondaryEmails: SecondaryBoundEmail[]
-  publicEmail: string
-  officePhone: string
-  faxNumber: string
-  backupContact: string
-  officeLocation: string
-  bioNote: string
-  sunshinePlatformAccount: string
-  autoLaunchDesktopClient: boolean
   notificationPrefs: PersonalNotificationPrefs
-  localePrefs: PersonalLocalePrefs
-  socialLinks: PersonalSocialLinks
   passwordPlain: string
   passwordUpdatedAt: string
   mustChangePassword: boolean
   twoFactorEnabled: boolean
-  twoFactorChannel: 'email' | 'authenticator'
+  twoFactorChannel: TwoFactorVerifyChannel
   totpSecret: string
   totpBound: boolean
   failedLoginAttempts: number
@@ -115,6 +113,29 @@ export type DataVisibilityScope =
   | 'group'             // 本组 + 授权公海
   | 'self_and_pool'     // 仅本人 + 授权公海（未认领脱敏）
   | 'audit_only'        // 仅审批资料（禁止认领与外联）
+
+export interface Level3CategoryMeta {
+  code: string
+  moduleId: ModuleId
+  level1Name: string
+  level2Name: string
+  level3Name: string
+  desc: string
+  adminSubMenuKey?: string
+}
+
+export interface Level3CategoryPerm {
+  code: string
+  moduleId: ModuleId
+  level2Name: string
+  level3Name: string
+  canView: boolean
+  canCreate: boolean
+  canEdit: boolean
+  canDelete: boolean
+  canImportExport: boolean
+  canAssign: boolean
+}
 
 export interface ModuleGranularPerm {
   moduleId: ModuleId
@@ -150,9 +171,18 @@ export interface AccountPermissionProfile {
   updatedAt: string
   updatedBy: string
   modules: ModuleGranularPerm[]
+  level3Perms: Level3CategoryPerm[]
 }
 
 export type LlmProviderType = 'deepseek' | 'openai' | 'gemini' | 'custom'
+
+export type AiFunctionKey =
+  | 'backcheck'
+  | 'customs_compliance'
+  | 'credit'
+  | 'followup'
+  | 'email_polish'
+  | 'dedup_normalize'
 
 export interface LlmModelConfig {
   id: string
@@ -165,7 +195,7 @@ export interface LlmModelConfig {
   temperature: number
   maxTokens: number
   enabled: boolean
-  isPrimaryFor: ('backcheck' | 'credit' | 'followup')[]
+  isPrimaryFor: AiFunctionKey[]
   isFallback: boolean
   latencyMs: number | null
   lastTestedAt: string | null
@@ -173,7 +203,8 @@ export interface LlmModelConfig {
 }
 
 export interface AiScenarioTemplate {
-  key: 'backcheck' | 'credit' | 'followup'
+  key: AiFunctionKey
+  moduleLabel: string
   title: string
   subtitle: string
   enabled: boolean
@@ -345,10 +376,40 @@ export interface PlatformOrderItem {
 
 export type AuditRiskLevel = 'normal' | 'sensitive' | 'critical'
 
+export type OperationActionType =
+  | '添加线索/客户'
+  | '导入数据'
+  | '导出数据'
+  | '编辑资料'
+  | '删除记录'
+  | '合并档案'
+  | '转移/指派'
+  | '认领/退回公海'
+  | '线索转客户'
+  | '修改密码/安全手机'
+  | '修改权限'
+  | '账号与部门变更'
+  | '订单与会员核销'
+  | '黑名单风控'
+  | '邮件与日程协同'
+  | '登录与会话'
+  | '系统与AI配置'
+
+export type OperationTargetEntity =
+  | '线索'
+  | '公司客户'
+  | '员工账号'
+  | '权限策略'
+  | '平台订单'
+  | '邮件与日程'
+  | '系统规则'
+
 export interface AdminAuditLogItem {
   id: string
   occurredAt: string
+  actorId?: string
   actorName: string
+  actorDept?: string
   actorRole: string
   moduleCode: string
   actionCategory:
@@ -360,10 +421,17 @@ export interface AdminAuditLogItem {
     | '黑名单风控加解锁'
     | '平台审核与同步'
     | '数据导入导出与指派'
+    | '线索与客户操作'
+    | '账号安全与登录'
+  actionType?: OperationActionType
+  targetEntity?: OperationTargetEntity
+  companyId?: string
   riskLevel: AuditRiskLevel
+  resultStatus?: '成功' | '已拦截'
   targetLabel: string
   summary: string
   beforeSnapshot?: string
   afterSnapshot?: string
   ipAddress: string
+  deviceLabel?: string
 }

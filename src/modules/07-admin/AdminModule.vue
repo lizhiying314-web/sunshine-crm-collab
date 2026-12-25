@@ -16,13 +16,12 @@ import { CrmPageHeader, CrmEmptyState } from '../../shared/ui'
 import { useCrmStore } from '../../shared/crmSharedStore'
 import type { PersonalSubTabKey } from './adminTypes'
 import { moduleMeta } from './module.meta'
-import { useAdminState } from './useAdminState'
+import { canAccountViewLevel3, CRM_LEVEL3_CATALOG, useAdminState } from './useAdminState'
 
 import OrgAccountsTab from './components/OrgAccountsTab.vue'
 
 const PermissionsTab = defineAsyncComponent(() => import('./components/PermissionsTab.vue'))
 const FieldSettingsTab = defineAsyncComponent(() => import('./components/FieldSettingsTab.vue'))
-const AuditSyncTab = defineAsyncComponent(() => import('./components/AuditSyncTab.vue'))
 const OperationLogsTab = defineAsyncComponent(() => import('./components/OperationLogsTab.vue'))
 const AiServiceTab = defineAsyncComponent(() => import('./components/AiServiceTab.vue'))
 const CustomerRulesTab = defineAsyncComponent(() => import('./components/CustomerRulesTab.vue'))
@@ -36,12 +35,9 @@ const { adminState, isCurrentUserAdmin, resetAdminConfigToDefault } = useAdminSt
 export type SecondaryMenuKey =
   | 'personal_account'
   | 'personal_notify'
-  | 'personal_locale'
   | 'personal_email'
   | 'platform_login'
   | 'orders_all'
-  | 'orders_pending'
-  | 'orders_paid'
   | 'dept_manage'
   | 'account_manage'
   | 'perm_manage'
@@ -51,8 +47,6 @@ export type SecondaryMenuKey =
   | 'fields_lead'
   | 'recycle_rules'
   | 'blacklist_manage'
-  | 'platform_audit'
-  | 'platform_sync'
   | 'operation_logs'
 
 interface SubCategoryItem {
@@ -124,14 +118,14 @@ const allCategories = computed<SecondaryCategory[]>(() => [
   {
     id: 'cat-personal',
     title: '个人设置',
-    summary: '账号信息、对外名片、消息通知、语言时区与邮箱会话',
+    summary: '账号信息、安全手机、消息通知与邮箱绑定',
     items: [
       {
         key: 'personal_account',
         label: '账号信息',
         pageTitle: '个人设置',
-        desc: '管理个人头像、登录账号、手机、微信绑定、密码修改、安全登录与对外名片信息',
-        keywords: '个人 账号信息 头像 手机 微信 密码 安全登录 2fa 对外信息 社媒',
+        desc: '维护头像、中英文姓名、安全手机、密码与登录验证',
+        keywords: '个人 账号信息 头像 安全手机 密码 安全登录 英文姓名',
       },
       {
         key: 'personal_notify',
@@ -141,18 +135,11 @@ const allCategories = computed<SecondaryCategory[]>(() => [
         keywords: '消息 通知 提醒 日程 回信 到期 预警',
       },
       {
-        key: 'personal_locale',
-        label: '语言/时区设置',
-        pageTitle: '个人设置 · 语言/时区设置',
-        desc: '设置界面中英显示语言、个人所在时区、海外客户参考时区及日期格式',
-        keywords: '语言 时区 英文 时间 日期格式',
-      },
-      {
         key: 'personal_email',
-        label: '邮箱设置',
-        pageTitle: '个人设置 · 邮箱与设备会话',
-        desc: '管理主登录企业邮箱改绑、外贸业务备用邮箱验证绑定及在线登录终端下线',
-        keywords: '邮箱 绑定 备用邮箱 验证码 登录设备 会话 下线',
+        label: '邮箱绑定',
+        pageTitle: '个人设置 · 邮箱绑定',
+        desc: '查看邮箱同步状态，前往邮件模块新增绑定',
+        keywords: '邮箱 绑定 正常 异常 邮件',
         externalHint: true,
       },
     ],
@@ -179,7 +166,7 @@ const allCategories = computed<SecondaryCategory[]>(() => [
       {
         key: 'perm_manage',
         label: '权限管理',
-        desc: '按单个账号设置数据可见范围、公海脱敏及 01~07 各模块读写指派权限',
+        desc: '按单个账号设置数据可见范围、公海脱敏及 各模块三级类目的查看、编辑与指派权限',
         keywords: '权限 可见范围 导入 导出 删除 指派 管理员 脱敏',
       },
     ],
@@ -191,30 +178,10 @@ const allCategories = computed<SecondaryCategory[]>(() => [
     items: [
       {
         key: 'orders_all',
-        label: '全部平台订单',
+        label: '全部订单',
         desc: '同步现有平台会员订单（公司名、操作人、会员等级、年限、支付方式、订单号、支付状态）及独立订单详情页',
         keywords: '订单 会员等级 年限 支付方式 订单号 支付状态 电汇 水单 PI',
         badge: `${adminState.platformOrders.length}`,
-      },
-      {
-        key: 'orders_pending',
-        label: '待核销与待同步',
-        desc: '集中处理银行电汇水单待核销、待支付及已付尚未同步至 06 客户会员周期的订单',
-        keywords: '待核销 待支付 水单 同步会员周期',
-        badge: `${
-          adminState.platformOrders.filter(
-            (o) =>
-              o.paymentStatus === 'pending_verify' ||
-              o.paymentStatus === 'unpaid' ||
-              (o.paymentStatus === 'paid' && o.crmSyncState !== 'synced')
-          ).length
-        }`,
-      },
-      {
-        key: 'orders_paid',
-        label: '已支付生效订单',
-        desc: '查阅全部已完成收款核验的平台会员订单与商业发票开具明细',
-        keywords: '已支付 生效 发票 续费 新签',
       },
     ],
   },
@@ -233,7 +200,7 @@ const allCategories = computed<SecondaryCategory[]>(() => [
       {
         key: 'ai_prompts',
         label: '提示词与场景权限',
-        desc: '分别管理企业背调、S/A/B/C 信用预评与双语跟进话术模板及适用岗位开关',
+        desc: '分别管理各项 AI 功能的调用模型、适用岗位与提示词',
         keywords: '提示词 prompt 背调 信用评级 跟进话术 岗位',
       },
     ],
@@ -281,25 +248,12 @@ const allCategories = computed<SecondaryCategory[]>(() => [
   },
   {
     id: 'cat-sync',
-    title: '外部对接与日志',
-    summary: '现有平台审核后台入口、同步异常监控与操作审计日志',
+    title: '平台日志',
+    summary: '按账号、时间与业务对象查询操作记录',
     items: [
       {
-        key: 'platform_audit',
-        label: '现有平台审核入口',
-        desc: '同步企业认证三态（提醒补件/客户重交/审核通过）与店铺状态，一键跳转现有审核后台',
-        keywords: '审核 认证 店铺 补件 跳转 后台',
-      },
-      {
-        key: 'platform_sync',
-        label: '平台数据同步监控',
-        desc: '平台账号+企业编号+事件ID幂等去重校验，排查 syncStatus=anomaly 同步异常工单',
-        keywords: '数据同步 幂等 异常 anomaly 冲突',
-        badge: store.state.companies.some((c) => c.syncStatus === 'anomaly') ? '异常' : undefined,
-      },
-      {
         key: 'operation_logs',
-        label: '平台操作日志',
+        label: '操作日志',
         desc: '全平台权限修改、导入导出、指派、规则与黑名单敏感操作审计留痕及报表导出',
         keywords: '日志 审计 操作记录 留痕 导出',
       },
@@ -327,26 +281,13 @@ const menuGroups = computed<SecondaryCategory[]>(() => {
   if (account?.status !== 'active') {
     return allCategories.value.filter((g) => g.id === 'cat-login')
   }
-  const profile = adminState.permissions.find((p) => p.accountId === id)
-  const canViewAdmin = Boolean(
-    profile?.modules?.some((m) => m.moduleId === '07-admin' && m.canView)
-  )
-  const auditOnly = account.role === 'auditor' || profile?.visibilityScope === 'audit_only'
-  return allCategories.value
-    .map((group) => {
-      if (group.id === 'cat-personal' || group.id === 'cat-login') return group
-      if (!canViewAdmin) return { ...group, items: [] }
-      if (group.id === 'cat-orders') return group
-      return {
-        ...group,
-        items: group.items.filter(
-          (item) =>
-            item.key === 'platform_audit' ||
-            (!auditOnly && (item.key === 'platform_sync' || item.key === 'operation_logs'))
-        ),
-      }
-    })
-    .filter((group) => group.items.length)
+  return allCategories.value.map(group => ({
+    ...group,
+    items: group.items.filter(item => {
+      const category = CRM_LEVEL3_CATALOG.find(entry => entry.adminSubMenuKey === item.key)
+      return category && canAccountViewLevel3(id, category.code)
+    }),
+  })).filter(group => group.items.length)
 })
 
 watch(
@@ -439,7 +380,6 @@ const currentActiveMeta = computed(() => {
 
 const personalSubTab = computed<PersonalSubTabKey>(() => {
   if (activeMenuKey.value === 'personal_notify') return 'notification_prefs'
-  if (activeMenuKey.value === 'personal_locale') return 'locale_timezone'
   if (activeMenuKey.value === 'personal_email') return 'email_settings'
   return 'account_info'
 })
@@ -671,7 +611,6 @@ function switchFromLoginToPersonal() {
             :sub-tab="personalSubTab"
             @change-sub-tab="(tab) => {
               if (tab === 'notification_prefs') activeMenuKey = 'personal_notify'
-              else if (tab === 'locale_timezone') activeMenuKey = 'personal_locale'
               else if (tab === 'email_settings') activeMenuKey = 'personal_email'
               else activeMenuKey = 'personal_account'
             }"
@@ -683,16 +622,9 @@ function switchFromLoginToPersonal() {
           />
           <PlatformOrdersTab
             v-else-if="activeMenuKey === 'orders_all'"
-            filter-preset="all"
           />
-          <PlatformOrdersTab
-            v-else-if="activeMenuKey === 'orders_pending'"
-            filter-preset="pending"
-          />
-          <PlatformOrdersTab
-            v-else-if="activeMenuKey === 'orders_paid'"
-            filter-preset="paid"
-          />
+
+
           <OrgAccountsTab v-else-if="activeMenuKey === 'dept_manage'" mode="departments" />
           <OrgAccountsTab v-else-if="activeMenuKey === 'account_manage'" mode="accounts" />
           <PermissionsTab v-else-if="activeMenuKey === 'perm_manage'" />
@@ -702,8 +634,6 @@ function switchFromLoginToPersonal() {
           <FieldSettingsTab v-else-if="activeMenuKey === 'fields_lead'" entity="lead" />
           <CustomerRulesTab v-else-if="activeMenuKey === 'recycle_rules'" mode="recycle_rules" />
           <CustomerRulesTab v-else-if="activeMenuKey === 'blacklist_manage'" mode="blacklist_center" />
-          <AuditSyncTab v-else-if="activeMenuKey === 'platform_audit'" mode="audit_entry" />
-          <AuditSyncTab v-else-if="activeMenuKey === 'platform_sync'" mode="data_sync" />
           <OperationLogsTab v-else-if="activeMenuKey === 'operation_logs'" />
           <CrmEmptyState v-else title="请选择左侧分类菜单项" />
         </div>

@@ -5,13 +5,9 @@ import {
   CheckCircle2,
   Crown,
   Edit3,
-  ExternalLink,
-  KeyRound,
   Plus,
-  Power,
   Search,
   Trash2,
-  UserCheck,
   UserPlus,
   Users,
   X,
@@ -21,6 +17,7 @@ import { CrmEmptyState, CrmStatCard } from '../../../shared/ui'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import type { AdminAccountItem, DepartmentGroup } from '../adminTypes'
 import { revokeAccountAllSessions, useAdminState } from '../useAdminState'
+import AccountEditor from './AccountEditor.vue'
 import { useModalEsc } from '../useModalEsc'
 
 const props = defineProps<{
@@ -247,24 +244,19 @@ const keyword = ref('')
 const deptFilter = ref('all')
 const roleFilter = ref<'all' | UserRole>('all')
 const statusFilter = ref<'all' | 'active' | 'disabled'>('all')
-const expandedAssetAccountId = ref<string | null>(null)
+const selected = ref<AdminAccountItem | null>(null)
+const detail = ref(false)
+const menu = ref<AdminAccountItem | null>(null)
+const menuStyle = ref({})
+function openActions(acc: AdminAccountItem, event: MouseEvent) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  menuStyle.value = { top: Math.min(rect.bottom + 4, window.innerHeight - 270) + 'px', right: Math.max(8, window.innerWidth - rect.right) + 'px' }
+  menu.value = acc
+}
 
 const deptOptions = computed(() => {
   return Array.from(new Set(adminState.departments.map((d) => d.deptName)))
 })
-
-function getAccountAssets(staffName: string) {
-  const companies = store.state.companies.filter((c) => c.ownerName === staffName)
-  const leads = store.state.leads.filter((l) => l.ownerName === staffName)
-  const openTasks = store.state.tasks.filter(
-    (t) => t.ownerName === staffName && t.status !== 'completed'
-  )
-  return {
-    companies,
-    leads,
-    openTasks,
-  }
-}
 
 const filteredAccounts = computed(() => {
   const q = keyword.value.trim().toLowerCase()
@@ -274,19 +266,18 @@ const filteredAccounts = computed(() => {
     if (statusFilter.value !== 'all' && acc.status !== statusFilter.value) return false
     if (!q) return true
     return (
-      acc.name.toLowerCase().includes(q) ||
+      acc.name.includes(q) || acc.englishName.toLowerCase().includes(q) || acc.phone.includes(q) ||
       acc.staffCode.toLowerCase().includes(q) ||
       acc.email.toLowerCase().includes(q) ||
-      acc.groupName.toLowerCase().includes(q) ||
+      (acc.groupName || '').toLowerCase().includes(q) ||
       acc.roleLabel.toLowerCase().includes(q)
     )
   })
 })
 
 const showAccountModal = ref(false)
-const editingAccountId = ref<string | null>(null)
 const accountForm = reactive({
-  name: '',
+  name: '', englishName: '',
   email: '',
   phone: '',
   department: '国际业务一部',
@@ -299,7 +290,7 @@ const accountForm = reactive({
 
 function openCreateAccountModal() {
   if (!requireAdminAction('新增员工账号')) return
-  editingAccountId.value = null
+  accountForm.englishName = ''
   accountForm.name = ''
   accountForm.email = ''
   accountForm.phone = ''
@@ -313,21 +304,6 @@ function openCreateAccountModal() {
   accountForm.roleLabel = '业务员'
   accountForm.initialPassword = 'Sun@2026ChangeMe'
   accountForm.isSuperAdmin = false
-  showAccountModal.value = true
-}
-
-function openEditAccountModal(acc: AdminAccountItem) {
-  if (!requireAdminAction('编辑员工账号角色与归属')) return
-  editingAccountId.value = acc.id
-  accountForm.name = acc.name
-  accountForm.email = acc.email
-  accountForm.phone = acc.phone
-  accountForm.department = acc.department
-  accountForm.groupName = acc.groupName
-  accountForm.role = acc.role
-  accountForm.roleLabel = acc.roleLabel
-  accountForm.initialPassword = ''
-  accountForm.isSuperAdmin = acc.isSuperAdmin
   showAccountModal.value = true
 }
 
@@ -349,92 +325,19 @@ function syncRoleLabelByRole() {
 
 function handleSaveAccount() {
   if (!requireAdminAction('保存员工账号变更')) return
-  const duplicate = adminState.accounts.some(a => a.id !== editingAccountId.value &&
+  const duplicate = adminState.accounts.some(a =>
     (a.name === accountForm.name.trim() || a.email.toLowerCase() === accountForm.email.trim().toLowerCase()))
   if (duplicate) {
     notifyToast('姓名或登录邮箱已存在，无法区分业务归属', 'warning')
     return
   }
-  if (!accountForm.name.trim() || !accountForm.email.trim()) {
-    notifyToast('请填写员工姓名与企业登录邮箱', 'warning')
+  if (!accountForm.name.trim() || !accountForm.englishName.trim() ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(accountForm.email.trim()) ||
+      !/^\+?[\d ()-]+$/.test(accountForm.phone) || !/^\d{7,16}$/.test(accountForm.phone.replace(/\D/g, '')) ||
+      accountForm.initialPassword.trim().length < 6) {
+    notifyToast('请填写中英文姓名、有效邮箱、手机号和至少 6 位初始密码', 'warning')
     return
   }
-  if (editingAccountId.value) {
-    const target = adminState.accounts.find((a) => a.id === editingAccountId.value)
-    if (!target) return
-    if (target.id === 'staff-liu' && accountForm.role !== 'admin') {
-      notifyToast('安全保护：系统最高管理员（刘刚）不可降级角色！', 'warning')
-      return
-    }
-    const oldName = target.name
-    const oldRole = target.role
-    const newName = accountForm.name.trim()
-    const before = `${target.name} · ${target.department}/${target.groupName} · ${target.roleLabel}`
-
-    target.name = newName
-    target.email = accountForm.email.trim()
-    target.phone = accountForm.phone.trim() || '-'
-    target.department = accountForm.department
-    target.groupName = accountForm.groupName
-    target.role = accountForm.role
-    target.roleLabel = accountForm.roleLabel
-    target.isSuperAdmin = target.id === 'staff-liu' ? true : accountForm.isSuperAdmin
-
-    // 若姓名变更，事务级级联更新跨模块 Store 与部门/权限表中的负责人关联引用，防止产生数据孤岛
-    if (oldName !== newName) {
-      store.state.companies.forEach((c) => {
-        if (c.ownerName === oldName) c.ownerName = newName
-        c.deals.forEach((d) => {
-          if (d.ownerName === oldName) d.ownerName = newName
-        })
-      })
-      store.state.leads.forEach((l) => {
-        if (l.ownerName === oldName) l.ownerName = newName
-      })
-      store.state.tasks.forEach((t) => {
-        if (t.ownerName === oldName) t.ownerName = newName
-      })
-      store.state.companySegments.forEach((s) => {
-        if (s.ownerName === oldName) s.ownerName = newName
-      })
-      adminState.departments.forEach((d) => {
-        d.leaderNames = d.leaderNames.map((n) => (n === oldName ? newName : n))
-      })
-    }
-
-    // 同步对应账号的权限档案姓名与角色基准
-    const permIdx = adminState.permissions.findIndex((p) => p.accountId === target.id)
-    if (permIdx >= 0) {
-      if (oldRole !== target.role) {
-        adminState.permissions[permIdx] = buildPermissionProfileForAccount(target)
-      } else {
-        adminState.permissions[permIdx].accountName = newName
-        adminState.permissions[permIdx].isSuperAdmin = target.isSuperAdmin
-      }
-    } else {
-      adminState.permissions.push(buildPermissionProfileForAccount(target))
-    }
-
-    if (store.currentUser.value.id === target.id) {
-      store.currentUser.value = {
-        id: target.id,
-        name: target.name,
-        department: target.department,
-        role: target.role,
-        roleLabel: target.roleLabel,
-      }
-    }
-
-    appendAuditLog({
-      actionCategory: '部门与账号管理',
-      riskLevel: 'sensitive',
-      targetLabel: `${target.name} (${target.staffCode})`,
-      summary: `修改员工账号部门与岗位信息：${target.department} · ${target.groupName} · ${target.roleLabel}`,
-      beforeSnapshot: before,
-      afterSnapshot: `${target.name} · ${target.department}/${target.groupName} · ${target.roleLabel}`,
-    })
-    notifyToast(`已更新账号「${target.name}」的部门与岗位配置`)
-  } else {
     const maxStaffSeq = adminState.accounts.reduce((max, a) => {
       const m = a.staffCode.match(/(\d+)$/)
       return m ? Math.max(max, Number(m[1])) : max
@@ -444,8 +347,9 @@ function handleSaveAccount() {
       id: `staff-custom-${Date.now()}`,
       staffCode: `SUN-${nextNum}`,
       name: accountForm.name.trim(),
-      email: accountForm.email.trim(),
-      phone: accountForm.phone.trim() || '138-0013-8899',
+      englishName: accountForm.englishName.trim(),
+      email: accountForm.email.trim().toLowerCase(),
+      phone: accountForm.phone.trim(),
       department: accountForm.department,
       groupName: accountForm.groupName,
       role: accountForm.role,
@@ -477,13 +381,15 @@ function handleSaveAccount() {
       `新增员工账号「${newAcc.name}（${newAcc.department} · ${newAcc.roleLabel}）」`
     )
     notifyToast(`已创建员工账号「${newAcc.name}」并生成独立权限配置！`)
-  }
   showAccountModal.value = false
 }
 
 // 历史沟通按公司 ID 关联。保留原记录、操作者和日期，接手人通过同一份档案查阅。
 function collectHandover(name: string) {
-  const assets = getAccountAssets(name)
+  const assets = {
+    companies: store.state.companies.filter(c => c.ownerName === name),
+    leads: store.state.leads.filter(l => l.ownerName === name),
+  }
   const companyIds = new Set(assets.companies.map(c => c.id))
   const leadIds = new Set(assets.leads.map(l => l.id))
   const deals = store.state.companies.flatMap(c => c.deals.filter(d =>
@@ -544,6 +450,7 @@ function confirmHandover() {
     revokeAccountAllSessions(from.id)
   }
   appendAuditLog({
+    actionType: '转移/指派', targetEntity: '员工账号',
     actionCategory: '数据导入导出与指派', riskLevel: 'sensitive', targetLabel: title,
     summary, beforeSnapshot: `${from.staffCode} · ${before}`,
     afterSnapshot: `${from.staffCode} · ${from.status}，接手人 ${to.staffCode}`,
@@ -630,6 +537,7 @@ function confirmResetPassword() {
   }
   setAccountPasswordByAdmin(acc.id, newPasswordInput.value.trim(), true)
   appendAuditLog({
+    actionType: '修改密码/安全手机', targetEntity: '员工账号',
     actionCategory: '部门与账号管理',
     riskLevel: 'sensitive',
     targetLabel: `${acc.name} (${acc.staffCode})`,
@@ -644,6 +552,7 @@ function canSwitchSandboxStaff(staffId: string): boolean {
 }
 
 useModalEsc([
+  () => { if (!menu.value) return false; menu.value = null; return true },
   () => {
     if (!handingOver.value) return false
     handingOver.value = null
@@ -720,7 +629,7 @@ useModalEsc([
             员工账号管理
           </h3>
           <p>
-            管理全平台员工登录账号、所属部门组别、岗位角色（管理员 / 组长 / 业务员 / 审核专员）、密码重置及账号启停状态。
+            管理全平台员工登录账号、所属部门、岗位角色（管理员 / 组长 / 业务员 / 审核专员）、密码重置及账号启停状态。
           </p>
         </div>
         <div class="head-cta">
@@ -737,7 +646,7 @@ useModalEsc([
           <input
             v-model="keyword"
             class="crm-input search-input"
-            placeholder="搜索员工姓名、工号、邮箱、业务组或岗位..."
+            placeholder="搜索中英文名、工号、邮箱、手机号或岗位"
           />
         </div>
         <select v-model="deptFilter" class="crm-select">
@@ -763,9 +672,8 @@ useModalEsc([
           <thead>
             <tr>
               <th>员工账号 / 登录邮箱</th>
-              <th>所属部门与业务组</th>
+              <th>手机号</th><th>所属部门</th>
               <th>岗位角色</th>
-              <th>名下负责数据（双主档分离）</th>
               <th>账号状态</th>
               <th>账号操作</th>
             </tr>
@@ -775,7 +683,7 @@ useModalEsc([
               <tr>
                 <td>
                   <div class="acc-name-line">
-                    <strong>{{ acc.name }}</strong>
+                    <strong>{{ acc.name }} · {{ acc.englishName }}</strong>
                     <span class="code-pill tabular-nums">{{ acc.staffCode }}</span>
                     <span v-if="acc.isSuperAdmin" class="crm-badge crm-badge-brand">
                       <Crown :size="12" />
@@ -788,13 +696,10 @@ useModalEsc([
                       当前视角
                     </span>
                   </div>
-                  <div class="sub-text">{{ acc.email }} · {{ acc.phone }}</div>
+                  <div class="sub-text">{{ acc.email }}</div>
                 </td>
-
-                <td>
-                  <div class="primary-cell">{{ acc.department }}</div>
-                  <div v-if="acc.groupName" class="sub-text">{{ acc.groupName }}</div>
-                </td>
+                <td class="tabular-nums">{{ acc.phone }}</td>
+                <td>{{ acc.department }}</td>
 
                 <td>
                   <span
@@ -811,31 +716,6 @@ useModalEsc([
                 </td>
 
                 <td>
-                  <div class="asset-pills tabular-nums">
-                    <button
-                      type="button"
-                      class="asset-chip clickable"
-                      title="点击展开查看名下公司客户并滑出 360 档案"
-                      @click="
-                        expandedAssetAccountId =
-                          expandedAssetAccountId === acc.id ? null : acc.id
-                      "
-                    >
-                      公司客户 <strong>{{ getAccountAssets(acc.name).companies.length }}</strong> 家
-                    </button>
-                    <span class="asset-chip">
-                      个人线索 <strong>{{ getAccountAssets(acc.name).leads.length }}</strong> 人
-                    </span>
-                    <span
-                      class="asset-chip"
-                      :class="{ warn: getAccountAssets(acc.name).openTasks.length > 0 }"
-                    >
-                      待办日程 <strong>{{ getAccountAssets(acc.name).openTasks.length }}</strong> 条
-                    </span>
-                  </div>
-                </td>
-
-                <td>
                   <span v-if="acc.status === 'active'" class="crm-badge crm-badge-success">
                     <CheckCircle2 :size="12" />
                     正常启用
@@ -848,91 +728,8 @@ useModalEsc([
 
                 <td>
                   <div class="row-actions">
-                    <button class="crm-btn crm-btn-soft crm-btn-sm" title="离职或调岗交接" @click="openHandover(acc)">
-                      <UserCheck :size="13" />交接
-                    </button>
-                    <button
-                      class="crm-btn crm-btn-outline crm-btn-sm"
-                      title="编辑账号部门与岗位"
-                      @click="openEditAccountModal(acc)"
-                    >
-                      <Edit3 :size="13" />
-                      编辑
-                    </button>
-                    <button
-                      class="crm-btn crm-btn-outline crm-btn-sm"
-                      title="重置该员工登录密码"
-                      @click="openResetPasswordModal(acc)"
-                    >
-                      <KeyRound :size="13" />
-                      重置密码
-                    </button>
-                    <button
-                      class="crm-btn crm-btn-sm"
-                      :class="acc.status === 'active' ? 'crm-btn-danger' : 'crm-btn-teal'"
-                      :disabled="acc.isSuperAdmin"
-                      @click="toggleAccountStatus(acc)"
-                    >
-                      <Power :size="13" />
-                      {{ acc.status === 'active' ? '停用' : '启用' }}
-                    </button>
-                    <button
-                      v-if="!acc.isSystemSeed && !acc.isSuperAdmin"
-                      class="crm-btn crm-btn-danger crm-btn-sm"
-                      title="删除新建账号"
-                      @click="deleteCustomAccount(acc)"
-                    >
-                      <Trash2 :size="13" />
-                    </button>
-                    <button
-                      v-if="canSwitchSandboxStaff(acc.id) && store.currentUser.value.id !== acc.id"
-                      class="crm-btn crm-btn-soft crm-btn-sm"
-                      title="切换顶栏测试视角验证该账号权限"
-                      @click="store.switchCurrentUser(acc.id)"
-                    >
-                      <UserCheck :size="13" />
-                      切视角
-                    </button>
-                  </div>
-                </td>
-              </tr>
-
-              <!-- 展开该员工名下公司客户列表，支持一键穿透 360 档案抽屉 -->
-              <tr v-if="expandedAssetAccountId === acc.id" class="asset-expand-row">
-                <td colspan="6">
-                  <div class="expand-box">
-                    <div class="expand-title">
-                      <span>
-                        <strong>{{ acc.name }}</strong> 名下负责的公司客户档案（点击企业名称直接滑出 06 模块 360 客户档案抽屉）：
-                      </span>
-                      <button
-                        class="crm-btn crm-btn-outline crm-btn-sm"
-                        @click="expandedAssetAccountId = null"
-                      >
-                        收起
-                      </button>
-                    </div>
-                    <div
-                      v-if="getAccountAssets(acc.name).companies.length"
-                      class="company-chip-list"
-                    >
-                      <button
-                        v-for="comp in getAccountAssets(acc.name).companies"
-                        :key="comp.id"
-                        type="button"
-                        class="company-jump-chip"
-                        @click="store.openCompanyDrawer(comp.id)"
-                      >
-                        <strong>{{ comp.name }}</strong>
-                        <span>
-                          {{ comp.country }} · {{ comp.currentTier }} · {{ comp.membershipState }}
-                        </span>
-                        <ExternalLink :size="12" />
-                      </button>
-                    </div>
-                    <div v-else class="empty-inline">
-                      当前账号名下暂无负责的公司客户。
-                    </div>
+                    <button class="crm-btn crm-btn-soft crm-btn-sm" @click="detail = true; selected = acc">详细</button>
+                    <button class="crm-btn crm-btn-outline crm-btn-sm" :aria-label="acc.name + ' 更多操作'" @click="openActions(acc,$event)">···</button>
                   </div>
                 </td>
               </tr>
@@ -1285,27 +1082,40 @@ useModalEsc([
       </form>
     </div>
 
-    <!-- 弹窗 2：新增 / 编辑员工账号 -->
+    <AccountEditor v-if="selected" :account="selected" :detail="detail" manage @close="selected = null" />
+    <Teleport to="body">
+      <div v-if="menu" class="action-mask" @click="menu = null" @wheel="menu = null">
+        <div class="action-menu crm-card" :style="menuStyle">
+          <button @click="detail = false; selected = menu">编辑</button>
+          <button @click="openHandover(menu)">业务交接</button>
+          <button @click="openResetPasswordModal(menu)">重置密码</button>
+          <button :disabled="menu.isSuperAdmin" @click="toggleAccountStatus(menu)">{{ menu.status === 'active' ? '停用' : '启用' }}</button>
+          <button v-if="!menu.isSystemSeed && !menu.isSuperAdmin" @click="deleteCustomAccount(menu)">删除账号</button>
+          <button v-if="menu.status === 'active' && canSwitchSandboxStaff(menu.id) && store.currentUser.value.id !== menu.id" @click="store.switchCurrentUser(menu.id)">切换视角</button>
+        </div>
+      </div>
+    </Teleport>
     <div v-if="showAccountModal" class="modal-backdrop" @click.self="showAccountModal = false">
       <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="员工账号配置">
         <button class="crm-btn crm-btn-outline crm-btn-sm close-modal" aria-label="关闭弹窗" @click="showAccountModal = false">
           <X :size="14" />
         </button>
         <div class="modal-head">
-          <h3>{{ editingAccountId ? '编辑员工账号与部门归属' : '新增员工 CRM 账号' }}</h3>
+          <h3>新增员工 CRM 账号</h3>
           <p>创建账号后，系统将在【权限管理】中自动生成该员工独立的 01~07 模块权限档案，支持随时单独配置。</p>
         </div>
         <div class="modal-body form-grid-2">
           <label class="field-item">
-            <span>员工姓名 *</span>
+            <span>中文姓名 *</span>
             <input v-model="accountForm.name" class="crm-input" placeholder="请输入真实姓名" />
           </label>
+          <label class="field-item">英文姓名 *<input v-model="accountForm.englishName" class="crm-input" /></label>
           <label class="field-item">
             <span>企业登录邮箱 *</span>
             <input v-model="accountForm.email" class="crm-input" placeholder="name@sunshinescrap.com" />
           </label>
           <label class="field-item">
-            <span>手机号码</span>
+            <span>手机号码 *</span>
             <input v-model="accountForm.phone" class="crm-input" placeholder="138-xxxx-xxxx" />
           </label>
           <label class="field-item">
@@ -1329,19 +1139,19 @@ useModalEsc([
             <span>业务组别备注（选填）</span>
             <input v-model="accountForm.groupName" class="crm-input" placeholder="选填，如：北美与欧洲大客户组" />
           </label>
-          <label class="field-item" :class="{ 'full-span': Boolean(editingAccountId) }">
+          <label class="field-item">
             <span>岗位职称展示标签</span>
             <input v-model="accountForm.roleLabel" class="crm-input" />
           </label>
-          <label v-if="!editingAccountId" class="field-item">
+          <label class="field-item">
             <span>初始登录密码</span>
-            <input v-model="accountForm.initialPassword" class="crm-input" />
+            <input v-model="accountForm.initialPassword" type="password" class="crm-input" />
           </label>
         </div>
         <div class="modal-foot">
           <button class="crm-btn crm-btn-outline" @click="showAccountModal = false">取消</button>
           <button class="crm-btn crm-btn-primary" @click="handleSaveAccount">
-            {{ editingAccountId ? '保存账号修改' : '确认创建账号' }}
+            确认创建账号
           </button>
         </div>
       </div>
@@ -1373,6 +1183,11 @@ useModalEsc([
 </template>
 
 <style scoped>
+.action-mask { position:fixed; inset:0; z-index:4000 }
+.action-menu { position:absolute; width:150px; display:grid; background:white; padding:6px; box-shadow:0 8px 32px #15264226 }
+.action-menu button { padding:10px 14px; text-align:left; cursor:pointer; border:none; background:transparent; border-radius:6px }
+.action-menu button:hover { background:#f1f5f9 }
+.action-menu button:disabled { opacity:.45; cursor:not-allowed }
 .org-tab-wrap {
   display: flex;
   flex-direction: column;
@@ -1678,92 +1493,10 @@ useModalEsc([
   text-overflow: ellipsis;
 }
 
-.asset-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.asset-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
-  color: var(--crm-text-secondary);
-}
-
-.asset-chip.clickable {
-  background: #fff;
-  border-color: var(--crm-brand-border);
-  color: var(--crm-brand-active);
-}
-
-.asset-chip.clickable:hover {
-  background: var(--crm-brand-soft);
-}
-
-.asset-chip.warn {
-  background: var(--crm-warning-soft);
-  border-color: #f3d9a4;
-  color: var(--crm-warning);
-}
-
 .row-actions {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-}
-
-.asset-expand-row td {
-  background: var(--crm-bg-subtle);
-  padding: 12px 16px;
-}
-
-.expand-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.expand-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 12.5px;
-  color: var(--crm-text-secondary);
-}
-
-.company-chip-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.company-jump-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--crm-border-strong);
-  background: #fff;
-  font-size: 12.5px;
-  text-align: left;
-}
-
-.company-jump-chip:hover {
-  border-color: var(--crm-brand);
-  color: var(--crm-brand-active);
-}
-
-.company-jump-chip span {
-  font-size: 11.5px;
-  color: var(--crm-text-muted);
 }
 
 .empty-inline {
