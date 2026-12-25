@@ -1843,6 +1843,9 @@ useModalEsc([
   height: 34px;
   font-size: 12.5px;
   padding-inline: 8px;
+  border-color: #D6D3CD;
+  color: #292524;
+  background: #FFFFFF;
   flex-shrink: 0;
 }
 

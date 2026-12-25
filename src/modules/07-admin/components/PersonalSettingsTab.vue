@@ -213,75 +213,104 @@ interface EmailVerifyTicket {
 }
 
 const showPrimaryEmailModal = ref(false)
-const primaryCurrentPwd = ref('')
 const nextPrimaryEmail = ref('')
 const primaryInputCode = ref('')
 const primaryVerifyTicket = ref<EmailVerifyTicket | null>(null)
 
-// 更换业务手机号弹窗（需校验当前密码 + 安全手机短信验证码）
+// 可供更换为主登录账号的「其他已绑定邮箱」列表
+const boundCandidateEmails = computed(() => {
+  const acc = currentAccount.value
+  const prof = currentProfile.value
+  if (!acc || !prof) return []
+  return prof.boundMailboxes.filter(
+    (box) => box.email.toLowerCase() !== acc.email.toLowerCase()
+  )
+})
+
+// 更换业务手机号弹窗（原安全手机验证码 + 新手机号验证码，无需输入密码）
 const showChangeContactPhoneModal = ref(false)
-const contactPhoneCurrentPwd = ref('')
 const nextContactPhone = ref('')
-const contactPhoneSmsInput = ref('')
-const contactPhoneSmsTicket = ref<{ code: string; targetPhone: string; expiresAt: number } | null>(null)
+const oldPhoneSmsInput = ref('')
+const oldPhoneSmsTicket = ref<{ code: string; phone: string; expiresAt: number } | null>(null)
+const newPhoneSmsInput = ref('')
+const newPhoneSmsTicket = ref<{ code: string; targetPhone: string; expiresAt: number } | null>(null)
 
 function openChangeContactPhoneModal() {
   const prof = currentProfile.value
   if (!prof?.securityPhoneVerified) {
-    notifyToast('更换手机号须通过安全手机获取验证码，请先绑定并验证安全手机', 'warning')
+    notifyToast('更换手机号须验证原安全手机，请先绑定并验证安全手机', 'warning')
     showPhone.value = true
     return
   }
-  contactPhoneCurrentPwd.value = ''
   nextContactPhone.value = ''
-  contactPhoneSmsInput.value = ''
-  contactPhoneSmsTicket.value = null
+  oldPhoneSmsInput.value = ''
+  oldPhoneSmsTicket.value = null
+  newPhoneSmsInput.value = ''
+  newPhoneSmsTicket.value = null
   showChangeContactPhoneModal.value = true
 }
 
-function sendContactPhoneSmsCode() {
+function sendOldPhoneSmsCode() {
   const prof = currentProfile.value
   if (!prof?.securityPhoneVerified) return notifyToast('请先绑定安全手机', 'warning')
-  if (!contactPhoneCurrentPwd.value || contactPhoneCurrentPwd.value !== prof.passwordPlain) {
-    return notifyToast('请先输入正确的当前登录密码', 'warning')
+  oldPhoneSmsTicket.value = {
+    code: String(Math.floor(100000 + Math.random() * 900000)),
+    phone: prof.securityPhone,
+    expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
   }
+  oldPhoneSmsInput.value = ''
+  notifyToast(`6 位验证码已发送至原安全手机 ${maskPhoneDisplay(prof.securityPhone)}`, 'info')
+}
+
+function sendNewPhoneSmsCode() {
   const phone = nextContactPhone.value.trim()
   if (!/^\+?[\d ()-]+$/.test(phone) || !/^\d{7,16}$/.test(phone.replace(/\D/g, ''))) {
-    return notifyToast('请输入有效的新手机号码（7~16 位数字）', 'warning')
+    return notifyToast('请先输入有效的新手机号码（7~16 位数字）', 'warning')
   }
-  contactPhoneSmsTicket.value = {
+  if (currentAccount.value && phone === currentAccount.value.phone.trim()) {
+    return notifyToast('新手机号不能与当前手机号相同', 'warning')
+  }
+  newPhoneSmsTicket.value = {
     code: String(Math.floor(100000 + Math.random() * 900000)),
     targetPhone: phone,
     expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
   }
-  contactPhoneSmsInput.value = ''
-  notifyToast(`6 位短信验证码已发往安全手机 ${maskPhoneDisplay(prof.securityPhone)}`, 'info')
+  newPhoneSmsInput.value = ''
+  notifyToast(`6 位验证码已发送至新手机号 ${maskPhoneDisplay(phone)}`, 'info')
 }
 
 function confirmChangeContactPhone() {
   const acc = currentAccount.value
   const prof = currentProfile.value
   if (!acc || !prof) return
-  if (!contactPhoneCurrentPwd.value || contactPhoneCurrentPwd.value !== prof.passwordPlain) {
-    return notifyToast('当前登录密码验证未通过', 'warning')
-  }
-  const t = contactPhoneSmsTicket.value
   const phone = nextContactPhone.value.trim()
-  if (!t || Date.now() > t.expiresAt) {
-    contactPhoneSmsTicket.value = null
-    return notifyToast('请先向安全手机获取有效短信验证码', 'warning')
+  if (!/^\+?[\d ()-]+$/.test(phone) || !/^\d{7,16}$/.test(phone.replace(/\D/g, ''))) {
+    return notifyToast('请输入有效的新手机号码', 'warning')
   }
-  if (t.targetPhone !== phone) {
-    return notifyToast('新手机号已修改，请重新获取验证码', 'warning')
+  const oldTk = oldPhoneSmsTicket.value
+  if (!oldTk || Date.now() > oldTk.expiresAt) {
+    oldPhoneSmsTicket.value = null
+    return notifyToast('请先获取并输入原安全手机验证码', 'warning')
   }
-  if (contactPhoneSmsInput.value.trim() !== t.code) {
-    return notifyToast('短信验证码不正确，请重新核对', 'warning')
+  if (oldPhoneSmsInput.value.trim() !== oldTk.code) {
+    return notifyToast('原安全手机验证码不正确，请重新核对', 'warning')
+  }
+  const newTk = newPhoneSmsTicket.value
+  if (!newTk || Date.now() > newTk.expiresAt) {
+    newPhoneSmsTicket.value = null
+    return notifyToast('请先获取并输入新手机号验证码', 'warning')
+  }
+  if (newTk.targetPhone !== phone) {
+    return notifyToast('新手机号已修改，请重新获取新手机号验证码', 'warning')
+  }
+  if (newPhoneSmsInput.value.trim() !== newTk.code) {
+    return notifyToast('新手机号验证码不正确，请重新核对', 'warning')
   }
   const oldPhone = acc.phone
   acc.phone = phone
   prof.updatedAt = formatNowTimestamp()
   writePersonalAuditLog(
-    `通过安全手机短信核验更换手机号：${maskPhoneDisplay(oldPhone)} → ${maskPhoneDisplay(phone)}`,
+    `通过原安全手机与新手机号双重验证码核验更换手机号：${maskPhoneDisplay(oldPhone)} → ${maskPhoneDisplay(phone)}`,
     'sensitive',
     maskPhoneDisplay(oldPhone),
     maskPhoneDisplay(phone)
@@ -297,8 +326,8 @@ function openPrimaryEmailModal() {
     showPhone.value = true
     return
   }
-  primaryCurrentPwd.value = ''
-  nextPrimaryEmail.value = ''
+  const firstCandidate = boundCandidateEmails.value.find((b) => b.bindStatus === 'normal') || boundCandidateEmails.value[0]
+  nextPrimaryEmail.value = firstCandidate?.email || ''
   primaryInputCode.value = ''
   primaryVerifyTicket.value = null
   showPrimaryEmailModal.value = true
@@ -341,18 +370,10 @@ function sendPrimaryVerifyCode() {
     notifyToast('请先绑定并验证安全手机后再更换登录账号', 'warning')
     return
   }
-  if (!primaryCurrentPwd.value || primaryCurrentPwd.value !== prof.passwordPlain) {
-    notifyToast('请先输入正确的当前登录密码以核验本人身份', 'warning')
-    return
-  }
   const mail = nextPrimaryEmail.value.trim().toLowerCase()
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
-    notifyToast('请输入格式正确的企业邮箱地址', 'warning')
-    return
-  }
-  const conflict = checkEmailConflictReason(mail)
-  if (conflict) {
-    notifyToast(conflict, 'warning')
+  const matchedBox = boundCandidateEmails.value.find((b) => b.email.toLowerCase() === mail)
+  if (!matchedBox) {
+    notifyToast('请从已绑定的邮箱中选择目标登录邮箱', 'warning')
     return
   }
   const code = String(Math.floor(100000 + Math.random() * 900000))
@@ -370,54 +391,50 @@ function confirmChangePrimaryEmail() {
   const prof = currentProfile.value
   if (!acc || !prof) return
 
-  if (!primaryCurrentPwd.value || primaryCurrentPwd.value !== prof.passwordPlain) {
-    notifyToast('当前登录密码验证未通过，无法改绑主登录邮箱', 'warning')
+  const mail = nextPrimaryEmail.value.trim().toLowerCase()
+  const matchedBox = boundCandidateEmails.value.find((b) => b.email.toLowerCase() === mail)
+  if (!matchedBox) {
+    notifyToast('仅允许选择已绑定的邮箱作为登录账号', 'warning')
     return
   }
-  const mail = nextPrimaryEmail.value.trim().toLowerCase()
   const ticket = primaryVerifyTicket.value
   if (!ticket) {
-    notifyToast('请先点击发送新邮箱验证码', 'warning')
+    notifyToast('请先点击获取验证码', 'warning')
     return
   }
   if (Date.now() > ticket.expiresAt) {
     primaryVerifyTicket.value = null
-    notifyToast('邮箱验证码已超过 5 分钟有效期，请重新获取', 'warning')
+    notifyToast('验证码已超过 5 分钟有效期，请重新获取', 'warning')
     return
   }
   if (ticket.targetEmail !== mail) {
-    notifyToast('目标邮箱地址已发生变更，原验证码对新邮箱无效，请重新为新邮箱获取验证码！', 'warning')
+    notifyToast('所选邮箱已变更，请重新获取验证码！', 'warning')
     return
   }
   if (primaryInputCode.value.trim() !== ticket.code) {
-    notifyToast('6 位邮箱验证码不正确，请重新核对', 'warning')
-    return
-  }
-  const conflict = checkEmailConflictReason(mail)
-  if (conflict) {
-    notifyToast(conflict, 'warning')
+    notifyToast('6 位验证码不正确，请重新核对', 'warning')
     return
   }
 
   const oldMail = acc.email
   acc.email = mail
-  const primary = prof.boundMailboxes.find(box => box.isPrimary)
-  if (primary) primary.email = mail
+  prof.boundMailboxes.forEach((box) => {
+    box.isPrimary = box.email.toLowerCase() === mail
+  })
   prof.primaryEmailVerified = true
   prof.updatedAt = formatNowTimestamp()
 
   writePersonalAuditLog(
-    `核验密码与邮箱验证码后改绑主登录邮箱：${oldMail} → ${mail}`,
+    `通过安全手机验证码切换主登录邮箱：${oldMail} → ${mail}`,
     'sensitive',
     oldMail,
     mail
   )
   showPrimaryEmailModal.value = false
-  primaryCurrentPwd.value = ''
   nextPrimaryEmail.value = ''
   primaryInputCode.value = ''
   primaryVerifyTicket.value = null
-  notifyToast(`主登录邮箱已成功改绑为 ${mail}！`)
+  notifyToast(`登录账号邮箱已成功更换为 ${mail}！`)
 }
 
 const showPwdModal = ref(false)
@@ -1237,7 +1254,7 @@ useModalEsc(dialogs.map(dialog => () => {
       @request-change-email="showBasicEditModal = false; openPrimaryEmailModal()"
       @request-change-phone="showBasicEditModal = false; openChangeContactPhoneModal()"
     />
-    <!-- ==================== 弹窗 2：更换主登录邮箱（验当前密码 + 安全手机 6 位验证码） ==================== -->
+    <!-- ==================== 弹窗 2：更换主登录邮箱（仅限选择已绑定邮箱 + 安全手机验证码，无需密码） ==================== -->
     <div v-if="showPrimaryEmailModal && currentAccount && currentProfile" class="p-modal-mask" @click.self="showPrimaryEmailModal = false">
       <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="更换主登录邮箱">
         <div class="p-modal-head">
@@ -1252,50 +1269,56 @@ useModalEsc(dialogs.map(dialog => () => {
             <input :value="currentAccount.email" disabled class="crm-input is-readonly" />
           </label>
           <label class="field-item">
-            <span>当前登录密码（核验本人身份） *</span>
-            <input
-              v-model="primaryCurrentPwd"
-              type="password"
-              autocomplete="current-password"
-              class="crm-input"
-              placeholder="输入当前登录密码核验身份"
-            />
-          </label>
-          <label class="field-item">
-            <span>新的企业主邮箱地址 *</span>
-            <div class="inline-send-row">
-              <input
-                v-model="nextPrimaryEmail"
-                type="email"
-                class="crm-input"
-                placeholder="输入新的企业主邮箱地址"
-              />
-              <button type="button" class="crm-btn crm-btn-soft" @click="sendPrimaryVerifyCode">
-                获取安全手机验证码
-              </button>
+            <span>选择已绑定邮箱 *</span>
+            <select v-if="boundCandidateEmails.length" v-model="nextPrimaryEmail" class="crm-select">
+              <option value="" disabled>请选择已绑定的工作邮箱</option>
+              <option v-for="box in boundCandidateEmails" :key="box.id" :value="box.email">
+                {{ box.email }}（{{ box.label }} · {{ box.verified ? '已验证' : '未验证' }}）
+              </option>
+            </select>
+            <div v-else class="empty-hint" style="text-align: left; padding: 10px 12px">
+              暂无其他已绑定邮箱，请先前往「邮箱绑定」新增并验证工作邮箱后再切换。
             </div>
           </label>
           <label class="field-item">
-            <span>安全手机 6 位短信验证码（{{ maskPhoneDisplay(currentProfile.securityPhone) }}） *</span>
-            <input
-              v-model="primaryInputCode"
-              maxlength="6"
-              class="crm-input tabular-nums"
-              placeholder="输入 6 位短信验证码"
-            />
+            <span>安全手机验证码（{{ maskPhoneDisplay(currentProfile.securityPhone) }}） *</span>
+            <div class="inline-send-row">
+              <input
+                v-model="primaryInputCode"
+                maxlength="6"
+                inputmode="numeric"
+                class="crm-input tabular-nums"
+                placeholder="输入 6 位短信验证码"
+              />
+              <button
+                type="button"
+                class="crm-btn crm-btn-soft"
+                :disabled="!boundCandidateEmails.length || !nextPrimaryEmail"
+                @click="sendPrimaryVerifyCode"
+              >
+                获取验证码
+              </button>
+            </div>
           </label>
           <p v-if="primaryVerifyTicket" class="sim-code-tip tabular-nums">
-            测试环境模拟发往安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ primaryVerifyTicket.code }}</strong>
+            测试环境发往安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ primaryVerifyTicket.code }}</strong>
           </p>
         </div>
         <div class="p-modal-foot">
           <button type="button" class="crm-btn crm-btn-outline" @click="showPrimaryEmailModal = false">取消</button>
-          <button type="button" class="crm-btn crm-btn-primary" @click="confirmChangePrimaryEmail">确认更换邮箱</button>
+          <button
+            type="button"
+            class="crm-btn crm-btn-primary"
+            :disabled="!boundCandidateEmails.length"
+            @click="confirmChangePrimaryEmail"
+          >
+            确认更换邮箱
+          </button>
         </div>
       </div>
     </div>
 
-    <!-- ==================== 弹窗 2B：更换手机号（验当前密码 + 安全手机 6 位验证码） ==================== -->
+    <!-- ==================== 弹窗 2B：更换手机号（原安全手机验证码 + 新手机号验证码，无需密码） ==================== -->
     <div v-if="showChangeContactPhoneModal && currentAccount && currentProfile" class="p-modal-mask" @click.self="showChangeContactPhoneModal = false">
       <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="更换手机号">
         <div class="p-modal-head">
@@ -1310,41 +1333,50 @@ useModalEsc(dialogs.map(dialog => () => {
             <input :value="currentAccount.phone" disabled class="crm-input is-readonly tabular-nums" />
           </label>
           <label class="field-item">
-            <span>当前登录密码（核验本人身份） *</span>
-            <input
-              v-model="contactPhoneCurrentPwd"
-              type="password"
-              autocomplete="current-password"
-              class="crm-input"
-              placeholder="输入当前登录密码"
-            />
-          </label>
-          <label class="field-item">
-            <span>新的手机号码 *</span>
+            <span>原安全手机验证码（{{ maskPhoneDisplay(currentProfile.securityPhone) }}） *</span>
             <div class="inline-send-row">
               <input
-                v-model="nextContactPhone"
-                type="tel"
+                v-model="oldPhoneSmsInput"
+                maxlength="6"
+                inputmode="numeric"
                 class="crm-input tabular-nums"
-                placeholder="输入新的手机号码"
+                placeholder="输入原安全手机 6 位验证码"
               />
-              <button type="button" class="crm-btn crm-btn-soft" @click="sendContactPhoneSmsCode">
-                获取安全手机验证码
+              <button type="button" class="crm-btn crm-btn-soft" @click="sendOldPhoneSmsCode">
+                获取验证码
               </button>
             </div>
           </label>
+          <p v-if="oldPhoneSmsTicket" class="sim-code-tip tabular-nums">
+            测试环境发往原安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ oldPhoneSmsTicket.code }}</strong>
+          </p>
+
           <label class="field-item">
-            <span>安全手机 6 位短信验证码（{{ maskPhoneDisplay(currentProfile.securityPhone) }}） *</span>
+            <span>新的手机号码 *</span>
             <input
-              v-model="contactPhoneSmsInput"
-              maxlength="6"
-              inputmode="numeric"
+              v-model="nextContactPhone"
+              type="tel"
               class="crm-input tabular-nums"
-              placeholder="输入 6 位短信验证码"
+              placeholder="输入新的手机号码"
             />
           </label>
-          <p v-if="contactPhoneSmsTicket" class="sim-code-tip tabular-nums">
-            测试环境模拟发往安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ contactPhoneSmsTicket.code }}</strong>
+          <label class="field-item">
+            <span>新手机号验证码 *</span>
+            <div class="inline-send-row">
+              <input
+                v-model="newPhoneSmsInput"
+                maxlength="6"
+                inputmode="numeric"
+                class="crm-input tabular-nums"
+                placeholder="输入新手机号 6 位验证码"
+              />
+              <button type="button" class="crm-btn crm-btn-soft" @click="sendNewPhoneSmsCode">
+                获取验证码
+              </button>
+            </div>
+          </label>
+          <p v-if="newPhoneSmsTicket" class="sim-code-tip tabular-nums">
+            测试环境发往新手机号 {{ maskPhoneDisplay(newPhoneSmsTicket.targetPhone) }} 的验证码：<strong>{{ newPhoneSmsTicket.code }}</strong>
           </p>
         </div>
         <div class="p-modal-foot">

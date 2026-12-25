@@ -16,7 +16,7 @@ import {
   ShieldCheck,
 } from 'lucide-vue-next'
 import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
-import loginBgUrl from '../assets/login-hero-v3.jpg'
+import loginBgUrl from '../assets/login-hero-photo.jpg'
 import type { AdminAccountItem, AvatarThemeKey } from '../adminTypes'
 import {
   DEFAULT_DEMO_PASSWORD,
@@ -725,7 +725,7 @@ useModalEsc([
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 42%;
+  object-position: center 55%;
 }
 
 .visual-brand-overlay {

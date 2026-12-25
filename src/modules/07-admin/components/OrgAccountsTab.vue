@@ -403,6 +403,8 @@ function collectHandover(name: string) {
 
 const handingOver = ref<AdminAccountItem | null>(null)
 const recipientId = ref('')
+const recipientDropdownOpen = ref(false)
+const recipientSearch = ref('')
 const handoverMode = ref<'transfer' | 'leave'>('transfer')
 const handoverAssets = computed(() => handingOver.value && collectHandover(handingOver.value.name))
 const selectedCompanyIds = ref<string[]>([])
@@ -522,6 +524,29 @@ const recipients = computed(() => adminState.accounts.filter(a =>
   !adminState.departments.some(d => d.deptName === a.department && d.status === 'disabled')
 ))
 
+const filteredRecipients = computed(() => {
+  const q = recipientSearch.value.trim().toLowerCase()
+  if (!q) return recipients.value
+  return recipients.value.filter(
+    (a) =>
+      a.name.toLowerCase().includes(q) ||
+      a.englishName.toLowerCase().includes(q) ||
+      a.department.toLowerCase().includes(q) ||
+      a.roleLabel.toLowerCase().includes(q) ||
+      a.staffCode.toLowerCase().includes(q)
+  )
+})
+
+const selectedRecipientAccount = computed(
+  () => recipients.value.find((a) => a.id === recipientId.value) || null
+)
+
+function pickRecipient(acc: AdminAccountItem) {
+  recipientId.value = acc.id
+  recipientDropdownOpen.value = false
+  recipientSearch.value = ''
+}
+
 function toggleIdInList(list: string[], id: string) {
   const idx = list.indexOf(id)
   if (idx >= 0) list.splice(idx, 1)
@@ -555,6 +580,8 @@ const handoverTotalCount = computed(() => {
 function openHandover(acc: AdminAccountItem, leaving = false) {
   if (!requireAdminAction('办理业务交接')) return
   recipientId.value = ''
+  recipientDropdownOpen.value = false
+  recipientSearch.value = ''
   handoverMode.value = leaving ? 'leave' : 'transfer'
   handingOver.value = acc
   resetHoFilters()
@@ -588,7 +615,7 @@ function confirmHandover() {
 
   const now = formatNowTimestamp()
   const actor = store.currentUser.value.name
-  const action = leaving ? '离职交接' : '调岗交接'
+  const action = leaving ? '交接后停用' : '部分移交'
   const title = `${action}：${from.name} → ${to.name}`
   const summary = `交接 ${companies.length} 家客户、${leads.length} 条线索、${deals.length} 个商机、${tasks.length} 条未结日程、${segments.length} 个客群；保留原负责人名下 ${retainedCount} 项。`
   for (const c of companies) {
@@ -1225,17 +1252,53 @@ useModalEsc([
             <label class="field-item">
               <span>交接方式</span>
               <select v-model="handoverMode" class="crm-select">
-                <option value="transfer">调岗 / 部分移交 · 保留账号状态</option>
-                <option v-if="!handingOver.isSuperAdmin" value="leave">离职 · 交接后停用账号</option>
+                <option value="transfer">部分移交</option>
+                <option v-if="!handingOver.isSuperAdmin" value="leave">交接后停用</option>
               </select>
             </label>
-            <label class="field-item">
-              <span>接手人 *</span>
-              <select v-model="recipientId" class="crm-select" required>
-                <option value="" disabled>请选择在职接手人</option>
-                <option v-for="a in recipients" :key="a.id" :value="a.id">{{ a.name }} · {{ a.department }}（{{ a.roleLabel }}）</option>
-              </select>
-            </label>
+            <div class="field-item">
+              <span>移交对象 *</span>
+              <div class="recipient-picker">
+                <button
+                  type="button"
+                  class="crm-input recipient-trigger"
+                  @click="recipientDropdownOpen = !recipientDropdownOpen"
+                >
+                  <span v-if="selectedRecipientAccount">
+                    <strong>{{ selectedRecipientAccount.name }}</strong>
+                    <small> · {{ selectedRecipientAccount.department }}（{{ selectedRecipientAccount.roleLabel }}）</small>
+                  </span>
+                  <span v-else class="recipient-ph">请选择移交对象</span>
+                  <span class="recipient-caret">▾</span>
+                </button>
+                <div v-if="recipientDropdownOpen" class="recipient-dropdown crm-card">
+                  <div class="rd-search">
+                    <Search :size="13" class="rd-s-ico" />
+                    <input
+                      v-model="recipientSearch"
+                      type="text"
+                      class="crm-input rd-s-in"
+                      placeholder="按部门名称或成员姓名搜索..."
+                    />
+                  </div>
+                  <div class="rd-list">
+                    <button
+                      v-for="a in filteredRecipients"
+                      :key="a.id"
+                      type="button"
+                      class="rd-opt"
+                      :class="{ selected: recipientId === a.id }"
+                      @click="pickRecipient(a)"
+                    >
+                      <span class="rd-dept-tag">{{ a.department }}</span>
+                      <strong>{{ a.name }}</strong>
+                      <small>{{ a.roleLabel }} · {{ a.staffCode }}</small>
+                    </button>
+                    <div v-if="!filteredRecipients.length" class="rd-empty">未匹配到对应部门或成员</div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- 业务交接资产筛选工具栏 -->
@@ -1466,6 +1529,23 @@ useModalEsc([
 .ho-filter-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
 .ho-kw { flex:1 1 160px; height:32px; font-size:12.5px }
 .ho-sel { height:32px; font-size:12.5px; padding-inline:8px }
+.recipient-picker { position:relative }
+.recipient-trigger { width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; text-align:left; background:#fff }
+.recipient-trigger small { color:#78716C; font-size:12px }
+.recipient-ph { color:#A8A29E }
+.recipient-caret { color:#78716C; flex-shrink:0 }
+.recipient-dropdown { position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:40; background:#fff; border:1px solid #E5E0D8; border-radius:9px; box-shadow:0 8px 24px rgba(41,37,36,0.12); padding:8px; display:flex; flex-direction:column; gap:6px }
+.rd-search { position:relative }
+.rd-s-ico { position:absolute; left:9px; top:50%; transform:translateY(-50%); color:#A8A29E }
+.rd-s-in { width:100%; height:30px; padding-left:28px; font-size:12px }
+.rd-list { max-height:190px; overflow-y:auto; display:flex; flex-direction:column; gap:3px }
+.rd-opt { border:0; background:transparent; width:100%; text-align:left; padding:7px 9px; border-radius:7px; display:flex; align-items:center; gap:7px; cursor:pointer; font-size:12.5px }
+.rd-opt:hover { background:#F5F2EC }
+.rd-opt.selected { background:#FFF5EC; color:#C25311 }
+.rd-dept-tag { font-size:11px; padding:1px 6px; border-radius:4px; background:#F2EFEA; color:#57534E; flex-shrink:0 }
+.rd-opt strong { color:#1C1917 }
+.rd-opt small { color:#78716C; font-size:11.5px; margin-left:auto }
+.rd-empty { padding:12px; text-align:center; font-size:12px; color:#78716C }
 .handover-toolbar strong { color:#1C1917 }
 .ho-group { display:flex; flex-direction:column; gap:8px }
 .ho-group-hd { font-size:12.5px; color:#1C1917 }

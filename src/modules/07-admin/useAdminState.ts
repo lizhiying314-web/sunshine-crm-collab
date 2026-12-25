@@ -222,36 +222,6 @@ export function buildDefaultRolePresets(): RolePermissionPreset[] {
       maskUnclaimedPool: false,
       level3Perms: buildRoleDefaultLevel3Perms('admin', true),
     },
-    {
-      id: 'preset-manager',
-      name: '业务主管 / 组长',
-      desc: '查看本部门客户与线索、审批/指派转交、查看数据看板周报与系统日志',
-      isBuiltIn: true,
-      baseRole: 'manager',
-      visibilityScope: 'department',
-      maskUnclaimedPool: false,
-      level3Perms: buildRoleDefaultLevel3Perms('manager', false),
-    },
-    {
-      id: 'preset-sales',
-      name: '一线业务员',
-      desc: '操作本人名下客户/线索、公海认领（未认领脱敏）、邮件沟通与工作台日程',
-      isBuiltIn: true,
-      baseRole: 'sales',
-      visibilityScope: 'self_and_pool',
-      maskUnclaimedPool: true,
-      level3Perms: buildRoleDefaultLevel3Perms('sales', false),
-    },
-    {
-      id: 'preset-auditor',
-      name: '风控审核专员',
-      desc: '查阅企业认证、背调与查重风控记录，个人设置可自助维护',
-      isBuiltIn: true,
-      baseRole: 'auditor',
-      visibilityScope: 'audit_only',
-      maskUnclaimedPool: false,
-      level3Perms: buildRoleDefaultLevel3Perms('auditor', false),
-    },
   ]
 }
 
@@ -2117,10 +2087,16 @@ function loadPersistedAdminState() {
       departments: normalizedDepts.length ? normalizedDepts : defaults.departments,
       accounts: resolvedAccounts,
       permissions: mergedPermissions,
-      rolePresets:
-        Array.isArray(parsed.rolePresets) && parsed.rolePresets.length
-          ? parsed.rolePresets
-          : defaults.rolePresets,
+      rolePresets: (() => {
+        const legacyRemoved = new Set(['preset-manager', 'preset-sales', 'preset-auditor'])
+        const cleaned = Array.isArray(parsed.rolePresets)
+          ? parsed.rolePresets.filter((p: RolePermissionPreset) => p && !legacyRemoved.has(p.id))
+          : []
+        if (!cleaned.some((p: RolePermissionPreset) => p.id === 'preset-admin')) {
+          cleaned.unshift(...defaults.rolePresets)
+        }
+        return cleaned.length ? cleaned : defaults.rolePresets
+      })(),
       personalProfiles: mergedPersonalProfiles,
       llmModels:
         Array.isArray(parsed.llmModels) && parsed.llmModels.length

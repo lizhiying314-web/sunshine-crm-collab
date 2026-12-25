@@ -482,13 +482,14 @@ useModalEsc([
           </div>
         </section>
 
-        <!-- 区块 1：常用角色预设（快速套用 + 支持自定义保存） -->
+        <!-- 区块 1：常用角色预设（仅保留系统管理员内置预设，其余由管理员自主创建管理） -->
         <section class="crm-card perm-block">
           <div class="pb-head">
             <h4>
               <ShieldCheck :size="16" />
-              1. 常用角色预设（快速一键套用，套用后仍可在下方按模块自由微调）
+              1. 角色预设（仅管理员可创建、删除与快速套用）
             </h4>
+            <span v-if="!isCurrentUserAdmin()" class="crm-badge crm-badge-neutral">仅管理员可管理角色预设</span>
           </div>
 
           <div class="preset-cards-grid">
@@ -499,7 +500,7 @@ useModalEsc([
             >
               <div class="pc-top">
                 <strong>{{ preset.name }}</strong>
-                <div class="pc-acts">
+                <div v-if="isCurrentUserAdmin()" class="pc-acts">
                   <button
                     type="button"
                     class="crm-btn crm-btn-soft crm-btn-sm"
@@ -509,7 +510,7 @@ useModalEsc([
                     套用此角色
                   </button>
                   <button
-                    v-if="!preset.isBuiltIn && isCurrentUserAdmin()"
+                    v-if="!preset.isBuiltIn"
                     type="button"
                     class="icon-del-btn"
                     title="删除自定义角色预设"
