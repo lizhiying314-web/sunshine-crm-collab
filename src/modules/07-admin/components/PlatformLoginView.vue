@@ -621,7 +621,6 @@ useModalEsc([
   background: #f5f7fa;
   color: var(--crm-ink);
   --bar-padding: 24px;
-  --visual-limit: max(390px, calc(100dvh - 342px));
 }
 
 .login-canvas.is-fullscreen {
@@ -631,7 +630,6 @@ useModalEsc([
   overflow-y: auto;
   overscroll-behavior: contain;
   --bar-padding: clamp(24px, 4vw, 80px);
-  --visual-limit: calc(100dvh - 184px);
 }
 
 .brand-bar, .brand, .preview-tools, .preview-tools button,
@@ -694,7 +692,7 @@ useModalEsc([
   margin: auto;
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(340px, 1fr);
-  align-items: center;
+  align-items: stretch;
   padding: 20px var(--bar-padding);
   gap: clamp(24px, 4cqw, 70px);
 }
@@ -702,8 +700,10 @@ useModalEsc([
 .login-visual {
   display: block;
   width: 100%;
-  aspect-ratio: 1;
-  max-height: var(--visual-limit);
+  /* 由登录框决定行高，插画只填充所在的网格。 */
+  contain: size;
+  min-height: 0;
+  height: 100%;
   object-fit: cover;
   object-position: left center;
   border-radius: 16px;
@@ -719,6 +719,8 @@ useModalEsc([
 .login-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  min-height: min(48cqw, 540px);
+  align-content: center;
   gap: 18px;
   padding: clamp(24px, 2.6cqw, 36px);
   border: 1px solid var(--crm-border);
