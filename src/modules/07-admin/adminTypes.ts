@@ -283,6 +283,66 @@ export interface PlatformSyncTicket {
   resolvedNote?: string
 }
 
+export type OrderMembershipTier = 'Bronze' | 'Silver' | 'Gold' | 'Diamond'
+
+export type OrderPaymentMethod =
+  | '国际电汇 (T/T Wire)'
+  | 'Stripe 企业信用卡'
+  | 'PayPal 跨境商户'
+  | '人民币对公转账'
+  | '线下展会水单核销'
+
+export type OrderPaymentStatus =
+  | 'paid'            // 已支付
+  | 'pending_verify'  // 水单待核销
+  | 'unpaid'          // 待支付
+  | 'refunded'        // 已退款
+  | 'cancelled'       // 已关闭
+
+export type OrderSyncCrmState = 'synced' | 'pending_sync' | 'sync_anomaly'
+
+export interface PlatformOrderLogEntry {
+  time: string
+  actor: string
+  action: string
+}
+
+export interface PlatformOrderItem {
+  id: string
+  orderNo: string
+  companyId: string
+  companyCode: string
+  companyName: string
+  country: string
+  buyerContactName: string
+  buyerContactEmail: string
+  operatorName: string
+  operatorDept: string
+  orderType: '新签开通' | '到期续费' | '升级补差' | '定向授牌'
+  membershipTier: OrderMembershipTier
+  durationYears: string
+  yearCount: number
+  periodStart: string
+  periodEnd: string
+  paymentMethod: OrderPaymentMethod
+  paymentStatus: OrderPaymentStatus
+  currency: 'USD' | 'CNY'
+  listAmount: number
+  discountAmount: number
+  paidAmount: number
+  piNumber: string
+  transactionRef: string
+  invoiceStatus: '已开具 Commercial Invoice' | '待开票' | '已作废'
+  crmSyncState: OrderSyncCrmState
+  createdAt: string
+  paidAt: string | null
+  lastSyncedAt: string
+  platformOrderUrl: string
+  deliverablesSummary: string
+  remark: string
+  syncLogs: PlatformOrderLogEntry[]
+}
+
 export type AuditRiskLevel = 'normal' | 'sensitive' | 'critical'
 
 export interface AdminAuditLogItem {

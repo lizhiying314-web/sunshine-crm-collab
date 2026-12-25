@@ -2,22 +2,14 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ArrowLeft,
-  Bot,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Crown,
   ExternalLink,
-  FileSpreadsheet,
   Info,
-  KeyRound,
-  Link2,
   RotateCcw,
   Search,
-  ShieldAlert,
-  ShieldCheck,
-  SlidersHorizontal,
-  UserCog,
   X,
 } from 'lucide-vue-next'
 import { CrmPageHeader, CrmEmptyState } from '../../shared/ui'
@@ -27,15 +19,16 @@ import { moduleMeta } from './module.meta'
 import { useAdminState } from './useAdminState'
 
 import OrgAccountsTab from './components/OrgAccountsTab.vue'
-import PermissionsTab from './components/PermissionsTab.vue'
-import FieldSettingsTab from './components/FieldSettingsTab.vue'
-import AuditSyncTab from './components/AuditSyncTab.vue'
-import OperationLogsTab from './components/OperationLogsTab.vue'
 
+const PermissionsTab = defineAsyncComponent(() => import('./components/PermissionsTab.vue'))
+const FieldSettingsTab = defineAsyncComponent(() => import('./components/FieldSettingsTab.vue'))
+const AuditSyncTab = defineAsyncComponent(() => import('./components/AuditSyncTab.vue'))
+const OperationLogsTab = defineAsyncComponent(() => import('./components/OperationLogsTab.vue'))
 const AiServiceTab = defineAsyncComponent(() => import('./components/AiServiceTab.vue'))
 const CustomerRulesTab = defineAsyncComponent(() => import('./components/CustomerRulesTab.vue'))
 const PersonalSettingsTab = defineAsyncComponent(() => import('./components/PersonalSettingsTab.vue'))
 const PlatformLoginView = defineAsyncComponent(() => import('./components/PlatformLoginView.vue'))
+const PlatformOrdersTab = defineAsyncComponent(() => import('./components/PlatformOrdersTab.vue'))
 
 const store = useCrmStore()
 const { adminState, isCurrentUserAdmin, resetAdminConfigToDefault } = useAdminState()
@@ -46,6 +39,9 @@ export type SecondaryMenuKey =
   | 'personal_locale'
   | 'personal_email'
   | 'platform_login'
+  | 'orders_all'
+  | 'orders_pending'
+  | 'orders_paid'
   | 'dept_manage'
   | 'account_manage'
   | 'perm_manage'
@@ -73,7 +69,6 @@ interface SecondaryCategory {
   id: string
   title: string
   summary: string
-  icon: typeof ShieldCheck
   items: SubCategoryItem[]
 }
 
@@ -130,7 +125,6 @@ const allCategories = computed<SecondaryCategory[]>(() => [
     id: 'cat-personal',
     title: '个人设置',
     summary: '账号信息、对外名片、消息通知、语言时区与邮箱会话',
-    icon: UserCog,
     items: [
       {
         key: 'personal_account',
@@ -167,7 +161,6 @@ const allCategories = computed<SecondaryCategory[]>(() => [
     id: 'cat-org',
     title: '组织与权限',
     summary: '一级部门架构、员工账号启停交接与单账号模块权限',
-    icon: ShieldCheck,
     items: [
       {
         key: 'dept_manage',
@@ -192,10 +185,43 @@ const allCategories = computed<SecondaryCategory[]>(() => [
     ],
   },
   {
+    id: 'cat-orders',
+    title: '订单管理',
+    summary: '同步平台会员订单、核销水单、查看订单详情并同步客户会员周期',
+    items: [
+      {
+        key: 'orders_all',
+        label: '全部平台订单',
+        desc: '同步现有平台会员订单（公司名、操作人、会员等级、年限、支付方式、订单号、支付状态）及独立订单详情页',
+        keywords: '订单 会员等级 年限 支付方式 订单号 支付状态 电汇 水单 PI',
+        badge: `${adminState.platformOrders.length}`,
+      },
+      {
+        key: 'orders_pending',
+        label: '待核销与待同步',
+        desc: '集中处理银行电汇水单待核销、待支付及已付尚未同步至 06 客户会员周期的订单',
+        keywords: '待核销 待支付 水单 同步会员周期',
+        badge: `${
+          adminState.platformOrders.filter(
+            (o) =>
+              o.paymentStatus === 'pending_verify' ||
+              o.paymentStatus === 'unpaid' ||
+              (o.paymentStatus === 'paid' && o.crmSyncState !== 'synced')
+          ).length
+        }`,
+      },
+      {
+        key: 'orders_paid',
+        label: '已支付生效订单',
+        desc: '查阅全部已完成收款核验的平台会员订单与商业发票开具明细',
+        keywords: '已支付 生效 发票 续费 新签',
+      },
+    ],
+  },
+  {
     id: 'cat-ai',
     title: 'AI 服务配置',
     summary: 'DeepSeek / ChatGPT / Gemini 网关、脱敏边界与提示词',
-    icon: Bot,
     items: [
       {
         key: 'ai_models',
@@ -216,7 +242,6 @@ const allCategories = computed<SecondaryCategory[]>(() => [
     id: 'cat-fields',
     title: '字段设置',
     summary: '公司客户与个人线索预设字段、自定义字段及展会字典',
-    icon: FileSpreadsheet,
     items: [
       {
         key: 'fields_company',
@@ -238,7 +263,6 @@ const allCategories = computed<SecondaryCategory[]>(() => [
     id: 'cat-rules',
     title: '客户与黑名单规则',
     summary: '超期回公海/回总库移除规则、豁免保护与整企黑名单',
-    icon: ShieldAlert,
     items: [
       {
         key: 'recycle_rules',
@@ -259,7 +283,6 @@ const allCategories = computed<SecondaryCategory[]>(() => [
     id: 'cat-sync',
     title: '外部对接与日志',
     summary: '现有平台审核后台入口、同步异常监控与操作审计日志',
-    icon: Link2,
     items: [
       {
         key: 'platform_audit',
@@ -286,7 +309,6 @@ const allCategories = computed<SecondaryCategory[]>(() => [
     id: 'cat-login',
     title: '平台登录页',
     summary: '右侧表单 + 左侧贸易背景登录界面、2FA 验证与全屏预览',
-    icon: KeyRound,
     items: [
       {
         key: 'platform_login',
@@ -314,6 +336,7 @@ const menuGroups = computed<SecondaryCategory[]>(() => {
     .map((group) => {
       if (group.id === 'cat-personal' || group.id === 'cat-login') return group
       if (!canViewAdmin) return { ...group, items: [] }
+      if (group.id === 'cat-orders') return group
       return {
         ...group,
         items: group.items.filter(
@@ -535,9 +558,8 @@ function switchFromLoginToPersonal() {
           </button>
         </template>
 
-        <!-- 状态 C：打开一级分类「平台管理」时 -> 全部二级分类完整列出 -->
+        <!-- 状态 C：打开一级分类「平台管理」时 -> 全部二级分类正常列出（无前置小图标） -->
         <template v-else>
-          <div class="root-cat-caption">全部二级分类</div>
           <button
             v-for="cat in menuGroups"
             :key="cat.id"
@@ -546,19 +568,13 @@ function switchFromLoginToPersonal() {
             :class="{ active: activeCategoryOfCurrentKey?.id === cat.id }"
             @click="openSecondaryCategory(cat)"
           >
-            <span class="rci-icon">
-              <component :is="cat.icon" :size="16" />
-            </span>
-            <span class="rci-text">
-              <strong>{{ cat.title }}</strong>
-              <small>{{ cat.items.map((i) => i.label).join(' · ') }}</small>
-            </span>
+            <span class="rci-title">{{ cat.title }}</span>
             <ChevronRight :size="14" class="rci-arrow" />
           </button>
         </template>
       </nav>
 
-      <!-- 二级栏收缩态：紧凑分类图标快捷条 -->
+      <!-- 二级栏收缩态：紧凑首字快捷条 -->
       <nav v-else class="sec-collapsed-icons">
         <button
           v-for="grp in menuGroups"
@@ -572,7 +588,7 @@ function switchFromLoginToPersonal() {
             openSecondaryCategory(grp)
           "
         >
-          <component :is="grp.icon" :size="17" />
+          <span class="collapsed-char">{{ grp.title.slice(0, 2) === 'AI' ? 'AI' : grp.title.slice(0, 1) }}</span>
         </button>
       </nav>
     </aside>
@@ -664,6 +680,18 @@ function switchFromLoginToPersonal() {
           <PlatformLoginView
             v-else-if="activeMenuKey === 'platform_login'"
             @open-personal-settings="switchFromLoginToPersonal"
+          />
+          <PlatformOrdersTab
+            v-else-if="activeMenuKey === 'orders_all'"
+            filter-preset="all"
+          />
+          <PlatformOrdersTab
+            v-else-if="activeMenuKey === 'orders_pending'"
+            filter-preset="pending"
+          />
+          <PlatformOrdersTab
+            v-else-if="activeMenuKey === 'orders_paid'"
+            filter-preset="paid"
           />
           <OrgAccountsTab v-else-if="activeMenuKey === 'dept_manage'" mode="departments" />
           <OrgAccountsTab v-else-if="activeMenuKey === 'account_manage'" mode="accounts" />
@@ -824,83 +852,53 @@ function switchFromLoginToPersonal() {
   gap: 5px;
 }
 
-.root-cat-caption {
-  padding: 2px 8px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--crm-text-subtle);
-  letter-spacing: 0.03em;
-}
-
 .root-cat-item {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  justify-content: space-between;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
+  color: var(--crm-text);
+  font-size: 13.5px;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.14s, border-color 0.14s;
+  transition: background-color 0.14s, color 0.14s;
 }
 
 .root-cat-item:hover {
   background: var(--crm-bg-subtle);
+  color: var(--crm-ink);
 }
 
 .root-cat-item.active {
   background: var(--crm-brand-soft);
-  border-color: var(--crm-brand-border);
-}
-
-.rci-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  background: var(--crm-bg-subtle);
-  color: var(--crm-text-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.root-cat-item.active .rci-icon {
-  background: #ffffff;
   color: var(--crm-brand-active);
-}
-
-.rci-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.rci-text strong {
-  font-size: 13.5px;
   font-weight: 600;
-  color: var(--crm-ink);
 }
 
-.root-cat-item.active .rci-text strong {
-  color: var(--crm-brand-active);
-}
-
-.rci-text small {
-  font-size: 11px;
-  color: var(--crm-text-muted);
-  white-space: nowrap;
+.rci-title {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rci-arrow {
   color: var(--crm-text-subtle);
   flex-shrink: 0;
+}
+
+.root-cat-item.active .rci-arrow {
+  color: var(--crm-brand-active);
+}
+
+.collapsed-char {
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 /* 下钻后的子分类列表（对齐参考图红框 1 简洁排布） */
