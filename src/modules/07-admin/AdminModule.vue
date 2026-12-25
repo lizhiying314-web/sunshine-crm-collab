@@ -649,15 +649,15 @@ function switchFromLoginToPersonal() {
   display: flex;
   align-items: stretch;
   min-width: 0;
-  background: var(--crm-bg-canvas);
+  background: #FAF9F6;
 }
 
-/* ==================== 第二栏：二级分类总览 <-> 向下子分类 ==================== */
+/* ==================== 第二栏：二级分类总览 <-> 向下子分类（暖白系） ==================== */
 .admin-second-sidebar {
   width: 220px;
   flex-shrink: 0;
-  background: #ffffff;
-  border-right: 1px solid var(--crm-border);
+  background: #FCFBFA;
+  border-right: 1px solid #EAE6DF;
   display: flex;
   flex-direction: column;
   position: sticky;
@@ -677,7 +677,7 @@ function switchFromLoginToPersonal() {
   justify-content: space-between;
   padding: 15px 12px 11px 16px;
   min-height: 52px;
-  border-bottom: 1px solid var(--crm-divider);
+  border-bottom: 1px solid #EFECE6;
 }
 
 .admin-second-sidebar.collapsed .sec-sidebar-top {
@@ -688,7 +688,7 @@ function switchFromLoginToPersonal() {
 .sec-sidebar-title {
   font-size: 16.5px;
   font-weight: 700;
-  color: var(--crm-ink);
+  color: #1C1917;
   letter-spacing: 0.01em;
 }
 
@@ -701,7 +701,7 @@ function switchFromLoginToPersonal() {
   padding: 4px 6px;
   margin-left: -6px;
   border-radius: 6px;
-  color: var(--crm-ink);
+  color: #1C1917;
   cursor: pointer;
   transition: background-color 0.14s, color 0.14s;
 }
@@ -712,8 +712,8 @@ function switchFromLoginToPersonal() {
 }
 
 .sec-back-cat-btn:hover {
-  background: var(--crm-bg-hover);
-  color: var(--crm-brand-active);
+  background: #F3EDE6;
+  color: #D95C12;
 }
 
 .collapse-sec-btn {
@@ -722,7 +722,7 @@ function switchFromLoginToPersonal() {
   border-radius: 6px;
   border: 0;
   background: transparent;
-  color: var(--crm-text-muted);
+  color: #78716C;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -730,8 +730,8 @@ function switchFromLoginToPersonal() {
 }
 
 .collapse-sec-btn:hover {
-  background: var(--crm-bg-hover);
-  color: var(--crm-ink);
+  background: #F3EDE6;
+  color: #1C1917;
 }
 
 .sec-menu-search {
@@ -744,8 +744,9 @@ function switchFromLoginToPersonal() {
   height: 32px;
   padding: 0 28px 0 10px;
   border-radius: 6px;
-  border: 1px solid var(--crm-border-strong);
-  background: var(--crm-bg-subtle);
+  border: 1px solid #E2DDD4;
+  background: #F7F5F1;
+  color: #292524;
   font-size: 12.5px;
   outline: none;
   transition: border-color 0.15s, background-color 0.15s;
@@ -762,7 +763,7 @@ function switchFromLoginToPersonal() {
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--crm-text-subtle);
+  color: #A8A29E;
 }
 
 .clear-menu-search {
@@ -793,7 +794,7 @@ function switchFromLoginToPersonal() {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--crm-text);
+  color: #57534E;
   font-size: 13.5px;
   text-align: left;
   cursor: pointer;
@@ -801,13 +802,13 @@ function switchFromLoginToPersonal() {
 }
 
 .root-cat-item:hover {
-  background: var(--crm-bg-subtle);
-  color: var(--crm-ink);
+  background: #F5F2EC;
+  color: #1C1917;
 }
 
 .root-cat-item.active {
-  background: var(--crm-brand-soft);
-  color: var(--crm-brand-active);
+  background: #F3EDE6;
+  color: #1C1917;
   font-weight: 600;
 }
 
@@ -818,12 +819,12 @@ function switchFromLoginToPersonal() {
 }
 
 .rci-arrow {
-  color: var(--crm-text-subtle);
+  color: #A8A29E;
   flex-shrink: 0;
 }
 
 .root-cat-item.active .rci-arrow {
-  color: var(--crm-brand-active);
+  color: #D95C12;
 }
 
 .collapsed-char {
@@ -831,7 +832,7 @@ function switchFromLoginToPersonal() {
   font-weight: 600;
 }
 
-/* 下钻后的子分类列表（对齐参考图红框 1 简洁排布） */
+/* 下钻后的子分类列表（方案三：低饱和暖沙选中态 + 品牌橙圆点） */
 .drilled-sub-list {
   display: flex;
   flex-direction: column;
@@ -849,7 +850,7 @@ function switchFromLoginToPersonal() {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--crm-text);
+  color: #57534E;
   font-size: 13.5px;
   text-align: left;
   cursor: pointer;
@@ -857,14 +858,23 @@ function switchFromLoginToPersonal() {
 }
 
 .drilled-sub-item:hover {
-  background: var(--crm-bg-subtle);
-  color: var(--crm-ink);
+  background: #F5F2EC;
+  color: #1C1917;
 }
 
 .drilled-sub-item.active {
-  background: var(--crm-brand-soft);
-  color: var(--crm-brand-active);
+  background: #F3EDE6;
+  color: #1C1917;
   font-weight: 600;
+}
+
+.drilled-sub-item.active:not(:has(.sub-item-badge)):not(:has(.search-cat-tag))::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--crm-brand);
+  flex-shrink: 0;
 }
 
 .sub-item-label {
@@ -877,19 +887,19 @@ function switchFromLoginToPersonal() {
 }
 
 .ext-hint-icon {
-  color: var(--crm-text-subtle);
+  color: #A8A29E;
 }
 
 .drilled-sub-item.active .ext-hint-icon {
-  color: var(--crm-brand-active);
+  color: #D95C12;
 }
 
 .search-cat-tag {
   font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--crm-bg-hover);
-  color: var(--crm-text-muted);
+  background: #F2EFEA;
+  color: #78716C;
   flex-shrink: 0;
 }
 
@@ -897,19 +907,19 @@ function switchFromLoginToPersonal() {
   margin-top: 12px;
   padding: 8px 12px;
   border: 0;
-  border-top: 1px solid var(--crm-divider);
+  border-top: 1px solid #EFECE6;
   background: transparent;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: var(--crm-text-muted);
+  color: #78716C;
   cursor: pointer;
   text-align: left;
 }
 
 .return-all-cats-link:hover {
-  color: var(--crm-brand-active);
+  color: #D95C12;
 }
 
 .sub-item-badge {
@@ -917,13 +927,13 @@ function switchFromLoginToPersonal() {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 99px;
-  background: var(--crm-bg-hover);
-  color: var(--crm-text-muted);
+  background: #F2EFEA;
+  color: #78716C;
 }
 
 .drilled-sub-item.active .sub-item-badge {
-  background: #fde4cf;
-  color: var(--crm-brand-active);
+  background: #FCEAD9;
+  color: #C25311;
 }
 
 .sub-item-badge.danger {
@@ -935,7 +945,7 @@ function switchFromLoginToPersonal() {
   padding: 24px 12px;
   text-align: center;
   font-size: 12px;
-  color: var(--crm-text-muted);
+  color: #78716C;
 }
 
 .sec-collapsed-icons {
@@ -952,19 +962,20 @@ function switchFromLoginToPersonal() {
   border-radius: 8px;
   border: 0;
   background: transparent;
-  color: var(--crm-text-secondary);
+  color: #57534E;
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 
 .collapsed-grp-btn:hover {
-  background: var(--crm-bg-hover);
+  background: #F3EDE6;
+  color: #1C1917;
 }
 
 .collapsed-grp-btn.active {
-  background: var(--crm-brand-soft);
-  color: var(--crm-brand);
+  background: #F3EDE6;
+  color: #D95C12;
 }
 
 /* ==================== 第三栏：右侧工作台内容 ==================== */
@@ -974,23 +985,26 @@ function switchFromLoginToPersonal() {
   padding: 18px 22px 28px;
   display: flex;
   flex-direction: column;
+  background: #FAF9F6;
 }
 
-/* 个人设置模式对齐参考图：白色主工作区与左二栏无缝贴合、清爽平铺 */
+/* 个人设置模式：极淡米白暖画布托起纯白卡片，顶栏保持纯白清爽分层 */
 .admin-third-content.is-personal-mode {
   padding: 0;
-  background: #ffffff;
+  background: #FAF9F6;
 }
 
 .admin-third-content.is-personal-mode .content-sheet {
   border: 0;
   border-radius: 0;
   box-shadow: none;
+  background: transparent;
 }
 
 .content-sheet {
   flex: 1;
   background: #ffffff;
+  border: 1px solid #EAE6DF;
   border-radius: 10px;
   padding: 0;
   display: flex;
@@ -1006,7 +1020,8 @@ function switchFromLoginToPersonal() {
   gap: 16px;
   flex-wrap: wrap;
   padding: 16px 24px 14px;
-  border-bottom: 1px solid var(--crm-divider);
+  background: #ffffff;
+  border-bottom: 1px solid #EAE6DF;
 }
 
 .login-sheet .sheet-header {
@@ -1020,22 +1035,22 @@ function switchFromLoginToPersonal() {
 .sheet-header :deep(h1) {
   font-size: 16.5px;
   font-weight: 650;
-  color: var(--crm-ink);
+  color: #1C1917;
 }
 
 .sh-breadcrumb {
   font-size: 11.5px;
   padding: 2px 8px;
   border-radius: 5px;
-  background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
-  color: var(--crm-text-muted);
+  background: #F5F2EC;
+  border: 1px solid #E5E0D8;
+  color: #57534E;
 }
 
 .sheet-header :deep(.sph-sub) {
   margin-top: 4px;
   font-size: 12.5px;
-  color: var(--crm-text-muted);
+  color: #78716C;
 }
 
 .sheet-header :deep(.sph-actions) {
@@ -1122,10 +1137,10 @@ function switchFromLoginToPersonal() {
 @media (min-width: 761px) {
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-body > .shell-sidebar {
     width: 84px;
-    padding: 14px 6px;
-    background: #EAEEF3;
+    padding: 14px 7px;
+    background: #F2EFEA;
     border-right: 0;
-    box-shadow: inset -1px 0 #D3DAE3;
+    box-shadow: inset -1px 0 #E5E0D8;
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .sidebar-nav {
@@ -1140,30 +1155,22 @@ function switchFromLoginToPersonal() {
     height: auto;
     min-height: 60px;
     padding: 9px 4px;
-    border-radius: 9px;
-    color: #44546A;
+    border-radius: 10px;
+    color: #57534E;
     text-align: center;
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item:hover {
-    background: #DDE3EA;
-    color: var(--crm-ink);
+    background: #E8E3DB;
+    color: #1C1917;
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item.active {
     position: relative;
-    background: var(--crm-brand-soft);
-    color: var(--crm-brand-active);
-    box-shadow: inset 0 0 0 1px var(--crm-brand-border);
-  }
-
-  .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item.active::before {
-    content: '';
-    position: absolute;
-    inset: 12px auto 12px -6px;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: var(--crm-brand);
+    background: #FFFFFF;
+    color: #DF6114;
+    font-weight: 600;
+    box-shadow: 0 1px 4px rgba(41, 37, 36, 0.08), inset 0 0 0 1px #E8E2D9;
   }
 
   .shell-root.collapsed:has(.admin-three-col-workspace) .shell-sidebar .nav-item svg {

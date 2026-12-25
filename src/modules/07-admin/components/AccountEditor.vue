@@ -15,7 +15,7 @@ const form = reactive({
   avatarDataUrl: profile.avatarDataUrl,
 })
 const colors: Record<AvatarThemeKey, string> = {
-  brand: '#b94a0c', teal: '#0f766e', navy: '#2c4c7e', amber: '#996019', rose: '#be3452', slate: '#44546a',
+  brand: '#292524', teal: '#0f766e', navy: '#2c4c7e', amber: '#996019', rose: '#be3452', slate: '#44546a',
 }
 const roles = { admin: '系统管理员', manager: '业务组长', sales: '业务员', auditor: '审核专员' }
 const loading = ref(false)

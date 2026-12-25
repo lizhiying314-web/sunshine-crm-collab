@@ -87,7 +87,7 @@ const currentProfile = computed(() =>
 )
 
 const avatarThemes: { key: AvatarThemeKey; label: string; bg: string; fg: string; border: string }[] = [
-  { key: 'brand', label: '暖阳橙', bg: '#FFF5EC', fg: '#B94A0C', border: '#F2D6BE' },
+  { key: 'brand', label: '暖炭黑', bg: '#292524', fg: '#FAFAF9', border: '#292524' },
   { key: 'teal', label: '青松绿', bg: '#EDF7F4', fg: '#0F766E', border: '#CDE6DF' },
   { key: 'navy', label: '深海蓝', bg: '#EFF4FA', fg: '#2C4C7E', border: '#CBD9EC' },
   { key: 'amber', label: '琥珀金', bg: '#FCF6E9', fg: '#996019', border: '#EFE0BD' },
@@ -735,7 +735,7 @@ useModalEsc(dialogs.map(dialog => () => {
           </section>
 
           <!-- 在线登录设备与会话管理 -->
-          <div>
+          <section class="session-card">
             <div class="subpage-head">
               <div>
                 <h3>
@@ -794,7 +794,7 @@ useModalEsc(dialogs.map(dialog => () => {
             <div v-else class="empty-hint">
               当前账号尚未建立正式登录会话（处于测试沙盒浏览态）；通过【平台登录页】登录后将在此记录实时在线终端。
             </div>
-          </div>
+          </section>
         </fieldset>
         <!-- ==================== 子分类 2：消息通知设置 ==================== -->
         <fieldset v-else-if="activeSubTab === 'notification_prefs'" :disabled="!canEditPersonal" class="subpage-sheet">
@@ -1100,6 +1100,11 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
   display: flex;
   flex-direction: column;
   min-height: 100%;
+  background: #FAF9F6;
+  color: #292524;
+}
+
+.personal-host.is-in-modal {
   background: #ffffff;
 }
 
@@ -1150,12 +1155,12 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 }
 
 .msub-item:hover {
-  background: var(--crm-bg-subtle);
+  background: #F5F2EC;
 }
 
 .msub-item.active {
-  background: var(--crm-brand-soft);
-  color: var(--crm-brand-active);
+  background: #F3EDE6;
+  color: #1C1917;
   font-weight: 600;
 }
 
@@ -1185,15 +1190,32 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 }
 
 .account-split-layout {
-  display:grid;
-  grid-template-columns:minmax(0,1fr);
-  gap:24px;
-  min-width:0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 20px 24px 28px;
+  min-width: 0;
 }
-.account-center-col {
+
+.personal-host.is-in-modal .account-split-layout {
+  padding: 6px 0 12px;
+}
+
+.account-center-col,
+.session-card {
   flex: 1;
   min-width: 0;
-  padding: 24px 32px 32px 28px;
+  background: #FFFFFF;
+  border: 1px solid #EAE6DF;
+  border-radius: 12px;
+  padding: 22px 26px 24px;
+  box-shadow: 0 1px 3px rgba(41, 37, 36, 0.03);
+}
+
+.personal-host.is-in-modal .account-center-col,
+.personal-host.is-in-modal .session-card {
+  border-radius: 10px;
+  padding: 18px 20px;
 }
 
 
@@ -1212,13 +1234,13 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 }
 
 .sec-icon {
-  color: var(--crm-ink);
+  color: #57534E;
 }
 
 .sec-bar-title h3 {
   font-size: 15px;
   font-weight: 650;
-  color: var(--crm-ink);
+  color: #1C1917;
 }
 
 .action-link-btn {
@@ -1226,12 +1248,14 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
   background: none;
   padding: 2px 4px;
   font-size: 13px;
-  color: var(--crm-brand-active);
+  font-weight: 500;
+  color: #D95C12;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .action-link-btn:hover {
+  color: #B94A0C;
   text-decoration: underline;
 }
 
@@ -1296,16 +1320,17 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 .person-name {
   font-size: 17px;
   font-weight: 650;
-  color: var(--crm-ink);
+  color: #1C1917;
 }
 
 .code-pill {
   font-family: var(--crm-font-mono);
   font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--crm-bg-hover);
-  color: var(--crm-text-secondary);
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #F5F5F4;
+  border: 1px solid #EAE6DF;
+  color: #57534E;
 }
 
 /* 核心键值列表（对齐参考图：左灰标签 + 中间黑字值 + 右侧操作字） */
@@ -1330,13 +1355,13 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 .kv-label {
   width: 74px;
   flex-shrink: 0;
-  color: var(--crm-text-muted);
+  color: #78716C;
 }
 
 .kv-val {
   flex: 1;
   min-width: 0;
-  color: var(--crm-ink);
+  color: #292524;
   word-break: break-word;
 }
 
@@ -1347,12 +1372,12 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 }
 
 .dept-path {
-  color: var(--crm-text-secondary);
+  color: #78716C;
 }
 
 .clean-divider {
   border: 0;
-  border-top: 1px solid var(--crm-divider);
+  border-top: 1px solid #F0ECE6;
   margin: 22px 0;
 }
 
@@ -1391,22 +1416,22 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 }
 
 .s-icon {
-  color: var(--crm-text-secondary);
+  color: #57534E;
   flex-shrink: 0;
 }
 
 .s-row-left strong {
   font-weight: 600;
-  color: var(--crm-ink);
+  color: #1C1917;
 }
 
 .s-muted-note {
   font-size: 12px;
-  color: var(--crm-text-muted);
+  color: #78716C;
 }
 
 .pwd-mask {
-  color: var(--crm-text-secondary);
+  color: #78716C;
   letter-spacing: 0.08em;
   margin-left: 4px;
 }
@@ -1430,7 +1455,7 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 .sec-login-desc {
   padding-left: 24px;
   font-size: 12px;
-  color: var(--crm-text-subtle);
+  color: #78716C;
   line-height: 1.55;
 }
 
@@ -1448,17 +1473,17 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  color: var(--crm-text-secondary);
+  color: #57534E;
 }
 
 .mini-select {
   height: 28px;
   padding: 0 8px;
   border-radius: 6px;
-  border: 1px solid var(--crm-border-strong);
+  border: 1px solid #D6D3CD;
   background: #ffffff;
   font-size: 12px;
-  color: var(--crm-ink);
+  color: #292524;
 }
 
 .sub-inline-link {
@@ -1469,11 +1494,13 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: var(--crm-brand-active);
+  font-weight: 500;
+  color: #D95C12;
   cursor: pointer;
 }
 
 .sub-inline-link:hover {
+  color: #B94A0C;
   text-decoration: underline;
 }
 
@@ -1510,10 +1537,22 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 }
 
 .subpage-sheet {
-  padding: 24px 28px 32px;
+  margin: 20px 24px 28px;
+  padding: 22px 26px 26px;
+  background: #FFFFFF;
+  border: 1px solid #EAE6DF;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(41, 37, 36, 0.03);
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.personal-host.is-in-modal .subpage-sheet {
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+  padding: 14px 4px;
 }
 
 .subpage-head {
@@ -1522,7 +1561,7 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
-  margin-bottom: 4px;
+  margin-bottom: 10px;
 }
 
 .subpage-head > div:first-child {
@@ -1535,13 +1574,13 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
   align-items: center;
   gap: 7px;
   font-size: 15.5px;
-  color: var(--crm-ink);
+  color: #1C1917;
 }
 
 .subpage-head p {
   margin-top: 4px;
   font-size: 12.5px;
-  color: var(--crm-text-muted);
+  color: #78716C;
   line-height: 1.55;
 }
 
@@ -1554,8 +1593,8 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 .notify-rows .s-row {
   padding: 13px 16px;
   border-radius: 9px;
-  border: 1px solid var(--crm-border);
-  background: var(--crm-bg-subtle);
+  border: 1px solid #EAE6DF;
+  background: #FAF9F6;
 }
 
 .form-grid-2 {
@@ -1603,19 +1642,20 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 }
 
 .empty-hint {
-  padding: 14px;
+  padding: 14px 16px;
   text-align: center;
   font-size: 12.5px;
-  color: var(--crm-text-muted);
-  border-radius: 8px;
-  background: var(--crm-bg-subtle);
+  color: #78716C;
+  border-radius: 9px;
+  border: 1px dashed #D6D3CD;
+  background: #FAF9F6;
 }
 
 .session-row {
   padding: 12px 15px;
   border-radius: 10px;
-  border: 1px solid var(--crm-border);
-  background: var(--crm-bg-subtle);
+  border: 1px solid #EAE6DF;
+  background: #FAF9F6;
   display: flex;
   align-items: center;
   gap: 12px;
