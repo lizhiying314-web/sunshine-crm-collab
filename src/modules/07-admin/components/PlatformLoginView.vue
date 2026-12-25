@@ -618,7 +618,7 @@ useModalEsc([
   display: grid;
   grid-template-rows: auto 1fr auto;
   min-width: 0;
-  background: white;
+  background: #f5f7fa;
   color: var(--crm-ink);
   --bar-padding: 24px;
   --visual-limit: max(390px, calc(100dvh - 342px));
@@ -641,6 +641,7 @@ useModalEsc([
 }
 
 .brand-bar {
+  background: #fff;
   justify-content: space-between;
   gap: 14px;
   padding: 10px var(--bar-padding);
@@ -705,12 +706,13 @@ useModalEsc([
   max-height: var(--visual-limit);
   object-fit: cover;
   object-position: left center;
-  border-radius: 18px;
+  border-radius: 16px;
+  filter: saturate(1.15) contrast(1.04);
 }
 
 .login-right-anchor {
   width: 100%;
-  max-width: 378px;
+  max-width: 452px;
   justify-self: center;
 }
 
@@ -718,6 +720,11 @@ useModalEsc([
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
+  padding: clamp(24px, 2.6cqw, 36px);
+  border: 1px solid var(--crm-border);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 3px 8px rgb(32 45 64 / 3%), 0 14px 36px rgb(32 45 64 / 7%);
 }
 
 .login-options {
@@ -962,7 +969,7 @@ useModalEsc([
   height: 46px;
   border: 0;
   border-radius: 24px;
-  background: #d65409;
+  background: var(--crm-brand);
   color: #ffffff;
   font-size: 14.5px;
   font-weight: 600;
@@ -972,7 +979,7 @@ useModalEsc([
 }
 
 .login-primary-btn:hover {
-  background: var(--crm-brand-active);
+  background: var(--crm-brand-hover);
 }
 
 .login-primary-btn:active {
@@ -1138,7 +1145,8 @@ useModalEsc([
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px 24px;
-  border-top: 1px solid var(--crm-divider);
+  background: #eff2f6;
+  border-top: 1px solid var(--crm-border);
   color: var(--crm-text-muted);
   font-size: 12px;
   padding: 13px 16px;
@@ -1162,7 +1170,8 @@ useModalEsc([
 .notice-dialog form { text-align: right; }
 
 @media (max-height: 830px) {
-  .login-canvas:not(.is-fullscreen) .login-card { gap: 14px; }
+  .login-canvas:not(.is-fullscreen) .login-stage-row { padding-block: 14px; }
+  .login-canvas:not(.is-fullscreen) .login-card { gap: 14px; padding-block: 18px; }
   .login-canvas:not(.is-fullscreen) .login-form { gap: 12px; }
   .login-canvas:not(.is-fullscreen) .login-footer { padding-block: 8px; }
 }
@@ -1178,7 +1187,8 @@ useModalEsc([
   .brand { flex-direction: column; gap: 6px; }
   .brand span { padding: 0; border: none; }
   .login-stage-row { grid-template-columns: minmax(0, 1fr); padding: 20px 12px; }
-  .login-visual { width: min(100%, 378px); height: 156px; justify-self: center; }
+  .login-visual { width: min(100%, 452px); height: 156px; justify-self: center; }
+  .login-card { padding: 20px; }
   .login-header h1 { font-size: 22px; }
   .login-footer { flex-direction: column; }
   .demo-account-grid { grid-template-columns: minmax(0, 1fr); }
