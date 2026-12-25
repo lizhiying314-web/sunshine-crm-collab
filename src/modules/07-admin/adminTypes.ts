@@ -71,14 +71,20 @@ export interface LoginDeviceSession {
 export interface PersonalNotificationPrefs {
   desktopEnabled: boolean
   newEmailNotice: boolean
+  customerEffectiveReply: boolean
+  publicPoolInboundReply: boolean
   newMessageNotice: boolean
-  importExportResultNotice: boolean
+  mailboxAnomalyNotice: boolean
   taskDueRemind: boolean
   taskAdvanceMinutes: 15 | 30 | 60
-  customerEffectiveReply: boolean
-  membershipExpire30d: boolean
-  platformAuditStatusChange: boolean
+  newLeadAssignedNotice: boolean
   recycleWarningNotice: boolean
+  overdueTaskEscalateNotice: boolean
+  platformAuditStatusChange: boolean
+  membershipExpire30d: boolean
+  orderPaymentSyncNotice: boolean
+  importExportResultNotice: boolean
+  abnormalLoginNotice: boolean
 }
 
 export type PersonalSubTabKey =
@@ -312,6 +318,15 @@ export interface PublicPoolClaimLimitConfig {
   manualReturnReasonRequired: boolean
 }
 
+export interface ManualPoolReasonItem {
+  id: string
+  label: string
+  desc?: string
+  enabled: boolean
+  createdBy: string
+  createdAt: string
+}
+
 export interface RecycleRulesConfig {
   meetingExecutionMode: 'auto_recycle' | 'remind_only_paused'
   leadRecycleEnabled: boolean
@@ -331,6 +346,8 @@ export interface RecycleRulesConfig {
   whitelistAccountIds: string[]
   customRules: CustomRecycleRule[]
   poolClaimLimit: PublicPoolClaimLimitConfig
+  manualPoolReasonRequired: boolean
+  manualPoolReasons: ManualPoolReasonItem[]
   updatedAt: string
   updatedBy: string
 }

@@ -16,7 +16,7 @@ import {
   ShieldCheck,
 } from 'lucide-vue-next'
 import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
-import loginBgUrl from '../assets/login-hero-v2.jpg'
+import loginBgUrl from '../assets/login-hero-v3.jpg'
 import type { AdminAccountItem, AvatarThemeKey } from '../adminTypes'
 import {
   DEFAULT_DEMO_PASSWORD,
@@ -330,7 +330,18 @@ useModalEsc([
     </header>
 
     <div class="login-stage-row">
-      <img class="login-visual" :src="loginBgUrl" alt="再生资源贸易港口、货轮与物流网络插画" />
+      <div class="login-visual-stage">
+        <img class="login-visual" :src="loginBgUrl" alt="SUNSHINE 国际再生资源港口、再生金属与全球供应链平台视觉" />
+        <div class="visual-brand-overlay">
+          <span class="vbo-pill">SUNSHINE · 国际再生资源 B2B 平台</span>
+          <h2>全球再生金属与塑料数字化 CRM</h2>
+          <div class="vbo-tags">
+            <span>再生铜铝 / 再生塑料全球贸易</span>
+            <span>360 客户档案与智能查重</span>
+            <span>AI 背调与信用预评</span>
+          </div>
+        </div>
+      </div>
       <section class="login-right-anchor" aria-labelledby="login-heading">
         <div class="login-card">
           <header class="login-header" id="login-heading">
@@ -697,17 +708,71 @@ useModalEsc([
   gap: clamp(24px, 4cqw, 70px);
 }
 
-.login-visual {
-  display: block;
-  width: 100%;
-  /* 由登录框决定行高，插画只填充所在的网格。 */
+.login-visual-stage {
+  position: relative;
+  /* 由登录框决定行高，视觉容器严格等高填充所在的网格。 */
   contain: size;
   min-height: 0;
   height: 100%;
-  object-fit: cover;
-  object-position: center center;
   border-radius: 16px;
-  filter: saturate(1.06) contrast(1.02);
+  overflow: hidden;
+  background: #0F1E36;
+  box-shadow: 0 10px 28px rgb(15 30 54 / 14%);
+}
+
+.login-visual {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 42%;
+}
+
+.visual-brand-overlay {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 28px 24px 20px;
+  background: linear-gradient(180deg, rgba(11, 23, 42, 0) 0%, rgba(11, 23, 42, 0.78) 54%, rgba(11, 23, 42, 0.92) 100%);
+  color: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vbo-pill {
+  align-self: flex-start;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  background: rgba(237, 109, 30, 0.24);
+  border: 1px solid rgba(246, 172, 29, 0.45);
+  color: #FFD7B5;
+}
+
+.visual-brand-overlay h2 {
+  font-size: clamp(17px, 1.8cqw, 22px);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #FFFFFF;
+  margin: 0;
+}
+
+.vbo-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vbo-tags span {
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: rgba(241, 245, 249, 0.92);
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(6px);
 }
 
 .login-right-anchor {
@@ -1189,7 +1254,7 @@ useModalEsc([
   .brand { flex-direction: column; gap: 6px; }
   .brand span { padding: 0; border: none; }
   .login-stage-row { grid-template-columns: minmax(0, 1fr); padding: 20px 12px; }
-  .login-visual { width: min(100%, 452px); height: 156px; justify-self: center; }
+  .login-visual-stage { contain: none; width: min(100%, 452px); height: 220px; justify-self: center; }
   .login-card { padding: 20px; }
   .login-header h1 { font-size: 22px; }
   .login-footer { flex-direction: column; }

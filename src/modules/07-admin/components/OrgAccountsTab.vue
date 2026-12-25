@@ -411,6 +411,112 @@ const selectedDealIds = ref<string[]>([])
 const selectedTaskIds = ref<string[]>([])
 const selectedSegmentIds = ref<string[]>([])
 
+// 业务交接资产多维筛选项
+const hoTypeFilter = ref<'all' | 'companies' | 'leads' | 'deals' | 'tasks' | 'segments'>('all')
+const hoKeyword = ref('')
+const hoCountryFilter = ref('all')
+const hoTierFilter = ref('all')
+const hoPickView = ref<'all' | 'picked' | 'retained'>('all')
+
+const hoCountryOptions = computed(() => {
+  const list = handoverAssets.value?.companies.map((c) => c.country).filter(Boolean) || []
+  return Array.from(new Set(list))
+})
+
+const filteredHoCompanies = computed(() => {
+  const list = handoverAssets.value?.companies || []
+  const q = hoKeyword.value.trim().toLowerCase()
+  return list.filter((c) => {
+    if (hoCountryFilter.value !== 'all' && c.country !== hoCountryFilter.value) return false
+    if (hoTierFilter.value !== 'all' && c.currentTier !== hoTierFilter.value) return false
+    const picked = selectedCompanyIds.value.includes(c.id)
+    if (hoPickView.value === 'picked' && !picked) return false
+    if (hoPickView.value === 'retained' && picked) return false
+    if (!q) return true
+    return (c.name + ' ' + c.companyCode + ' ' + c.country + ' ' + c.currentTier).toLowerCase().includes(q)
+  })
+})
+
+const filteredHoLeads = computed(() => {
+  const list = handoverAssets.value?.leads || []
+  const q = hoKeyword.value.trim().toLowerCase()
+  return list.filter((l) => {
+    if (hoCountryFilter.value !== 'all' && l.country !== hoCountryFilter.value) return false
+    const picked = selectedLeadIds.value.includes(l.id)
+    if (hoPickView.value === 'picked' && !picked) return false
+    if (hoPickView.value === 'retained' && picked) return false
+    if (!q) return true
+    return (l.name + ' ' + l.companyName + ' ' + l.leadCode + ' ' + l.country).toLowerCase().includes(q)
+  })
+})
+
+const filteredHoDeals = computed(() => {
+  const list = handoverAssets.value?.deals || []
+  const q = hoKeyword.value.trim().toLowerCase()
+  return list.filter((d) => {
+    const picked = selectedDealIds.value.includes(d.id)
+    if (hoPickView.value === 'picked' && !picked) return false
+    if (hoPickView.value === 'retained' && picked) return false
+    if (!q) return true
+    return (d.title + ' ' + d.stage).toLowerCase().includes(q)
+  })
+})
+
+const filteredHoTasks = computed(() => {
+  const list = handoverAssets.value?.tasks || []
+  const q = hoKeyword.value.trim().toLowerCase()
+  return list.filter((t) => {
+    const picked = selectedTaskIds.value.includes(t.id)
+    if (hoPickView.value === 'picked' && !picked) return false
+    if (hoPickView.value === 'retained' && picked) return false
+    if (!q) return true
+    return (t.title + ' ' + t.dueDate + ' ' + t.note).toLowerCase().includes(q)
+  })
+})
+
+const filteredHoSegments = computed(() => {
+  const list = handoverAssets.value?.segments || []
+  const q = hoKeyword.value.trim().toLowerCase()
+  return list.filter((s) => {
+    const picked = selectedSegmentIds.value.includes(s.id)
+    if (hoPickView.value === 'picked' && !picked) return false
+    if (hoPickView.value === 'retained' && picked) return false
+    if (!q) return true
+    return s.name.toLowerCase().includes(q)
+  })
+})
+
+function selectFilteredHandover(select: boolean) {
+  const apply = (list: string[], ids: string[]) => {
+    if (select) {
+      for (const id of ids) if (!list.includes(id)) list.push(id)
+    } else {
+      const set = new Set(ids)
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (set.has(list[i])) list.splice(i, 1)
+      }
+    }
+  }
+  if (hoTypeFilter.value === 'all' || hoTypeFilter.value === 'companies')
+    apply(selectedCompanyIds.value, filteredHoCompanies.value.map((c) => c.id))
+  if (hoTypeFilter.value === 'all' || hoTypeFilter.value === 'leads')
+    apply(selectedLeadIds.value, filteredHoLeads.value.map((l) => l.id))
+  if (hoTypeFilter.value === 'all' || hoTypeFilter.value === 'deals')
+    apply(selectedDealIds.value, filteredHoDeals.value.map((d) => d.id))
+  if (hoTypeFilter.value === 'all' || hoTypeFilter.value === 'tasks')
+    apply(selectedTaskIds.value, filteredHoTasks.value.map((t) => t.id))
+  if (hoTypeFilter.value === 'all' || hoTypeFilter.value === 'segments')
+    apply(selectedSegmentIds.value, filteredHoSegments.value.map((s) => s.id))
+}
+
+function resetHoFilters() {
+  hoTypeFilter.value = 'all'
+  hoKeyword.value = ''
+  hoCountryFilter.value = 'all'
+  hoTierFilter.value = 'all'
+  hoPickView.value = 'all'
+}
+
 const recipients = computed(() => adminState.accounts.filter(a =>
   a.id !== handingOver.value?.id && a.status === 'active' && a.role !== 'auditor' &&
   !adminState.departments.some(d => d.deptName === a.department && d.status === 'disabled')
@@ -451,6 +557,7 @@ function openHandover(acc: AdminAccountItem, leaving = false) {
   recipientId.value = ''
   handoverMode.value = leaving ? 'leave' : 'transfer'
   handingOver.value = acc
+  resetHoFilters()
   const assets = collectHandover(acc.name)
   selectedCompanyIds.value = assets.companies.map(c => c.id)
   selectedLeadIds.value = assets.leads.map(l => l.id)
@@ -669,7 +776,7 @@ useModalEsc([
         <Building2 :size="16" />
         <div>
           <strong>部门管理</strong>
-          <span>管理一级部门创建、修改与删除，配置多负责人并按人数查看成员（共 {{ adminState.departments.length }} 个部门）</span>
+          <span>管理一级部门创建、修改与删除，配置管理人员并查看部门账号（共 {{ adminState.departments.length }} 个部门）</span>
         </div>
       </button>
     </div>
@@ -808,7 +915,7 @@ useModalEsc([
             一级部门管理
           </h3>
           <p>
-            管理一级部门的创建、修改、启停与删除；支持为部门配置一名或多名部门负责人，点击部门人数可直接查看该部门下的全部员工账号。
+            管理一级部门的创建、修改、启停与删除；支持为部门配置一名或多名管理人员，点击部门账号可直接查看该部门下的全部成员账号。
           </p>
         </div>
         <div class="head-cta">
@@ -825,7 +932,7 @@ useModalEsc([
           <input
             v-model="deptKeyword"
             class="crm-input search-input"
-            placeholder="搜索部门编号、部门名称或部门负责人..."
+            placeholder="搜索部门编号、部门名称或管理人员..."
           />
         </div>
       </div>
@@ -836,8 +943,8 @@ useModalEsc([
             <tr>
               <th>部门编号</th>
               <th>部门名称</th>
-              <th>部门负责人</th>
-              <th>部门人数</th>
+              <th>管理人员</th>
+              <th>部门账号</th>
               <th>状态</th>
               <th>部门操作</th>
             </tr>
@@ -928,7 +1035,7 @@ useModalEsc([
         </button>
         <div class="modal-head">
           <h3>{{ editingDeptId ? '修改一级部门' : '新增一级部门' }}</h3>
-          <p>部门编号与部门名称独立维护，可设置一名或多名部门负责人。</p>
+          <p>部门编号与部门名称独立维护，可设置一名或多名管理人员。</p>
         </div>
         <div class="modal-body form-grid-2">
           <label class="field-item">
@@ -941,7 +1048,7 @@ useModalEsc([
           </label>
           <div class="field-item full-span">
             <div class="leader-picker-head">
-              <span>部门负责人（可设置多个，已选 {{ deptForm.leaderNames.length }} 人）</span>
+              <span>管理人员（可设置多个，已选 {{ deptForm.leaderNames.length }} 人）</span>
               <button
                 v-if="deptForm.leaderNames.length"
                 type="button"
@@ -1032,7 +1139,7 @@ useModalEsc([
             </span>
           </div>
           <p>
-            部门负责人：{{
+            管理人员：{{
               viewingMembersDept.leaderNames.length
                 ? viewingMembersDept.leaderNames.join('、')
                 : '暂未指定'
@@ -1064,7 +1171,7 @@ useModalEsc([
                         v-if="viewingMembersDept.leaderNames.includes(acc.name)"
                         class="crm-badge crm-badge-brand"
                       >
-                        部门负责人
+                        管理人员
                       </span>
                       <span v-if="acc.isSuperAdmin" class="crm-badge crm-badge-teal">
                         <Crown :size="11" />
@@ -1131,48 +1238,82 @@ useModalEsc([
             </label>
           </div>
 
+          <!-- 业务交接资产筛选工具栏 -->
+          <div class="ho-filter-bar">
+            <input v-model="hoKeyword" class="crm-input ho-kw" placeholder="搜索客户名、线索名、商机或日程..." />
+            <select v-model="hoTypeFilter" class="crm-select ho-sel" aria-label="资产类型">
+              <option value="all">全部资产 ({{ handoverTotalCount }})</option>
+              <option value="companies">公司客户 ({{ handoverAssets.companies.length }})</option>
+              <option value="leads">个人线索 ({{ handoverAssets.leads.length }})</option>
+              <option value="deals">在跟商机 ({{ handoverAssets.deals.length }})</option>
+              <option value="tasks">未结日程 ({{ handoverAssets.tasks.length }})</option>
+              <option value="segments">客户客群 ({{ handoverAssets.segments.length }})</option>
+            </select>
+            <select v-model="hoCountryFilter" class="crm-select ho-sel" aria-label="国家筛选">
+              <option value="all">全部国家</option>
+              <option v-for="ctry in hoCountryOptions" :key="ctry" :value="ctry">{{ ctry }}</option>
+            </select>
+            <select v-model="hoTierFilter" class="crm-select ho-sel" aria-label="会员等级">
+              <option value="all">全部等级</option>
+              <option value="Diamond">Diamond</option>
+              <option value="Gold">Gold</option>
+              <option value="Silver">Silver</option>
+              <option value="Bronze">Bronze</option>
+              <option value="Basic">Basic</option>
+              <option value="None">非付费</option>
+            </select>
+            <select v-model="hoPickView" class="crm-select ho-sel" aria-label="勾选状态">
+              <option value="all">全部状态</option>
+              <option value="picked">仅看已选交接</option>
+              <option value="retained">仅看保留项</option>
+            </select>
+            <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="resetHoFilters">重置</button>
+          </div>
+
           <div class="handover-toolbar">
             <span class="tabular-nums">
               已选交接 <strong>{{ handoverPickedCount }}</strong> 项 · 保留原名下 <strong>{{ handoverTotalCount - handoverPickedCount }}</strong> 项（共 {{ handoverTotalCount }} 项）
             </span>
-            <div style="display: flex; gap: 6px">
+            <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <button type="button" class="crm-btn crm-btn-soft crm-btn-sm" @click="selectFilteredHandover(true)">全选当前筛选</button>
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="selectFilteredHandover(false)">取消当前筛选</button>
               <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="selectAllHandover(true)">全部交接</button>
               <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="selectAllHandover(false)">全部保留</button>
             </div>
           </div>
 
-          <div v-if="handoverAssets.companies.length" class="ho-group">
+          <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'companies') && filteredHoCompanies.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>公司客户（已选 {{ selectedCompanyIds.length }}/{{ handoverAssets.companies.length }}）</strong>
+              <strong>公司客户（显示 {{ filteredHoCompanies.length }} / 已选 {{ selectedCompanyIds.length }} 家）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="c in handoverAssets.companies" :key="c.id" class="ho-check-item" :class="{ picked: selectedCompanyIds.includes(c.id) }">
+              <label v-for="c in filteredHoCompanies" :key="c.id" class="ho-check-item" :class="{ picked: selectedCompanyIds.includes(c.id) }">
                 <input type="checkbox" :checked="selectedCompanyIds.includes(c.id)" @change="toggleIdInList(selectedCompanyIds, c.id)" />
-                <span><strong>{{ c.name }}</strong><small>{{ c.country }} · {{ c.currentTier }}</small></span>
+                <span><strong>{{ c.name }}</strong><small>{{ c.country }} · {{ c.currentTier }} · {{ c.companyCode }}</small></span>
                 <em class="ho-state-tag">{{ selectedCompanyIds.includes(c.id) ? '交接' : '保留' }}</em>
               </label>
             </div>
           </div>
 
-          <div v-if="handoverAssets.leads.length" class="ho-group">
+          <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'leads') && filteredHoLeads.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>个人线索（已选 {{ selectedLeadIds.length }}/{{ handoverAssets.leads.length }}）</strong>
+              <strong>个人线索（显示 {{ filteredHoLeads.length }} / 已选 {{ selectedLeadIds.length }} 条）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="l in handoverAssets.leads" :key="l.id" class="ho-check-item" :class="{ picked: selectedLeadIds.includes(l.id) }">
+              <label v-for="l in filteredHoLeads" :key="l.id" class="ho-check-item" :class="{ picked: selectedLeadIds.includes(l.id) }">
                 <input type="checkbox" :checked="selectedLeadIds.includes(l.id)" @change="toggleIdInList(selectedLeadIds, l.id)" />
-                <span><strong>{{ l.name }}</strong><small>{{ l.companyName }}</small></span>
+                <span><strong>{{ l.name }}</strong><small>{{ l.companyName }} · {{ l.country }}</small></span>
                 <em class="ho-state-tag">{{ selectedLeadIds.includes(l.id) ? '交接' : '保留' }}</em>
               </label>
             </div>
           </div>
 
-          <div v-if="handoverAssets.deals.length" class="ho-group">
+          <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'deals') && filteredHoDeals.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>在跟商机（已选 {{ selectedDealIds.length }}/{{ handoverAssets.deals.length }}）</strong>
+              <strong>在跟商机（显示 {{ filteredHoDeals.length }} / 已选 {{ selectedDealIds.length }} 个）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="d in handoverAssets.deals" :key="d.id" class="ho-check-item" :class="{ picked: selectedDealIds.includes(d.id) }">
+              <label v-for="d in filteredHoDeals" :key="d.id" class="ho-check-item" :class="{ picked: selectedDealIds.includes(d.id) }">
                 <input type="checkbox" :checked="selectedDealIds.includes(d.id)" @change="toggleIdInList(selectedDealIds, d.id)" />
                 <span><strong>{{ d.title }}</strong><small>{{ d.stage }} · ${{ d.estimatedUsd }}</small></span>
                 <em class="ho-state-tag">{{ selectedDealIds.includes(d.id) ? '交接' : '保留' }}</em>
@@ -1180,12 +1321,12 @@ useModalEsc([
             </div>
           </div>
 
-          <div v-if="handoverAssets.tasks.length" class="ho-group">
+          <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'tasks') && filteredHoTasks.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>未结日程（已选 {{ selectedTaskIds.length }}/{{ handoverAssets.tasks.length }}）</strong>
+              <strong>未结日程（显示 {{ filteredHoTasks.length }} / 已选 {{ selectedTaskIds.length }} 条）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="t in handoverAssets.tasks" :key="t.id" class="ho-check-item" :class="{ picked: selectedTaskIds.includes(t.id) }">
+              <label v-for="t in filteredHoTasks" :key="t.id" class="ho-check-item" :class="{ picked: selectedTaskIds.includes(t.id) }">
                 <input type="checkbox" :checked="selectedTaskIds.includes(t.id)" @change="toggleIdInList(selectedTaskIds, t.id)" />
                 <span><strong>{{ t.title }}</strong><small>承诺日：{{ t.dueDate }}</small></span>
                 <em class="ho-state-tag">{{ selectedTaskIds.includes(t.id) ? '交接' : '保留' }}</em>
@@ -1193,12 +1334,12 @@ useModalEsc([
             </div>
           </div>
 
-          <div v-if="handoverAssets.segments.length" class="ho-group">
+          <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'segments') && filteredHoSegments.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>客户客群（已选 {{ selectedSegmentIds.length }}/{{ handoverAssets.segments.length }}）</strong>
+              <strong>客户客群（显示 {{ filteredHoSegments.length }} / 已选 {{ selectedSegmentIds.length }} 个）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="s in handoverAssets.segments" :key="s.id" class="ho-check-item" :class="{ picked: selectedSegmentIds.includes(s.id) }">
+              <label v-for="s in filteredHoSegments" :key="s.id" class="ho-check-item" :class="{ picked: selectedSegmentIds.includes(s.id) }">
                 <input type="checkbox" :checked="selectedSegmentIds.includes(s.id)" @change="toggleIdInList(selectedSegmentIds, s.id)" />
                 <span><strong>{{ s.name }}</strong><small>{{ s.segmentType === 'dynamic' ? '动态客群' : '固定客群' }} · {{ s.batches.length }} 个批次</small></span>
                 <em class="ho-state-tag">{{ selectedSegmentIds.includes(s.id) ? '交接' : '保留' }}</em>
@@ -1206,8 +1347,8 @@ useModalEsc([
             </div>
           </div>
 
-          <div v-if="!handoverTotalCount" class="menu-empty-hint" style="padding: 18px; text-align: center; color: #78716C; background: #FAF9F6; border-radius: 8px">
-            该成员名下当前没有在跟客户、线索、商机或未结日程。
+          <div v-if="!filteredHoCompanies.length && !filteredHoLeads.length && !filteredHoDeals.length && !filteredHoTasks.length && !filteredHoSegments.length" class="menu-empty-hint" style="padding: 18px; text-align: center; color: #78716C; background: #FAF9F6; border-radius: 8px">
+            {{ handoverTotalCount ? '当前筛选条件下暂无匹配资产，请调整筛选条件。' : '该成员名下当前没有在跟客户、线索、商机或未结日程。' }}
           </div>
         </div>
         <div class="modal-foot">
@@ -1322,6 +1463,9 @@ useModalEsc([
 .action-menu button:hover { background:#f1f5f9 }
 .action-menu button:disabled { opacity:.45; cursor:not-allowed }
 .handover-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 14px; border-radius:8px; background:#F5F2EC; border:1px solid #E5E0D8; font-size:12.5px; color:#57534E }
+.ho-filter-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.ho-kw { flex:1 1 160px; height:32px; font-size:12.5px }
+.ho-sel { height:32px; font-size:12.5px; padding-inline:8px }
 .handover-toolbar strong { color:#1C1917 }
 .ho-group { display:flex; flex-direction:column; gap:8px }
 .ho-group-hd { font-size:12.5px; color:#1C1917 }

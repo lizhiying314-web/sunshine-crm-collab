@@ -645,6 +645,26 @@ function recheckMailboxStatus(boxId: string) {
   }
 }
 
+function toggleAllNotifyItems(enabled: boolean) {
+  const prof = currentProfile.value
+  if (!prof) return
+  const p = prof.notificationPrefs
+  p.newEmailNotice = enabled
+  p.customerEffectiveReply = enabled
+  p.publicPoolInboundReply = enabled
+  p.newMessageNotice = enabled
+  p.mailboxAnomalyNotice = enabled
+  p.taskDueRemind = enabled
+  p.newLeadAssignedNotice = enabled
+  p.recycleWarningNotice = enabled
+  p.overdueTaskEscalateNotice = enabled
+  p.platformAuditStatusChange = enabled
+  p.membershipExpire30d = enabled
+  p.orderPaymentSyncNotice = enabled
+  p.importExportResultNotice = enabled
+  p.abnormalLoginNotice = enabled
+}
+
 function saveNotificationSettings() {
   const prof = currentProfile.value
   if (!prof) return
@@ -962,7 +982,6 @@ useModalEsc(dialogs.map(dialog => () => {
             </div>
           </div>
 
-          <!-- 电脑桌面通知授权状态条 -->
           <div class="desktop-perm-bar">
             <div class="dpb-left">
               <strong>电脑系统桌面通知总开关</strong>
@@ -977,6 +996,8 @@ useModalEsc(dialogs.map(dialog => () => {
               </span>
             </div>
             <div class="dpb-right">
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="toggleAllNotifyItems(true)">全部开启</button>
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="toggleAllNotifyItems(false)">全部关闭</button>
               <button
                 v-if="desktopPermState !== 'granted'"
                 type="button"
@@ -998,115 +1019,132 @@ useModalEsc(dialogs.map(dialog => () => {
             </div>
           </div>
 
+          <div class="notify-group-title">一、客户沟通与询盘触达（03 邮件 / 即时会话）</div>
           <div class="notify-rows">
             <div class="s-row">
               <div class="s-row-left">
-                <strong>新邮件到达弹框</strong>
-                <span class="s-muted-note">已绑定工作邮箱收到新邮件或海外买家实质回信时弹出电脑系统通知</span>
+                <strong>新邮件到达提醒</strong>
+                <span class="s-muted-note">已绑定工作邮箱收到新邮件时弹出电脑系统通知</span>
               </div>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="currentProfile.notificationPrefs.newEmailNotice"
-                class="ios-switch"
-                :class="{ on: currentProfile.notificationPrefs.newEmailNotice }"
-                @click="currentProfile.notificationPrefs.newEmailNotice = !currentProfile.notificationPrefs.newEmailNotice"
-              >
-                <span class="ios-knob"></span>
-              </button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.newEmailNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.newEmailNotice }" @click="currentProfile.notificationPrefs.newEmailNotice = !currentProfile.notificationPrefs.newEmailNotice"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>新消息与即时会话弹框</strong>
-                <span class="s-muted-note">收到站内协作消息、WhatsApp 或官网 Direct Chat 询盘消息时即时弹窗提醒</span>
+                <strong>海外买家实质回信提醒</strong>
+                <span class="s-muted-note">跟进中的客户回复报价、询盘或意向确认邮件时优先弹窗</span>
               </div>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="currentProfile.notificationPrefs.newMessageNotice"
-                class="ios-switch"
-                :class="{ on: currentProfile.notificationPrefs.newMessageNotice }"
-                @click="currentProfile.notificationPrefs.newMessageNotice = !currentProfile.notificationPrefs.newMessageNotice"
-              >
-                <span class="ios-knob"></span>
-              </button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.customerEffectiveReply" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.customerEffectiveReply }" @click="currentProfile.notificationPrefs.customerEffectiveReply = !currentProfile.notificationPrefs.customerEffectiveReply"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>导入 / 导出结果通知弹框</strong>
-                <span class="s-muted-note">批量导入线索/客户查重报告生成、或报表导出完成与异常拦截时弹出结果通知</span>
+                <strong>公海客户主动回信优先提醒</strong>
+                <span class="s-muted-note">公海池未认领客户主动发来新询盘或回信时即时推送抢单提醒</span>
               </div>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="currentProfile.notificationPrefs.importExportResultNotice"
-                class="ios-switch"
-                :class="{ on: currentProfile.notificationPrefs.importExportResultNotice }"
-                @click="currentProfile.notificationPrefs.importExportResultNotice = !currentProfile.notificationPrefs.importExportResultNotice"
-              >
-                <span class="ios-knob"></span>
-              </button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.publicPoolInboundReply" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.publicPoolInboundReply }" @click="currentProfile.notificationPrefs.publicPoolInboundReply = !currentProfile.notificationPrefs.publicPoolInboundReply"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>工作台待办日程到期弹框</strong>
+                <strong>站内消息与即时会话提醒</strong>
+                <span class="s-muted-note">收到同事协同消息、WhatsApp 或官网 Direct Chat 买家新消息时弹出</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.newMessageNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.newMessageNotice }" @click="currentProfile.notificationPrefs.newMessageNotice = !currentProfile.notificationPrefs.newMessageNotice"><span class="ios-knob"></span></button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>绑定邮箱收发异常提醒</strong>
+                <span class="s-muted-note">当工作邮箱 IMAP/SMTP 授权过期、密码失效或连接中断时及时预警</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.mailboxAnomalyNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.mailboxAnomalyNotice }" @click="currentProfile.notificationPrefs.mailboxAnomalyNotice = !currentProfile.notificationPrefs.mailboxAnomalyNotice"><span class="ios-knob"></span></button>
+            </div>
+          </div>
+
+          <div class="notify-group-title">二、日程待办与线索客户流转（01 工作台 / 05 线索 / 06 客户）</div>
+          <div class="notify-rows">
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>工作台待办日程到期提醒</strong>
                 <span class="s-muted-note">提前提醒时长：</span>
-                <select
-                  v-model.number="currentProfile.notificationPrefs.taskAdvanceMinutes"
-                  class="mini-select tabular-nums"
-                >
+                <select v-model.number="currentProfile.notificationPrefs.taskAdvanceMinutes" class="mini-select tabular-nums">
                   <option :value="15">提前 15 分钟</option>
                   <option :value="30">提前 30 分钟</option>
                   <option :value="60">提前 60 分钟</option>
                 </select>
               </div>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="currentProfile.notificationPrefs.taskDueRemind"
-                class="ios-switch"
-                :class="{ on: currentProfile.notificationPrefs.taskDueRemind }"
-                @click="currentProfile.notificationPrefs.taskDueRemind = !currentProfile.notificationPrefs.taskDueRemind"
-              >
-                <span class="ios-knob"></span>
-              </button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.taskDueRemind" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.taskDueRemind }" @click="currentProfile.notificationPrefs.taskDueRemind = !currentProfile.notificationPrefs.taskDueRemind"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>会员到期续签与平台审核变更弹框</strong>
-                <span class="s-muted-note">30 天会员到期预警、企业认证补件或店铺审核结果同步时弹出系统通知</span>
+                <strong>新线索 / 客户指派与交接提醒</strong>
+                <span class="s-muted-note">有新线索、公司客户或商机被主管指派或交接转入本人名下时弹窗通知</span>
               </div>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="currentProfile.notificationPrefs.platformAuditStatusChange"
-                class="ios-switch"
-                :class="{ on: currentProfile.notificationPrefs.platformAuditStatusChange }"
-                @click="currentProfile.notificationPrefs.platformAuditStatusChange = !currentProfile.notificationPrefs.platformAuditStatusChange"
-              >
-                <span class="ios-knob"></span>
-              </button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.newLeadAssignedNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.newLeadAssignedNotice }" @click="currentProfile.notificationPrefs.newLeadAssignedNotice = !currentProfile.notificationPrefs.newLeadAssignedNotice"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>线索 / 客户超期回收前预警弹框</strong>
-                <span class="s-muted-note">在触发公海或总线索库回收阈值前发送电脑桌面预警弹框</span>
+                <strong>逾期未办结任务督办提醒</strong>
+                <span class="s-muted-note">超过承诺跟进日期尚未办结的待办日程触发超时提醒</span>
               </div>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="currentProfile.notificationPrefs.recycleWarningNotice"
-                class="ios-switch"
-                :class="{ on: currentProfile.notificationPrefs.recycleWarningNotice }"
-                @click="currentProfile.notificationPrefs.recycleWarningNotice = !currentProfile.notificationPrefs.recycleWarningNotice"
-              >
-                <span class="ios-knob"></span>
-              </button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.overdueTaskEscalateNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.overdueTaskEscalateNotice }" @click="currentProfile.notificationPrefs.overdueTaskEscalateNotice = !currentProfile.notificationPrefs.overdueTaskEscalateNotice"><span class="ios-knob"></span></button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>线索 / 客户超期回收前预警</strong>
+                <span class="s-muted-note">在触发公海或总线索库自动回收阈值前发送保护提醒弹框</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.recycleWarningNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.recycleWarningNotice }" @click="currentProfile.notificationPrefs.recycleWarningNotice = !currentProfile.notificationPrefs.recycleWarningNotice"><span class="ios-knob"></span></button>
+            </div>
+          </div>
+
+          <div class="notify-group-title">三、平台认证、会员与订单履约（06 客户 / 07 订单管理）</div>
+          <div class="notify-rows">
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>企业认证与店铺审核结果变更提醒</strong>
+                <span class="s-muted-note">客户重新提交补件、或现有平台审核后台推送认证/店铺审核通过与驳回时弹窗</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.platformAuditStatusChange" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.platformAuditStatusChange }" @click="currentProfile.notificationPrefs.platformAuditStatusChange = !currentProfile.notificationPrefs.platformAuditStatusChange"><span class="ios-knob"></span></button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>付费会员 30 天到期续签预警</strong>
+                <span class="s-muted-note">名下体验期转正或年费会员进入 30 天续签窗口期时弹出续费提醒</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.membershipExpire30d" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.membershipExpire30d }" @click="currentProfile.notificationPrefs.membershipExpire30d = !currentProfile.notificationPrefs.membershipExpire30d"><span class="ios-knob"></span></button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>会员订单支付到账与水单待核销提醒</strong>
+                <span class="s-muted-note">平台同步新成交订单、电汇水单待核销或会员权益待同步开通时弹出通知</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.orderPaymentSyncNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.orderPaymentSyncNotice }" @click="currentProfile.notificationPrefs.orderPaymentSyncNotice = !currentProfile.notificationPrefs.orderPaymentSyncNotice"><span class="ios-knob"></span></button>
+            </div>
+          </div>
+
+          <div class="notify-group-title">四、数据任务与账号安全（04 查重 / 07 平台管理）</div>
+          <div class="notify-rows">
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>批量导入 / 导出与查重结果提醒</strong>
+                <span class="s-muted-note">批量导入线索/客户完成、查重清洗报告生成或报表导出完成时弹出结果弹框</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.importExportResultNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.importExportResultNotice }" @click="currentProfile.notificationPrefs.importExportResultNotice = !currentProfile.notificationPrefs.importExportResultNotice"><span class="ios-knob"></span></button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>异地 / 新设备异常登录与安全预警</strong>
+                <span class="s-muted-note">账号在新设备登录、密码被重置或安全策略发生变更时第一时间弹窗预警</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.abnormalLoginNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.abnormalLoginNotice }" @click="currentProfile.notificationPrefs.abnormalLoginNotice = !currentProfile.notificationPrefs.abnormalLoginNotice"><span class="ios-knob"></span></button>
             </div>
           </div>
         </fieldset>
@@ -1116,7 +1154,7 @@ useModalEsc(dialogs.map(dialog => () => {
           <div class="subpage-head">
             <div>
               <h3><Mail :size="17" /> 邮箱绑定</h3>
-              <p>展示当前账号所有已绑定邮箱的连接状态、绑定协议形式、验证与启用开关及最近检测时间；新增邮箱请前往【03 邮件】模块。</p>
+              <p>展示当前账号已绑定邮箱的收发信状态（正常/异常）、绑定形式、账号密码与服务器登录验证结果、启用开关及最近检测时间；新增绑定请前往【03 邮件】模块。</p>
             </div>
             <button class="crm-btn crm-btn-primary" @click="openMailboxBinding"><Plus :size="15" />新增绑定</button>
           </div>
@@ -1126,9 +1164,9 @@ useModalEsc(dialogs.map(dialog => () => {
               <thead>
                 <tr>
                   <th>邮箱</th>
-                  <th>是否正常</th>
+                  <th title="指收发信是否异常">状态（收发信）</th>
                   <th>绑定的形式</th>
-                  <th>是否验证</th>
+                  <th title="指账号、密码及收发信服务器无误并已正常登录">是否验证</th>
                   <th>是否启用</th>
                   <th>最近检测时间</th>
                   <th>操作</th>
@@ -1145,7 +1183,7 @@ useModalEsc(dialogs.map(dialog => () => {
                   </td>
                   <td>
                     <span class="crm-badge" :class="box.bindStatus === 'normal' ? 'crm-badge-success' : 'crm-badge-danger'">
-                      {{ box.bindStatus === 'normal' ? '正常' : '异常' }}
+                      {{ box.bindStatus === 'normal' ? '收发正常' : '收发异常' }}
                     </span>
                     <div class="mail-reason-note">{{ box.statusReason }}</div>
                   </td>
@@ -1156,6 +1194,9 @@ useModalEsc(dialogs.map(dialog => () => {
                     <span class="crm-badge" :class="box.verified ? 'crm-badge-teal' : 'crm-badge-warning'">
                       {{ box.verified ? '已验证' : '未验证' }}
                     </span>
+                    <div class="mail-verify-sub">
+                      {{ box.verified ? '账密与服务器无误已正常登录' : '登录鉴权失败或待验证' }}
+                    </div>
                   </td>
                   <td>
                     <button
@@ -1189,7 +1230,13 @@ useModalEsc(dialogs.map(dialog => () => {
       </div>
     </div>
 
-    <AccountEditor v-if="showBasicEditModal && currentAccount" :account="currentAccount" @close="showBasicEditModal = false" />
+    <AccountEditor
+      v-if="showBasicEditModal && currentAccount"
+      :account="currentAccount"
+      @close="showBasicEditModal = false"
+      @request-change-email="showBasicEditModal = false; openPrimaryEmailModal()"
+      @request-change-phone="showBasicEditModal = false; openChangeContactPhoneModal()"
+    />
     <!-- ==================== 弹窗 2：更换主登录邮箱（验当前密码 + 安全手机 6 位验证码） ==================== -->
     <div v-if="showPrimaryEmailModal && currentAccount && currentProfile" class="p-modal-mask" @click.self="showPrimaryEmailModal = false">
       <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="更换主登录邮箱">
@@ -2217,6 +2264,8 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 .dpb-right { display: flex; align-items: center; gap: 10px; }
 .sess-loc { display: inline-flex; align-items: center; gap: 3px; color: #57534E; font-weight: 500; }
 .mail-cell-main { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.mail-reason-note { margin-top: 4px; font-size: 11.5px; color: #78716C; max-width: 280px; line-height: 1.45; }
+.mail-reason-note { margin-top: 4px; font-size: 11.5px; color: #78716C; max-width: 260px; line-height: 1.45; }
+.mail-verify-sub { margin-top: 4px; font-size: 11px; color: #78716C; }
+.notify-group-title { font-size: 13px; font-weight: 700; color: #1C1917; margin-top: 6px; padding-left: 8px; border-left: 3px solid var(--crm-brand); }
 .proto-pill { font-size: 11.5px; padding: 2px 8px; border-radius: 5px; background: #F5F2EC; border: 1px solid #E5E0D8; color: #57534E; white-space: nowrap; }
 </style>

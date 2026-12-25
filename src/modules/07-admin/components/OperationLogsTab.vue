@@ -17,16 +17,29 @@ import { useModalEsc } from '../useModalEsc'
 const store = useCrmStore()
 const { adminState, appendAuditLog, isCurrentUserAdmin } = useAdminState()
 
+function getDefaultLastMonthRange() {
+  const now = new Date()
+  const seed = new Date(2026, 11, 25)
+  const end = now.getTime() > seed.getTime() ? now : seed
+  const start = new Date(end.getFullYear(), end.getMonth() - 1, end.getDate())
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return { start: fmt(start), end: fmt(end) }
+}
+
 const selectedLogDetail = ref<AdminAuditLogItem | null>(null)
-const emptyFilters = () => ({
-  keyword: '',
-  actor: '',
-  department: '',
-  module: '',
-  start: '',
-  end: '',
-  actions: [] as string[],
-})
+const emptyFilters = () => {
+  const defRange = getDefaultLastMonthRange()
+  return {
+    keyword: '',
+    actor: '',
+    department: '',
+    module: '',
+    start: defRange.start,
+    end: defRange.end,
+    actions: [] as string[],
+  }
+}
 const filters = ref(emptyFilters())
 
 const unifiedLogs = computed(() =>

@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { notifyToast } from '../../../shared/crmSharedStore'
 import type { AdminAccountItem, AvatarThemeKey } from '../adminTypes'
-import { maskPhoneDisplay, updateUnifiedAccountProfile, useAdminState, VERIFY_CODE_TTL_MS } from '../useAdminState'
+import { updateUnifiedAccountProfile, useAdminState } from '../useAdminState'
 import { useModalEsc } from '../useModalEsc'
 
 const props = defineProps<{ account: AdminAccountItem; manage?: boolean; detail?: boolean }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{
+  close: []
+  'request-change-email': []
+  'request-change-phone': []
+}>()
+
 const { adminState, ensurePersonalProfile } = useAdminState()
 const account = props.account
 const profile = ensurePersonalProfile(account.id)
@@ -21,29 +26,6 @@ const colors: Record<AvatarThemeKey, string> = {
 }
 const roles = { admin: '系统管理员', manager: '业务组长', sales: '业务员', auditor: '审核专员' }
 const loading = ref(false)
-
-// 个人设置编辑时：更换邮箱或手机号必须通过安全手机验证码核验
-const emailChanged = computed(() => form.email.trim().toLowerCase() !== account.email.toLowerCase())
-const phoneChanged = computed(() => form.phone.trim() !== account.phone.trim())
-const needContactVerify = computed(() => !props.manage && !props.detail && (emailChanged.value || phoneChanged.value))
-
-const verifyInput = ref('')
-const verifyTicket = ref<{ code: string; expiresAt: number; targetEmail: string; targetPhone: string } | null>(null)
-
-function sendContactVerifyCode() {
-  if (!profile.securityPhoneVerified || !profile.securityPhone) {
-    return notifyToast('请先在个人设置中绑定并验证安全手机，再更换邮箱或手机号', 'warning')
-  }
-  const code = String(Math.floor(100000 + Math.random() * 900000))
-  verifyTicket.value = {
-    code,
-    expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
-    targetEmail: form.email.trim().toLowerCase(),
-    targetPhone: form.phone.trim(),
-  }
-  verifyInput.value = ''
-  notifyToast(`验证码已发送至安全手机 ${maskPhoneDisplay(profile.securityPhone)}（5 分钟内有效）`, 'info')
-}
 
 async function loadAvatar(event: Event) {
   const input = event.target as HTMLInputElement
@@ -70,22 +52,8 @@ async function loadAvatar(event: Event) {
 
 function save() {
   if (props.detail || loading.value) return
-  let verifiedByCode = false
-  if (needContactVerify.value) {
-    const t = verifyTicket.value
-    if (!t || Date.now() > t.expiresAt) {
-      return notifyToast('更换邮箱或手机号需先获取有效的安全手机验证码', 'warning')
-    }
-    if (t.targetEmail !== form.email.trim().toLowerCase() || t.targetPhone !== form.phone.trim()) {
-      return notifyToast('邮箱或手机号已变更，请重新获取验证码', 'warning')
-    }
-    if (verifyInput.value.trim() !== t.code) {
-      return notifyToast('验证码不正确，请重新核对', 'warning')
-    }
-    verifiedByCode = true
-  }
   if (form.name !== account.name && form.avatarText === account.name[0]) form.avatarText = form.name.trim()[0]
-  const result = updateUnifiedAccountProfile(account.id, form, props.manage, verifiedByCode)
+  const result = updateUnifiedAccountProfile(account.id, form, props.manage, false)
   notifyToast(result.message, result.ok ? 'success' : 'warning')
   if (result.ok) emit('close')
 }
@@ -117,28 +85,33 @@ useModalEsc([() => { emit('close'); return true }])
           <label>中文姓名<input v-model.trim="form.name" required class="crm-input" /></label>
           <label>英文姓名<input v-model.trim="form.englishName" required class="crm-input" /></label>
           <label>
-            <span>登录邮箱 <em v-if="!manage && !detail" class="hint-tag">更换需验证码</em></span>
-            <input v-model.trim="form.email" required type="email" class="crm-input" />
+            <span>
+              登录邮箱
+              <button
+                v-if="!manage && !detail"
+                type="button"
+                class="change-link-btn"
+                @click="emit('request-change-email')"
+              >
+                更换
+              </button>
+            </span>
+            <input v-model.trim="form.email" :disabled="!manage" required type="email" class="crm-input" />
           </label>
           <label>
-            <span>手机号 <em v-if="!manage && !detail" class="hint-tag">更换需验证码</em></span>
-            <input v-model.trim="form.phone" required type="tel" class="crm-input" />
+            <span>
+              手机号
+              <button
+                v-if="!manage && !detail"
+                type="button"
+                class="change-link-btn"
+                @click="emit('request-change-phone')"
+              >
+                更换
+              </button>
+            </span>
+            <input v-model.trim="form.phone" :disabled="!manage" required type="tel" class="crm-input" />
           </label>
-
-          <!-- 个人设置中修改了邮箱或手机号时，必须先完成安全手机验证码核验 -->
-          <div v-if="needContactVerify" class="verify-box">
-            <div class="verify-head">
-              <strong>身份安全核验</strong>
-              <span>更换邮箱/手机号须验证安全手机 {{ maskPhoneDisplay(profile.securityPhone) }}</span>
-            </div>
-            <div class="verify-row">
-              <input v-model="verifyInput" class="crm-input tabular-nums" maxlength="6" placeholder="输入 6 位短信验证码" />
-              <button type="button" class="crm-btn crm-btn-soft" @click="sendContactVerifyCode">获取验证码</button>
-            </div>
-            <p v-if="verifyTicket" class="verify-sim tabular-nums">
-              测试环境安全手机验证码：<strong>{{ verifyTicket.code }}</strong>（5 分钟内有效）
-            </p>
-          </div>
 
           <label>
             <span>所属部门 <em v-if="!manage && !detail" class="lock-tag">仅管理员可改</em></span>
@@ -180,13 +153,11 @@ fieldset { border: 0; padding: 0; margin: 0; display: grid; grid-template-column
 label { display: grid; gap: 5px; font-size: 13px; color: #57534E }
 label span { display: flex; align-items: center; justify-content: space-between; gap: 6px }
 label.span-2 { grid-column: 1 / -1 }
-.hint-tag { font-style: normal; font-size: 11px; color: #D95C12; background: #FFF5EC; padding: 1px 6px; border-radius: 4px }
+.change-link-btn {
+  border: 0; background: none; padding: 0 2px; font-size: 12px; font-weight: 600;
+  color: #D95C12; cursor: pointer;
+}
+.change-link-btn:hover { color: #B94A0C; text-decoration: underline }
 .lock-tag { font-style: normal; font-size: 11px; color: #78716C; background: #F5F2EC; padding: 1px 6px; border-radius: 4px }
-.verify-box { grid-column: 1 / -1; padding: 12px 14px; border-radius: 9px; background: #FAF9F6; border: 1px solid #E5E0D8; display: grid; gap: 8px }
-.verify-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: #57534E }
-.verify-head strong { color: #1C1917 }
-.verify-row { display: flex; gap: 8px }
-.verify-row .crm-input { flex: 1 }
-.verify-sim { font-size: 12px; color: #0F766E; background: #EDF7F4; padding: 5px 9px; border-radius: 6px; margin: 0 }
 input:disabled, select:disabled { background: #F5F2EC; color: #78716C; cursor: not-allowed }
 </style>

@@ -513,14 +513,20 @@ export function buildDefaultPersonalProfile(
     notificationPrefs: {
       desktopEnabled: true,
       newEmailNotice: true,
+      customerEffectiveReply: true,
+      publicPoolInboundReply: true,
       newMessageNotice: true,
-      importExportResultNotice: true,
+      mailboxAnomalyNotice: true,
       taskDueRemind: true,
       taskAdvanceMinutes: 30,
-      customerEffectiveReply: true,
-      membershipExpire30d: true,
-      platformAuditStatusChange: true,
+      newLeadAssignedNotice: true,
       recycleWarningNotice: true,
+      overdueTaskEscalateNotice: true,
+      platformAuditStatusChange: true,
+      membershipExpire30d: true,
+      orderPaymentSyncNotice: true,
+      importExportResultNotice: true,
+      abnormalLoginNotice: true,
     },
     passwordPlain: initialPassword,
     passwordUpdatedAt: '2026-12-01 09:00',
@@ -1253,6 +1259,41 @@ function createInitialAdminState() {
       requireActiveSalesRole: true,
       manualReturnReasonRequired: true,
     },
+    manualPoolReasonRequired: true,
+    manualPoolReasons: [
+      {
+        id: 'mpr-1',
+        label: '长期未回复 / 联系无进展',
+        desc: '多次邮件或电话跟进均未收到客户实质回复，释放回公海由他人继续跟进',
+        enabled: true,
+        createdBy: '刘刚',
+        createdAt: '2026-12-20 10:00',
+      },
+      {
+        id: 'mpr-2',
+        label: '客户暂无采购或合作意向',
+        desc: '客户明确反馈近期无再生资源采购/供应计划，暂退回公海沉淀',
+        enabled: true,
+        createdBy: '刘刚',
+        createdAt: '2026-12-20 10:00',
+      },
+      {
+        id: 'mpr-3',
+        label: '业务区域或主营品类不匹配',
+        desc: '超出当前负责人的国家区域或废金属/塑料品类范围，移入公海重新匹配',
+        enabled: true,
+        createdBy: '刘刚',
+        createdAt: '2026-12-21 14:30',
+      },
+      {
+        id: 'mpr-4',
+        label: '联系方式失联待二次清洗',
+        desc: '邮箱退信或电话空号，移回公海待数据清洗或展会再次核实',
+        enabled: true,
+        createdBy: '刘刚',
+        createdAt: '2026-12-22 09:15',
+      },
+    ],
     updatedAt: '2026-12-24 09:30',
     updatedBy: '刘刚',
   }
@@ -2109,6 +2150,13 @@ function loadPersistedAdminState() {
             ? parsed.recycleRules.poolClaimLimit
             : {}),
         },
+        manualPoolReasonRequired:
+          typeof parsed.recycleRules?.manualPoolReasonRequired === 'boolean'
+            ? parsed.recycleRules.manualPoolReasonRequired
+            : defaults.recycleRules.manualPoolReasonRequired,
+        manualPoolReasons: Array.isArray(parsed.recycleRules?.manualPoolReasons) && parsed.recycleRules.manualPoolReasons.length
+          ? parsed.recycleRules.manualPoolReasons
+          : defaults.recycleRules.manualPoolReasons,
       },
       blacklistPolicy: {
         ...defaults.blacklistPolicy,

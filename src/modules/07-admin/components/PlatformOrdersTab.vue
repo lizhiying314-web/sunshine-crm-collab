@@ -32,6 +32,7 @@ import type {
 } from '../adminTypes'
 import { canAccountPerform, useAdminState } from '../useAdminState'
 import { useModalEsc } from '../useModalEsc'
+import OrderDateRangePicker from './OrderDateRangePicker.vue'
 
 
 const store = useCrmStore()
@@ -66,41 +67,10 @@ watch(viewingOrder, (ord) => {
 const startDate = ref('')
 const endDate = ref('')
 const dateField = ref<'createdAt' | 'paidAt'>('createdAt')
-type TimeQuickPreset = 'all' | '7d' | '1m' | '3m' | '6m' | '1y' | 'custom'
-const timePreset = ref<TimeQuickPreset>('all')
-
-function formatIsoDate(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
-function applyTimePreset(preset: TimeQuickPreset) {
-  timePreset.value = preset
-  if (preset === 'all') {
-    startDate.value = ''
-    endDate.value = ''
-    return
-  }
-  if (preset === 'custom') return
-  const now = new Date()
-  const seedRef = new Date(2026, 11, 25)
-  const base = now.getTime() > seedRef.getTime() ? now : seedRef
-  const start = new Date(base.getTime())
-  if (preset === '7d') start.setDate(start.getDate() - 6)
-  else if (preset === '1m') start.setMonth(start.getMonth() - 1)
-  else if (preset === '3m') start.setMonth(start.getMonth() - 3)
-  else if (preset === '6m') start.setMonth(start.getMonth() - 6)
-  else if (preset === '1y') start.setFullYear(start.getFullYear() - 1)
-  startDate.value = formatIsoDate(start)
-  endDate.value = formatIsoDate(base)
-}
 
 function clearFilters() {
   startDate.value = endDate.value = keyword.value = ''
   dateField.value = 'createdAt'
-  timePreset.value = 'all'
   tierFilter.value = statusFilter.value = methodFilter.value = 'all'
 }
 
@@ -343,20 +313,28 @@ function saveOrderRemark(ord: PlatformOrderItem) {
   notifyToast('订单备注已保存并记入流转轨迹！')
 }
 
-// ==================== 手工补录线下平台订单弹窗 ====================
+// ==================== 创建订单弹窗（完整对齐订单详情页全部字段，支持关联选择客户） ====================
 const showCreateModal = ref(false)
 const createForm = reactive({
   companyId: '',
+  buyerContactName: '',
+  buyerContactEmail: '',
   operatorName: '黄家宝',
   orderType: '新签开通' as PlatformOrderItem['orderType'],
   membershipTier: 'Gold' as OrderMembershipTier,
   yearCount: 1,
+  periodStart: '2026-12-25',
+  periodEnd: '2027-12-24',
   paymentMethod: '国际电汇 (T/T Wire)' as OrderPaymentMethod,
   paymentStatus: 'pending_verify' as OrderPaymentStatus,
   currency: 'USD' as 'USD' | 'CNY',
+  listAmount: 6800,
+  discountAmount: 0,
   paidAmount: 6800,
   piNumber: '',
   transactionRef: '',
+  invoiceStatus: '待开票' as PlatformOrderItem['invoiceStatus'],
+  deliverablesSummary: '',
   remark: '',
 })
 
@@ -371,46 +349,67 @@ const tierDefaultPrices: Record<OrderMembershipTier, number> = {
   Diamond: 12000,
 }
 
+function syncPeriodEndFromStart() {
+  const m = createForm.periodStart.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return
+  const endY = Number(m[1]) + Number(createForm.yearCount || 1)
+  const d = new Date(endY, Number(m[2]) - 1, Number(m[3]) - 1)
+  createForm.periodEnd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 function recalcSuggestedAmount() {
   const unit = tierDefaultPrices[createForm.membershipTier] || 6800
   const baseUsd = unit * createForm.yearCount
-  createForm.paidAmount = createForm.currency === 'CNY' ? baseUsd * 7.2 : baseUsd
+  const listAmt = createForm.currency === 'CNY' ? Math.round(baseUsd * 7.2) : baseUsd
+  createForm.listAmount = listAmt
+  createForm.paidAmount = Math.max(0, listAmt - (Number(createForm.discountAmount) || 0))
+  createForm.deliverablesSummary = `${createForm.membershipTier} 会员 ${createForm.yearCount} 年期标准平台权益套餐`
+  syncPeriodEndFromStart()
+}
+
+function syncPaidFromDiscount() {
+  createForm.paidAmount = Math.max(0, (Number(createForm.listAmount) || 0) - (Number(createForm.discountAmount) || 0))
 }
 
 function openCreateOrderModal() {
   if (!requireOrderAction('canCreate')) return
   const firstComp = selectableCompanies.value[0]
   createForm.companyId = firstComp?.id || ''
-  createForm.operatorName = firstComp?.ownerName || '黄家宝'
   createForm.orderType = '新签开通'
   createForm.membershipTier = 'Gold'
   createForm.yearCount = 1
+  createForm.periodStart = '2026-12-25'
   createForm.paymentMethod = '国际电汇 (T/T Wire)'
   createForm.paymentStatus = 'pending_verify'
   createForm.currency = 'USD'
-  createForm.paidAmount = 6800
+  createForm.discountAmount = 0
+  createForm.invoiceStatus = '待开票'
   createForm.piNumber = `PI-SUN-2026-${Math.floor(1300 + Math.random() * 600)}`
   createForm.transactionRef = ''
   createForm.remark = ''
+  onCreateCompanyChange()
+  recalcSuggestedAmount()
   showCreateModal.value = true
 }
 
 function onCreateCompanyChange() {
   const comp = store.state.companies.find((c) => c.id === createForm.companyId)
-  if (comp?.ownerName) {
-    createForm.operatorName = comp.ownerName
-  }
+  if (!comp) return
+  if (comp.ownerName) createForm.operatorName = comp.ownerName
+  const primaryCt = comp.contacts.find((ct) => ct.isPrimary) || comp.contacts[0]
+  createForm.buyerContactName = primaryCt?.name || 'Procurement Desk'
+  createForm.buyerContactEmail = primaryCt?.email || 'billing@buyer.example.com'
 }
 
 function handleCreateOrderSubmit() {
   if (!requireOrderAction('canCreate')) return
   const comp = store.state.companies.find((c) => c.id === createForm.companyId)
   if (!comp) {
-    notifyToast('请选择订单归属的目标公司客户', 'warning')
+    notifyToast('请选择订单关联的公司客户', 'warning')
     return
   }
   if (!(createForm.paidAmount > 0)) {
-    notifyToast('请输入大于 0 的订单实付金额', 'warning')
+    notifyToast('请输入大于 0 的实付订单金额', 'warning')
     return
   }
 
@@ -418,8 +417,6 @@ function handleCreateOrderSubmit() {
   const seq = String(Math.floor(8920 + Math.random() * 900))
   const orderNo = `ORD-20261225-${seq}`
   const operatorAcc = adminState.accounts.find((a) => a.name === createForm.operatorName)
-  const startYear = 2026
-  const endYear = startYear + createForm.yearCount
   const primaryCt = comp.contacts.find((ct) => ct.isPrimary) || comp.contacts[0]
 
   const newOrd: PlatformOrderItem = {
@@ -429,38 +426,37 @@ function handleCreateOrderSubmit() {
     companyCode: comp.companyCode,
     companyName: comp.name,
     country: `${comp.country} · ${comp.city}`,
-    buyerContactName: primaryCt?.name || 'Procurement Desk',
-    buyerContactEmail: primaryCt?.email || 'billing@buyer.example.com',
+    buyerContactName: createForm.buyerContactName.trim() || primaryCt?.name || 'Procurement Desk',
+    buyerContactEmail: createForm.buyerContactEmail.trim() || primaryCt?.email || 'billing@buyer.example.com',
     operatorName: createForm.operatorName,
     operatorDept: operatorAcc?.department || comp.department || '国际业务一部',
     orderType: createForm.orderType,
     membershipTier: createForm.membershipTier,
     durationYears: `${createForm.yearCount} 年`,
     yearCount: createForm.yearCount,
-    periodStart: '2026-12-25',
-    periodEnd: `${endYear}-12-24`,
+    periodStart: createForm.periodStart || '2026-12-25',
+    periodEnd: createForm.periodEnd || '2027-12-24',
     paymentMethod: createForm.paymentMethod,
     paymentStatus: createForm.paymentStatus,
     currency: createForm.currency,
-    listAmount: createForm.paidAmount,
-    discountAmount: 0,
-    paidAmount: createForm.paidAmount,
+    listAmount: Number(createForm.listAmount) || createForm.paidAmount,
+    discountAmount: Number(createForm.discountAmount) || 0,
+    paidAmount: Number(createForm.paidAmount),
     piNumber: createForm.piNumber.trim() || `PI-SUN-2026-${seq}`,
-    transactionRef: createForm.transactionRef.trim() || '线下补录待补充流水号',
-    invoiceStatus:
-      createForm.paymentStatus === 'paid' ? '已开具 Commercial Invoice' : '待开票',
+    transactionRef: createForm.transactionRef.trim() || '待补充支付流水号',
+    invoiceStatus: createForm.invoiceStatus,
     crmSyncState: 'pending_sync',
     createdAt: now,
     paidAt: createForm.paymentStatus === 'paid' ? now : null,
     lastSyncedAt: now,
     platformOrderUrl: `https://admin.sunshinescrap.com/orders/${orderNo}`,
-    deliverablesSummary: `${createForm.membershipTier} 会员 ${createForm.yearCount} 年期标准平台权益套餐`,
-    remark: createForm.remark.trim() || '管理员手工补录平台线下订单',
+    deliverablesSummary: createForm.deliverablesSummary.trim() || `${createForm.membershipTier} 会员 ${createForm.yearCount} 年期标准平台权益套餐`,
+    remark: createForm.remark.trim() || '管理员在 CRM 创建的会员订单',
     syncLogs: [
       {
         time: now,
         actor: store.currentUser.value.name,
-        action: `手工登记平台订单 ${orderNo}（${comp.name} · ${createForm.membershipTier} ${createForm.yearCount}年）`,
+        action: `创建会员订单 ${orderNo}（${comp.name} · ${createForm.membershipTier} ${createForm.yearCount}年）`,
       },
     ],
   }
@@ -468,9 +464,10 @@ function handleCreateOrderSubmit() {
   adminState.platformOrders.unshift(newOrd)
   appendAuditLog({
     actionCategory: '平台审核与同步',
+    actionType: '订单与会员核销',
     riskLevel: 'sensitive',
     targetLabel: `${orderNo} (${comp.name})`,
-    summary: `补录平台会员订单 ${orderNo}：${createForm.membershipTier} ${createForm.yearCount}年，金额 ${formatAmount(newOrd.currency, newOrd.paidAmount)}，操作人：${newOrd.operatorName}`,
+    summary: `创建会员订单 ${orderNo}：${createForm.membershipTier} ${createForm.yearCount}年，金额 ${formatAmount(newOrd.currency, newOrd.paidAmount)}，操作人：${newOrd.operatorName}`,
   })
   showCreateModal.value = false
   selectedOrderId.value = newOrd.id
@@ -873,12 +870,12 @@ useModalEsc([
             </button>
             <button type="button" class="crm-btn crm-btn-primary" @click="openCreateOrderModal">
               <Plus :size="14" />
-              补录线下订单
+              创建订单
             </button>
           </div>
         </div>
 
-        <!-- 所有筛选项合并至单行：搜索 + 等级 + 状态 + 支付方式 + 订单时间/快速筛选(含自定义) + 重置 -->
+        <!-- 所有筛选项合并至单行：搜索 + 等级 + 状态 + 支付方式 + 时间维度 + 双月日期范围选择器 + 重置 -->
         <div class="order-single-filter-row">
           <div class="search-box order-search-box">
             <Search :size="14" class="search-icon" />
@@ -920,38 +917,11 @@ useModalEsc([
             <option value="paidAt">支付时间</option>
           </select>
 
-          <select
-            class="crm-select compact-ctl"
-            :value="timePreset"
-            aria-label="时间快速筛选"
-            @change="applyTimePreset(($event.target as HTMLSelectElement).value as TimeQuickPreset)"
-          >
-            <option value="all">全部时间</option>
-            <option value="7d">最近七天</option>
-            <option value="1m">最近一个月</option>
-            <option value="3m">最近三个月</option>
-            <option value="6m">最近半年</option>
-            <option value="1y">最近一年</option>
-            <option value="custom">自定义时间段</option>
-          </select>
-
-          <template v-if="timePreset === 'custom'">
-            <input
-              type="date"
-              aria-label="开始日期"
-              class="crm-input compact-ctl compact-date"
-              v-model="startDate"
-              :max="endDate"
-            />
-            <span class="date-sep">~</span>
-            <input
-              type="date"
-              aria-label="结束日期"
-              class="crm-input compact-ctl compact-date"
-              v-model="endDate"
-              :min="startDate"
-            />
-          </template>
+          <OrderDateRangePicker
+            v-model:start="startDate"
+            v-model:end="endDate"
+            :label="dateField === 'createdAt' ? '订单日期' : '支付日期'"
+          />
 
           <button type="button" class="crm-btn crm-btn-outline compact-btn" @click="clearFilters">重置</button>
         </div>
@@ -1058,9 +1028,9 @@ useModalEsc([
       </section>
     </template>
 
-    <!-- 弹窗：手工补录线下平台订单 -->
+    <!-- 弹窗：创建订单（完整对齐订单详情页字段，支持关联选择客户） -->
     <div v-if="showCreateModal" class="modal-backdrop" @click.self="showCreateModal = false">
-      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="补录线下平台订单">
+      <div class="crm-card modal-card create-order-modal" role="dialog" aria-modal="true" aria-label="创建会员订单">
         <button
           type="button"
           class="crm-btn crm-btn-outline crm-btn-sm close-modal"
@@ -1070,13 +1040,13 @@ useModalEsc([
           <X :size="14" />
         </button>
         <div class="modal-head">
-          <h3>补录平台线下电汇 / 展会签约订单</h3>
-          <p>关联 06 公司客户档案后，可在订单详情页一键核销水单并同步写入客户会员周期。</p>
+          <h3>创建会员订单</h3>
+          <p>选择关联的 06 公司客户后将自动带出联系人与账单邮箱，请按订单详情字段完整填写。</p>
         </div>
 
-        <div class="modal-body form-grid-2">
+        <div class="modal-body form-grid-2" style="max-height: 66vh; overflow-y: auto; padding-right: 4px">
           <label class="field-item full-span">
-            <span>签约公司客户 *</span>
+            <span>关联公司客户 *</span>
             <select
               v-model="createForm.companyId"
               class="crm-select"
@@ -1089,7 +1059,17 @@ useModalEsc([
           </label>
 
           <label class="field-item">
-            <span>操作人 *</span>
+            <span>签约联系人</span>
+            <input v-model="createForm.buyerContactName" class="crm-input" placeholder="自动关联主联系人，可修改" />
+          </label>
+
+          <label class="field-item">
+            <span>账单接收邮箱</span>
+            <input v-model="createForm.buyerContactEmail" type="email" class="crm-input" placeholder="billing@company.com" />
+          </label>
+
+          <label class="field-item">
+            <span>CRM 操作人 *</span>
             <select v-model="createForm.operatorName" class="crm-select">
               <option
                 v-for="a in adminState.accounts.filter((x) => x.role !== 'auditor')"
@@ -1102,7 +1082,7 @@ useModalEsc([
           </label>
 
           <label class="field-item">
-            <span>订单业务类型</span>
+            <span>订单业务类型 *</span>
             <select v-model="createForm.orderType" class="crm-select">
               <option value="新签开通">新签开通</option>
               <option value="到期续费">到期续费</option>
@@ -1112,7 +1092,7 @@ useModalEsc([
           </label>
 
           <label class="field-item">
-            <span>会员等级 *</span>
+            <span>开通会员等级 *</span>
             <select
               v-model="createForm.membershipTier"
               class="crm-select"
@@ -1135,7 +1115,18 @@ useModalEsc([
               <option :value="1">1 年</option>
               <option :value="2">2 年</option>
               <option :value="3">3 年</option>
+              <option :value="5">5 年</option>
             </select>
+          </label>
+
+          <label class="field-item">
+            <span>会员生效开始日期 *</span>
+            <input v-model="createForm.periodStart" type="date" class="crm-input tabular-nums" @change="syncPeriodEndFromStart" />
+          </label>
+
+          <label class="field-item">
+            <span>会员生效结束日期 *</span>
+            <input v-model="createForm.periodEnd" type="date" class="crm-input tabular-nums" />
           </label>
 
           <label class="field-item">
@@ -1171,13 +1162,18 @@ useModalEsc([
           </label>
 
           <label class="field-item">
+            <span>标准价</span>
+            <input v-model.number="createForm.listAmount" type="number" min="0" class="crm-input tabular-nums" @input="syncPaidFromDiscount" />
+          </label>
+
+          <label class="field-item">
+            <span>优惠减免金额</span>
+            <input v-model.number="createForm.discountAmount" type="number" min="0" class="crm-input tabular-nums" @input="syncPaidFromDiscount" />
+          </label>
+
+          <label class="field-item">
             <span>实付订单金额 *</span>
-            <input
-              v-model.number="createForm.paidAmount"
-              type="number"
-              min="1"
-              class="crm-input tabular-nums"
-            />
+            <input v-model.number="createForm.paidAmount" type="number" min="1" class="crm-input tabular-nums" />
           </label>
 
           <label class="field-item">
@@ -1186,16 +1182,30 @@ useModalEsc([
           </label>
 
           <label class="field-item">
-            <span>银行水单 / 交易流水号</span>
+            <span>商业发票状态 (Invoice)</span>
+            <select v-model="createForm.invoiceStatus" class="crm-select">
+              <option value="待开票">待开票</option>
+              <option value="已开具 Commercial Invoice">已开具 Commercial Invoice</option>
+              <option value="已作废">已作废</option>
+            </select>
+          </label>
+
+          <label class="field-item full-span">
+            <span>银行水单 / 支付网关流水号</span>
             <input
               v-model="createForm.transactionRef"
               class="crm-input tabular-nums"
-              placeholder="如：SWIFT-CHASUS33-..."
+              placeholder="如：SWIFT-CHASUS33-... 或 Stripe 流水号"
             />
           </label>
 
           <label class="field-item full-span">
-            <span>订单备注</span>
+            <span>包含平台交付权益</span>
+            <input v-model="createForm.deliverablesSummary" class="crm-input" placeholder="如：Gold 金牌会员 1 年期 · 完整企业店铺 + 无限供需查看" />
+          </label>
+
+          <label class="field-item full-span">
+            <span>订单核对备注</span>
             <input
               v-model="createForm.remark"
               class="crm-input"
