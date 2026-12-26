@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   AlertCircle,
   ArrowLeft,
@@ -10,10 +10,12 @@ import {
   EyeOff,
   KeyRound,
   LogOut,
+  Mail,
   Maximize2,
   Minimize2,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
 } from 'lucide-vue-next'
 import { notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
 import loginBgUrl from '../assets/login-hero-photo.jpg'
@@ -26,6 +28,8 @@ import {
   crmAuthSession,
   getAccountAvatarDisplay,
   logoutCrmSession,
+  requestForgotPasswordCode,
+  resetPasswordByForgotCode,
   useAdminState,
   verifyTwoFactorChallenge,
 } from '../useAdminState'
@@ -45,7 +49,7 @@ const { adminState } = useAdminState()
 
 const logoUrl = `${import.meta.env.BASE_URL}sunshine-logo.png`
 
-type LoginStep = 'credentials' | '2fa' | 'force_pwd'
+type LoginStep = 'credentials' | '2fa' | 'force_pwd' | 'forgot_pwd'
 const loginStep = ref<LoginStep>('credentials')
 
 const identifier = ref('')
@@ -55,11 +59,52 @@ const verifyCode = ref('S8K4')
 const showPassword = ref(false)
 const simulateAbnormal = ref(false)
 const rememberMe = ref(true)
-const showForgotTip = ref(false)
 const showDemoQuick = ref(false)
 const errorMsg = ref('')
 const successMsg = ref('')
 const previewFullscreen = ref(false)
+
+// 忘记密码（找回密码）状态
+const forgotIdentifier = ref('')
+const forgotChannel = ref<'sms' | 'email'>('sms')
+const forgotCodeInput = ref('')
+const forgotNewPwd = ref('')
+const forgotConfirmPwd = ref('')
+const showForgotNewPwd = ref(false)
+const forgotResendSeconds = ref(0)
+let forgotCountdownTimer: ReturnType<typeof setInterval> | null = null
+const pendingForgotTicket = ref<{
+  resetId: string
+  accountName: string
+  accountEmail: string
+  channel: 'sms' | 'email'
+  targetLabel: string
+  demoCodeHint: string
+} | null>(null)
+
+function clearForgotCountdown() {
+  if (forgotCountdownTimer) {
+    clearInterval(forgotCountdownTimer)
+    forgotCountdownTimer = null
+  }
+  forgotResendSeconds.value = 0
+}
+
+function startForgotCountdown() {
+  clearForgotCountdown()
+  forgotResendSeconds.value = 60
+  forgotCountdownTimer = setInterval(() => {
+    if (forgotResendSeconds.value <= 1) {
+      clearForgotCountdown()
+    } else {
+      forgotResendSeconds.value -= 1
+    }
+  }, 1000)
+}
+
+onUnmounted(() => {
+  clearForgotCountdown()
+})
 
 const notices = [
   {
@@ -150,12 +195,89 @@ function backToCredentialsStep() {
   loginStep.value = 'credentials'
   pending2fa.value = null
   pendingReset.value = null
+  pendingForgotTicket.value = null
+  clearForgotCountdown()
   twoFactorInput.value = ''
   forceNewPwd.value = ''
   forceConfirmPwd.value = ''
+  forgotCodeInput.value = ''
+  forgotNewPwd.value = ''
+  forgotConfirmPwd.value = ''
   errorMsg.value = ''
   generateVerifyCode()
   verifyInput.value = ''
+}
+
+function openForgotPasswordStep() {
+  errorMsg.value = ''
+  successMsg.value = ''
+  forgotIdentifier.value = identifier.value.trim()
+  forgotChannel.value = 'sms'
+  forgotCodeInput.value = ''
+  forgotNewPwd.value = ''
+  forgotConfirmPwd.value = ''
+  showForgotNewPwd.value = false
+  pendingForgotTicket.value = null
+  clearForgotCountdown()
+  loginStep.value = 'forgot_pwd'
+}
+
+function handleSendForgotCode() {
+  errorMsg.value = ''
+  successMsg.value = ''
+  if (forgotResendSeconds.value > 0) return
+  const res = requestForgotPasswordCode({
+    identifier: forgotIdentifier.value,
+    channel: forgotChannel.value,
+  })
+  if (!res.ok) {
+    errorMsg.value = res.message
+    return
+  }
+  pendingForgotTicket.value = {
+    resetId: res.resetId,
+    accountName: res.accountName,
+    accountEmail: res.accountEmail,
+    channel: res.channel,
+    targetLabel: res.targetLabel,
+    demoCodeHint: res.demoCodeHint,
+  }
+  forgotCodeInput.value = ''
+  successMsg.value = res.message
+  startForgotCountdown()
+}
+
+function handleForgotPasswordSubmit() {
+  errorMsg.value = ''
+  successMsg.value = ''
+  if (!pendingForgotTicket.value) {
+    errorMsg.value = '请先输入账号并点击「获取验证码」验证身份。'
+    return
+  }
+  if (!/^\d{6}$/.test(forgotCodeInput.value.trim())) {
+    errorMsg.value = '请输入 6 位数字验证码。'
+    return
+  }
+  const res = resetPasswordByForgotCode({
+    resetId: pendingForgotTicket.value.resetId,
+    code: forgotCodeInput.value,
+    newPassword: forgotNewPwd.value,
+    confirmPassword: forgotConfirmPwd.value,
+  })
+  if (!res.ok) {
+    errorMsg.value = res.message
+    if (res.message.includes('已过期') || res.message.includes('已失效')) {
+      pendingForgotTicket.value = null
+      clearForgotCountdown()
+    }
+    return
+  }
+  const emailToFill = res.accountEmail || forgotIdentifier.value.trim()
+  backToCredentialsStep()
+  identifier.value = emailToFill
+  password.value = ''
+  successMsg.value = res.message
+  notifyToast(res.message, 'success')
 }
 
 function fillDemoAccount(acc: AdminAccountItem) {
@@ -370,6 +492,13 @@ useModalEsc([
               </h1>
               <p>{{ pendingReset.accountName }} · 为保障账号安全，请设置新的个人专属密码后进入系统</p>
             </template>
+            <template v-else-if="loginStep === 'forgot_pwd'">
+              <h1>
+                <KeyRound :size="20" class="step-inline-icon" />
+                找回密码
+              </h1>
+              <p>通过安全手机或绑定企业邮箱核验身份后重置登录密码</p>
+            </template>
           </header>
 
           <!-- 状态反馈 -->
@@ -406,7 +535,7 @@ useModalEsc([
                 <button
                   type="button"
                   class="text-link-btn"
-                  @click="showForgotTip = !showForgotTip"
+                  @click="openForgotPasswordStep"
                 >
                   忘记密码？
                 </button>
@@ -430,10 +559,6 @@ useModalEsc([
                 </button>
               </div>
             </label>
-
-            <div v-if="showForgotTip" class="forgot-inline">
-              请联系系统管理员（刘刚）在「平台管理 → 账号管理」中重置临时密码，重置后首次登录须修改密码。
-            </div>
 
             <div class="form-item">
               <label for="login-captcha">验证码</label>
@@ -540,6 +665,128 @@ useModalEsc([
             <button type="button" class="back-step-btn" @click="backToCredentialsStep">
               <ArrowLeft :size="14" />
               返回重新登录
+            </button>
+          </form>
+
+          <!-- ==================== 步骤 4：忘记密码（手机/邮箱验证重置） ==================== -->
+          <form
+            v-else-if="loginStep === 'forgot_pwd'"
+            class="login-form"
+            @submit.prevent="handleForgotPasswordSubmit"
+          >
+            <label class="form-item">
+              <span>员工账号（企业邮箱或工号）</span>
+              <input
+                v-model="forgotIdentifier"
+                type="text"
+                autocomplete="username"
+                class="login-input"
+                placeholder="请输入企业邮箱或员工工号（如 SUN-001）"
+              />
+            </label>
+
+            <div class="form-item">
+              <span>身份验证方式</span>
+              <div class="forgot-channel-tabs">
+                <button
+                  type="button"
+                  class="forgot-channel-btn"
+                  :class="{ active: forgotChannel === 'sms' }"
+                  @click="forgotChannel = 'sms'"
+                >
+                  <Smartphone :size="14" />
+                  安全手机短信
+                </button>
+                <button
+                  type="button"
+                  class="forgot-channel-btn"
+                  :class="{ active: forgotChannel === 'email' }"
+                  @click="forgotChannel = 'email'"
+                >
+                  <Mail :size="14" />
+                  企业邮箱验证码
+                </button>
+              </div>
+            </div>
+
+            <div class="form-item">
+              <label for="forgot-otp-input">6 位安全验证码</label>
+              <div class="captcha-row">
+                <input
+                  id="forgot-otp-input"
+                  v-model="forgotCodeInput"
+                  type="text"
+                  maxlength="6"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
+                  class="login-input captcha-input tabular-nums"
+                  placeholder="请输入 6 位验证码"
+                />
+                <button
+                  type="button"
+                  class="forgot-send-btn tabular-nums"
+                  :disabled="forgotResendSeconds > 0"
+                  @click="handleSendForgotCode"
+                >
+                  {{ forgotResendSeconds > 0 ? `${forgotResendSeconds}s 后重发` : (pendingForgotTicket ? '重新获取' : '获取验证码') }}
+                </button>
+              </div>
+            </div>
+
+            <div v-if="pendingForgotTicket" class="sim-2fa-hint tabular-nums">
+              已发往 {{ pendingForgotTicket.accountName }}（{{ pendingForgotTicket.targetLabel }}），测试环境模拟码：<strong>{{ pendingForgotTicket.demoCodeHint }}</strong>
+            </div>
+
+            <template v-if="pendingForgotTicket">
+              <label class="form-item">
+                <span>设置新密码（至少 6 位，需包含字母与数字）</span>
+                <div class="pwd-box">
+                  <input
+                    v-model="forgotNewPwd"
+                    :type="showForgotNewPwd ? 'text' : 'password'"
+                    autocomplete="new-password"
+                    class="login-input has-eye"
+                    placeholder="请输入新的登录密码"
+                  />
+                  <button
+                    type="button"
+                    class="eye-btn"
+                    :aria-label="showForgotNewPwd ? '隐藏新密码' : '显示新密码'"
+                    @click="showForgotNewPwd = !showForgotNewPwd"
+                  >
+                    <EyeOff v-if="showForgotNewPwd" :size="16" />
+                    <Eye v-else :size="16" />
+                  </button>
+                </div>
+              </label>
+
+              <label class="form-item">
+                <span>确认新密码</span>
+                <input
+                  v-model="forgotConfirmPwd"
+                  :type="showForgotNewPwd ? 'text' : 'password'"
+                  autocomplete="new-password"
+                  class="login-input"
+                  placeholder="请再次输入新密码"
+                />
+              </label>
+            </template>
+
+            <button
+              type="submit"
+              class="login-primary-btn"
+              :disabled="!pendingForgotTicket"
+            >
+              确认重置密码
+            </button>
+
+            <p class="forgot-fallback-tip">
+              如安全手机与邮箱均无法接收验证码，请联系系统管理员（刘刚）在「平台管理 → 成员信息」中人工重置密码。
+            </p>
+
+            <button type="button" class="back-step-btn" @click="backToCredentialsStep">
+              <ArrowLeft :size="14" />
+              返回账号密码登录
             </button>
           </form>
 
@@ -1206,6 +1453,76 @@ useModalEsc([
 .demo-direct-btn:hover {
   background: var(--crm-brand);
   color: #ffffff;
+}
+
+.forgot-channel-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.forgot-channel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--crm-border-strong);
+  background: #ffffff;
+  color: var(--crm-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+}
+
+.forgot-channel-btn:hover {
+  border-color: var(--crm-brand);
+  color: var(--crm-brand-active);
+}
+
+.forgot-channel-btn.active {
+  border-color: var(--crm-brand);
+  background: #fff6ee;
+  color: var(--crm-brand-active);
+  font-weight: 600;
+}
+
+.forgot-send-btn {
+  flex-shrink: 0;
+  min-width: 112px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--crm-brand-border);
+  background: #fff6ee;
+  color: var(--crm-brand-active);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s, opacity 0.15s;
+}
+
+.forgot-send-btn:hover:not(:disabled) {
+  background: #ffebd8;
+}
+
+.forgot-send-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.forgot-fallback-tip {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--crm-text-muted);
+}
+
+.login-primary-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .login-footer {

@@ -2542,8 +2542,19 @@ interface PendingPasswordChangeToken {
   method: '密码登录' | '测试快捷登录'
 }
 
+interface PendingForgotPasswordTicket {
+  resetId: string
+  accountId: string
+  channel: 'sms' | 'email'
+  targetLabel: string
+  expectedCode: string
+  expiresAt: number
+  attempts: number
+}
+
 const pendingTwoFactorChallenges = new Map<string, PendingTwoFactorChallenge>()
 const pendingPasswordChangeTokens = new Map<string, PendingPasswordChangeToken>()
+const pendingForgotPasswordTickets = new Map<string, PendingForgotPasswordTicket>()
 
 export type LoginResultPayload =
   | {
@@ -3012,6 +3023,189 @@ export function completeMandatoryPasswordChange(params: {
   return finalizeLoginSession(acc, tk.rememberMe, tk.method)
 }
 
+export function requestForgotPasswordCode(params: {
+  identifier: string
+  channel: 'sms' | 'email'
+}):
+  | {
+      ok: true
+      resetId: string
+      accountName: string
+      accountEmail: string
+      channel: 'sms' | 'email'
+      targetLabel: string
+      demoCodeHint: string
+      message: string
+    }
+  | { ok: false; message: string } {
+  const idInput = params.identifier.trim()
+  if (!idInput) {
+    return { ok: false, message: '请输入需要找回密码的企业邮箱或员工工号。' }
+  }
+  const acc = adminState.accounts.find(
+    (a) =>
+      a.email.toLowerCase() === idInput.toLowerCase() ||
+      a.staffCode.toLowerCase() === idInput.toLowerCase() ||
+      a.name === idInput ||
+      a.englishName.toLowerCase() === idInput.toLowerCase()
+  )
+  if (!acc) {
+    writeSystemAuthAuditLog({
+      actorName: '匿名访客',
+      actorRole: '未认证终端',
+      riskLevel: 'sensitive',
+      actionType: '修改密码/安全手机',
+      targetLabel: idInput,
+      summary: `忘记密码拦截：尝试为不存在的账号（${idInput}）申请密码重置验证码`,
+    })
+    return { ok: false, message: '未找到匹配的员工账号，请核对企业邮箱或工号。' }
+  }
+  if (acc.status !== 'active') {
+    writeSystemAuthAuditLog({
+      actorId: acc.id,
+      actorName: acc.name,
+      actorDept: acc.department,
+      actorRole: acc.roleLabel,
+      riskLevel: 'sensitive',
+      actionType: '修改密码/安全手机',
+      targetLabel: `${acc.name} (${acc.staffCode})`,
+      summary: '忘记密码拦截：已停用冻结账号尝试自助重置密码',
+    })
+    return { ok: false, message: `账号「${acc.name}」已被停用冻结，请联系平台管理员恢复启用。` }
+  }
+
+  const prof = ensurePersonalProfile(acc.id)
+  const phoneVal = (prof.securityPhone || acc.phone || '').trim()
+  if (params.channel === 'sms' && (!phoneVal || phoneVal === '-')) {
+    return {
+      ok: false,
+      message: '该账号暂未绑定安全手机号，请切换为「企业邮箱验证码」找回密码。',
+    }
+  }
+
+  // 清理同一账号旧的未完成找回令牌
+  for (const [k, v] of pendingForgotPasswordTickets) {
+    if (v.accountId === acc.id) pendingForgotPasswordTickets.delete(k)
+  }
+
+  const expectedCode = String(Math.floor(100000 + Math.random() * 900000))
+  const resetId = `fpwd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  const targetLabel =
+    params.channel === 'sms' ? maskPhoneDisplay(phoneVal) : maskEmailAddress(acc.email)
+
+  pendingForgotPasswordTickets.set(resetId, {
+    resetId,
+    accountId: acc.id,
+    channel: params.channel,
+    targetLabel,
+    expectedCode,
+    expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
+    attempts: 0,
+  })
+
+  writeSystemAuthAuditLog({
+    actorId: acc.id,
+    actorName: acc.name,
+    actorDept: acc.department,
+    actorRole: acc.roleLabel,
+    riskLevel: 'sensitive',
+    actionType: '修改密码/安全手机',
+    targetLabel: `${acc.name} (${acc.staffCode})`,
+    summary: `发起忘记密码找回，已向${params.channel === 'sms' ? '安全手机' : '绑定企业邮箱'}（${targetLabel}）发送 6 位重置验证码`,
+  })
+
+  return {
+    ok: true,
+    resetId,
+    accountName: acc.name,
+    accountEmail: acc.email,
+    channel: params.channel,
+    targetLabel,
+    demoCodeHint: expectedCode,
+    message: `6 位密码重置验证码已发往${params.channel === 'sms' ? '安全手机' : '企业邮箱'} ${targetLabel}（5 分钟内有效）`,
+  }
+}
+
+export function resetPasswordByForgotCode(params: {
+  resetId: string
+  code: string
+  newPassword: string
+  confirmPassword: string
+}): { ok: boolean; accountEmail?: string; message: string } {
+  const tk = pendingForgotPasswordTickets.get(params.resetId)
+  if (!tk || Date.now() > tk.expiresAt) {
+    pendingForgotPasswordTickets.delete(params.resetId)
+    return { ok: false, message: '密码重置验证码已过期（有效期 5 分钟），请重新获取验证码。' }
+  }
+  const acc = adminState.accounts.find((a) => a.id === tk.accountId)
+  if (!acc || acc.status !== 'active') {
+    pendingForgotPasswordTickets.delete(params.resetId)
+    return { ok: false, message: '账号状态异常或已停用，无法完成密码重置。' }
+  }
+
+  if (params.code.trim() !== tk.expectedCode) {
+    tk.attempts += 1
+    if (tk.attempts >= 5) {
+      pendingForgotPasswordTickets.delete(params.resetId)
+      writeSystemAuthAuditLog({
+        actorId: acc.id,
+        actorName: acc.name,
+        actorDept: acc.department,
+        actorRole: acc.roleLabel,
+        riskLevel: 'critical',
+        actionType: '修改密码/安全手机',
+        targetLabel: `${acc.name} (${acc.staffCode})`,
+        summary: '忘记密码重置连续 5 次验证码错误，当前重置令牌已作废',
+      })
+      return { ok: false, message: '验证码错误次数过多，本次重置已失效，请重新获取验证码。' }
+    }
+    return { ok: false, message: `6 位验证码不正确，请核对后重试（剩余 ${5 - tk.attempts} 次机会）。` }
+  }
+
+  const nextPwd = params.newPassword.trim()
+  if (nextPwd.length < 6) {
+    return { ok: false, message: '新密码长度不能少于 6 位字符。' }
+  }
+  if (!/[A-Za-z]/.test(nextPwd) || !/\d/.test(nextPwd)) {
+    return { ok: false, message: '为保障账号安全，新密码须同时包含字母与数字。' }
+  }
+  if (nextPwd !== params.confirmPassword.trim()) {
+    return { ok: false, message: '两次输入的新密码不一致，请重新核对。' }
+  }
+
+  const prof = ensurePersonalProfile(acc.id)
+  if (nextPwd === prof.passwordPlain) {
+    return { ok: false, message: '新密码不能与原登录密码相同，请设置新的密码。' }
+  }
+
+  const now = formatNowTimestamp()
+  prof.passwordPlain = nextPwd
+  prof.passwordUpdatedAt = now
+  prof.mustChangePassword = false
+  prof.failedLoginAttempts = 0
+  prof.lockoutUntil = null
+  prof.updatedAt = now
+  pendingForgotPasswordTickets.delete(params.resetId)
+  revokeAccountAllSessions(acc.id)
+
+  writeSystemAuthAuditLog({
+    actorId: acc.id,
+    actorName: acc.name,
+    actorDept: acc.department,
+    actorRole: acc.roleLabel,
+    riskLevel: 'sensitive',
+    actionType: '修改密码/安全手机',
+    targetLabel: `${acc.name} (${acc.staffCode})`,
+    summary: `通过${tk.channel === 'sms' ? '安全手机短信' : '企业邮箱'}（${tk.targetLabel}）核验完成忘记密码重置，已解除锁定并下线历史会话`,
+  })
+
+  return {
+    ok: true,
+    accountEmail: acc.email,
+    message: `账号「${acc.name}」密码重置成功，请使用新密码登录！`,
+  }
+}
+
 /** 停用、离职或删除账号时，立即吊销该账号全部会话并踢出当前登录态 */
 export function revokeAccountAllSessions(accountId: string) {
   for (const [key, challenge] of pendingTwoFactorChallenges) {
@@ -3019,6 +3213,9 @@ export function revokeAccountAllSessions(accountId: string) {
   }
   for (const [key, token] of pendingPasswordChangeTokens) {
     if (token.accountId === accountId) pendingPasswordChangeTokens.delete(key)
+  }
+  for (const [key, ticket] of pendingForgotPasswordTickets) {
+    if (ticket.accountId === accountId) pendingForgotPasswordTickets.delete(key)
   }
   const prof = adminState.personalProfiles.find((p) => p.accountId === accountId)
   if (prof) {
