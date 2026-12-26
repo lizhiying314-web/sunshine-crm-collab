@@ -4,19 +4,18 @@ import {
   Activity,
   Bot,
   CheckCircle2,
-  ExternalLink,
   KeyRound,
   Plus,
   Save,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
-  Zap,
 } from 'lucide-vue-next'
 import type { UserRole } from '../../../shared/types'
 import { formatNowTimestamp, notifyToast, useCrmStore } from '../../../shared/crmSharedStore'
-import type { AiFunctionKey, LlmModelConfig, LlmProviderType } from '../adminTypes'
+import type { AiFunctionKey, AiScenarioTemplate, LlmModelConfig, LlmProviderType } from '../adminTypes'
 import { useAdminState } from '../useAdminState'
 import { useModalEsc } from '../useModalEsc'
 
@@ -27,8 +26,8 @@ const props = defineProps<{
 const store = useCrmStore()
 const { adminState, appendAuditLog, isCurrentUserAdmin, requireAdminAction } = useAdminState()
 
-const activeScenarioKey = ref<AiFunctionKey>('backcheck')
-const previewCompanyId = ref<string>(store.state.companies[0]?.id || 'comp-meridian')
+const editingScenarioKey = ref<AiFunctionKey | null>(null)
+const promptDraft = ref('')
 const testingModelIds = reactive(new Set<string>())
 const testTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
@@ -37,59 +36,41 @@ onUnmounted(() => {
   testTimers.clear()
 })
 
-const activeScenario = computed(
-  () =>
-    adminState.aiTemplates.find((t) => t.key === activeScenarioKey.value) ||
-    adminState.aiTemplates[0] || {
-      key: 'backcheck' as const,
-      title: '企业背调模型',
-      subtitle: '',
-      enabled: true,
-      assignedModelConfigId: '',
-      allowedRoles: ['admin', 'manager', 'sales'] as UserRole[],
-      requireHumanConfirm: false,
-      systemPrompt: '',
-      variables: [],
-      updatedAt: '',
-    }
-)
+const editingScenario = computed<AiScenarioTemplate | null>(() => {
+  if (!editingScenarioKey.value) return null
+  return adminState.aiTemplates.find((t) => t.key === editingScenarioKey.value) || null
+})
 
-const previewCompany = computed(
-  () => store.state.companies.find((c) => c.id === previewCompanyId.value) || store.state.companies[0]
-)
-
-// 主力模型停用时，自动路由至已启用的容灾备用 Fallback 模型或任一在线模型
-const assignedModelForScenario = computed(() => {
+function getEffectiveModelForScenario(tpl: AiScenarioTemplate): LlmModelConfig | undefined {
   const primary = adminState.llmModels.find(
-    (m) => m.id === activeScenario.value.assignedModelConfigId && m.enabled
+    (m) => m.id === tpl.assignedModelConfigId && m.enabled
   )
   if (primary) return primary
   const fallback = adminState.llmModels.find((m) => m.isFallback && m.enabled)
   if (fallback) return fallback
   return adminState.llmModels.find((m) => m.enabled) || adminState.llmModels[0]
-})
+}
 
-const isUsingFallbackRoute = computed(() => {
-  const configured = adminState.llmModels.find(
-    (m) => m.id === activeScenario.value.assignedModelConfigId
-  )
-  return Boolean(configured && !configured.enabled && assignedModelForScenario.value?.id !== configured.id)
-})
+function isScenarioUsingFallback(tpl: AiScenarioTemplate): boolean {
+  const configured = adminState.llmModels.find((m) => m.id === tpl.assignedModelConfigId)
+  const effective = getEffectiveModelForScenario(tpl)
+  return Boolean(configured && !configured.enabled && effective && effective.id !== configured.id)
+}
 
 const roleLabels: { role: UserRole; label: string }[] = [
-  { role: 'admin', label: '系统管理员' },
-  { role: 'manager', label: '业务组长/主管' },
-  { role: 'sales', label: '一线业务员' },
-  { role: 'auditor', label: '风控审核专员' },
+  { role: 'admin', label: '管理员' },
+  { role: 'manager', label: '组长' },
+  { role: 'sales', label: '业务员' },
+  { role: 'auditor', label: '审核员' },
 ]
 
-function toggleRoleInScenario(role: UserRole) {
+function toggleRoleForScenario(tpl: AiScenarioTemplate, role: UserRole) {
   if (!requireAdminAction('修改 AI 场景适用岗位')) return
-  const list = activeScenario.value.allowedRoles
+  const list = tpl.allowedRoles
   const idx = list.indexOf(role)
   if (idx >= 0) {
     if (list.length === 1) {
-      notifyToast('至少保留一个授权可用岗位', 'warning')
+      notifyToast('至少保留一个适用岗位', 'warning')
       return
     }
     list.splice(idx, 1)
@@ -98,9 +79,28 @@ function toggleRoleInScenario(role: UserRole) {
   }
 }
 
+function openPromptModal(tpl: AiScenarioTemplate) {
+  editingScenarioKey.value = tpl.key
+  promptDraft.value = tpl.systemPrompt
+}
+
 function insertVariableToPrompt(variable: string) {
   if (!requireAdminAction('编辑 AI 提示词模板')) return
-  activeScenario.value.systemPrompt = `${activeScenario.value.systemPrompt} ${variable}`
+  promptDraft.value = `${promptDraft.value} ${variable}`
+}
+
+function savePromptModal() {
+  if (!requireAdminAction('保存 AI 提示词模板') || !editingScenario.value) return
+  editingScenario.value.systemPrompt = promptDraft.value.trim()
+  editingScenario.value.updatedAt = formatNowTimestamp()
+  appendAuditLog({
+    moduleCode: '07 平台管理',
+    actionCategory: 'AI模型与脱敏配置',
+    targetLabel: editingScenario.value.title,
+    summary: `更新「${editingScenario.value.title}」系统提示词模板`,
+  })
+  editingScenarioKey.value = null
+  notifyToast('提示词已保存！')
 }
 
 function onToggleModelEnabled(model: LlmModelConfig, event: Event) {
@@ -324,87 +324,40 @@ function removeCustomModel(m: LlmModelConfig) {
   notifyToast(`已移除模型配置「${m.brandName}」`, 'info')
 }
 
-// 真实客户数据脱敏载荷与试运行预览（完整联动全部 9 项脱敏白名单与拦截开关）
-const sanitizedPayloadPreview = computed(() => {
-  const c = previewCompany.value
-  if (!c) return ''
-  const b = adminState.aiBoundary
-  const primaryCt = c.contacts.find((x) => x.isPrimary) || c.contacts[0]
-  const lines: string[] = []
-  if (b.allowCompanyBasic) lines.push(`企业主档: ${c.name} (${c.country} · ${c.companyType})`)
-  if (b.allowMaterialsAndSpecs)
-    lines.push(`主营品类: ${c.mainMaterials.join(', ')}${c.isriSpecs ? ` [${c.isriSpecs}]` : ''}`)
-  if (b.allowCustomsSummary) lines.push(`规模与海关摘要: ${c.aiCredit.companyScale} | ${c.aiCredit.importExportRecords}`)
-  if (b.allowPlatformOutcomes) {
-    const p = c.membershipPeriods[0]
-    lines.push(
-      `周期互动成果: 档位=${c.currentTier} · 供求=${p?.outcomes.validSupplyDemandPosts ?? 0}条 · 有效询盘回复=${p?.outcomes.effectiveReplies ?? 0}次`
-    )
-  }
-  if (b.allowBrowsingTopics) {
-    const topics = [
-      ...c.browsingInterests.priceSubscriptions,
-      ...c.browsingInterests.newsTopics,
-    ]
-    lines.push(`行情与政策阅读偏好: ${topics.length ? topics.join(' / ') : '暂无订阅记录'}`)
-  }
-  if (b.allowMaskedContactRole) {
-    lines.push(
-      `对接人角色: ${primaryCt?.title || 'Purchasing Manager'} (私人手机=${b.blockRawPhoneAndWhatsapp ? '[REDACTED_PHONE]' : primaryCt?.phone || '-'} · 邮箱=${b.blockRawPersonalEmail ? '[REDACTED_EMAIL]' : primaryCt?.email || '-'})`
-    )
-  }
-  const latestDeal = c.deals[0]
-  lines.push(
-    `报价与财务单据保护: ${
-      b.blockPiPriceAndBankSlip
-        ? '[REDACTED_PI_AND_BANK_SLIP 商业底价与水单已本地剥离]'
-        : latestDeal
-          ? `商机报价 $${latestDeal.estimatedUsd} (${latestDeal.piNumber || '待出PI'})`
-          : '无在跟PI'
-    }`
-  )
-  return lines.join('\n')
-})
-
-const renderedAiOutputPreview = computed(() => {
-  const c = previewCompany.value
-  if (!c) return ''
-  if (!activeScenario.value.enabled) return '此功能已停用'
-  if (activeScenarioKey.value === 'backcheck') {
-    return `【${assignedModelForScenario.value?.brandName} 背调输出】\n• 规模核验：${c.aiCredit.companyScale}\n• 海关提单：${c.aiCredit.importExportRecords}\n• 合规记录：${c.aiCredit.newsAndCompliance}\n• 证据来源：${c.aiCredit.evidenceSources.join(' / ')}`
-  }
-  if (activeScenarioKey.value === 'credit') {
-    return `【${assignedModelForScenario.value?.brandName} 信用预评建议】\n• 建议信用等级：${c.aiCredit.suggestedGrade} 级（当前人工确认：${c.aiCredit.confirmedGrade}）\n• 独立维度拆分（严禁混同）：平台活跃度=[${c.aiCredit.platformActivityLevel}] · 付费意向=[${c.aiCredit.paymentIntentLevel}]\n• 人工复核提示：需业务员或主管在 06 模块核对提单后点击确认生效并留痕。`
-  }
-  if (activeScenarioKey.value === 'customs_compliance') return c.aiCredit.importExportRecords + ' · ' + c.aiCredit.newsAndCompliance
-  if (activeScenarioKey.value === 'email_polish') return c.aiCredit.englishReplyDraft
-  if (activeScenarioKey.value === 'dedup_normalize') return c.name.trim().toUpperCase().replace(/\\s+/g, ' ')
-  return `【${assignedModelForScenario.value?.brandName} 双语跟进建议】\n• 破冰切入点：${c.aiCredit.suggestedTopics.join('；') || '结合近期再生行情发起问候'}\n• 英文回复草稿：\n"${c.aiCredit.englishReplyDraft}"`
-})
-
 function saveAiServiceAll() {
   if (!requireAdminAction('保存 AI 服务配置与脱敏边界')) return
-  activeScenario.value.updatedAt = formatNowTimestamp()
+  const now = formatNowTimestamp()
+  adminState.aiTemplates.forEach((tpl) => {
+    tpl.updatedAt = now
+  })
   const b = adminState.aiBoundary
+  const routeSummary = adminState.aiTemplates
+    .filter((t) => t.enabled)
+    .map((t) => `${t.title}→${getEffectiveModelForScenario(t)?.brandName || '-'}`)
+    .join('；')
   appendAuditLog({
     moduleCode: '07 平台管理',
     actionCategory: 'AI模型与脱敏配置',
     riskLevel: 'sensitive',
-    targetLabel: `${activeScenario.value.title} → ${assignedModelForScenario.value?.brandName}`,
-    summary: `保存多模型网关路由、脱敏读取字段白名单与【${activeScenario.value.title}】提示词模板`,
+    targetLabel: 'AI 服务与场景模型配置',
+    summary: `保存 AI 模型路由与脱敏配置（${routeSummary || '全部场景已停用'}）`,
     afterSnapshot: `启用模型=${adminState.llmModels.filter((m) => m.enabled).map((m) => m.brandName).join(' / ')} · 电话脱敏=${b.blockRawPhoneAndWhatsapp ? '开启' : '关闭'} · 邮箱脱敏=${b.blockRawPersonalEmail ? '开启' : '关闭'} · PI水单禁传=${b.blockPiPriceAndBankSlip ? '开启' : '关闭'}`,
   })
   store.pushBusEvent(
     '07 平台管理',
     '06 公司客户 (AI背调与信用) / 03 邮件',
     store.currentUser.value.name,
-    `更新 AI 服务配置：「${activeScenario.value.title}」绑定 ${assignedModelForScenario.value?.brandName}`
+    `更新 AI 服务场景模型配置（共启用 ${adminState.aiTemplates.filter((t) => t.enabled).length} 项场景）`
   )
-  notifyToast('AI 多模型接入网关、数据脱敏边界与提示词模板已保存并同步全平台！')
+  notifyToast('AI 服务配置已保存并同步全平台！')
 }
 
 useModalEsc([
   () => {
+    if (editingScenarioKey.value) {
+      editingScenarioKey.value = null
+      return true
+    }
     if (showAddModelModal.value) {
       showAddModelModal.value = false
       return true
@@ -570,91 +523,132 @@ useModalEsc([
       </div>
     </section>
 
-    <!-- 区块 3：企业背调、S/A/B/C 信用预评、双语跟进建议 提示词模板与试运行 -->
+    <!-- 区块 3：AI 服务场景设置（精简矩阵排版：直接配置每个功能调用哪个 AI 模型） -->
     <section v-if="!props.mode || props.mode === 'prompts'" class="crm-card ai-card">
-      <div class="sec-head" style="margin-bottom: 12px">
-        <div>
-          <h3>
-            <Sparkles :size="17" />
-            AI服务场景设置
-          </h3>
-          <p>按具体业务场景分别配置启停开关、调用的大模型服务、适用岗位与系统提示词模板。</p>
-        </div>
-        <button class="crm-btn crm-btn-primary" @click="saveAiServiceAll">
+      <div class="sec-head" style="margin-bottom: 14px">
+        <h3>
+          <Sparkles :size="17" />
+          AI服务场景设置
+        </h3>
+        <button type="button" class="crm-btn crm-btn-primary" @click="saveAiServiceAll">
           <Save :size="15" />
           保存场景设置
         </button>
       </div>
-      <div class="prompt-card-top">
-        <div class="scenario-tabs">
-        <button
-          v-for="tpl in adminState.aiTemplates"
-          :key="tpl.key"
-          type="button"
-          class="sc-tab-btn"
-          :class="{ active: activeScenarioKey === tpl.key }"
-          @click="activeScenarioKey = tpl.key"
-        >
-          <Sparkles :size="14" />
-          <span>{{ tpl.title }} · {{ adminState.llmModels.find(m => m.id === tpl.assignedModelConfigId)?.brandName }}</span>
-          <span class="crm-badge" :class="tpl.enabled ? 'crm-badge-teal' : 'crm-badge-neutral'">
-            {{ tpl.enabled ? '开启' : '停用' }}
-          </span>
-        </button>
-        </div>
-      </div>
 
-      <div class="prompt-workbench">
-        <!-- 左：场景开关、指定大模型、适用岗位、Prompt 编辑 -->
-        <div class="pw-left">
-          <div class="pw-row">
-            <label class="inline-switch">
-              <input :disabled="!isCurrentUserAdmin()" v-model="activeScenario.enabled" type="checkbox" />
-              <strong>启用「{{ activeScenario.title }}」能力</strong>
-            </label>
-
-            <label v-if="activeScenario.key === 'credit'" class="inline-switch teal-lock">
-              <input v-model="activeScenario.requireHumanConfirm" type="checkbox" disabled />
-              <span>强制人工复核确认留痕（会议圈注铁律）</span>
-            </label>
-          </div>
-
-          <p class="sc-sub">{{ activeScenario.moduleLabel }} · {{ activeScenario.subtitle }}</p>
-          <p v-if="isUsingFallbackRoute" class="sc-sub">指定模型已停用，当前使用 {{ assignedModelForScenario?.brandName }}</p>
-
-          <div class="form-grid-2" style="margin-top: 12px">
-            <label class="field-item">
-              <span>指定调用的大语言模型网关</span>
-              <select :disabled="!isCurrentUserAdmin()" v-model="activeScenario.assignedModelConfigId" class="crm-select">
-                <option
-                  v-for="m in adminState.llmModels"
-                  :key="m.id"
-                  :value="m.id"
-                >
-                  {{ m.brandName }} — {{ m.modelId }}{{ !m.enabled ? ' (已停用)' : '' }}
-                </option>
-              </select>
-            </label>
-
-            <div class="field-item">
-              <span>允许调用本 AI 功能的适用岗位</span>
-              <div class="role-checks">
-                <label v-for="r in roleLabels" :key="r.role" class="role-chip">
+      <div class="crm-table-wrap">
+        <table class="crm-table scenario-config-table">
+          <thead>
+            <tr>
+              <th>所属模块</th>
+              <th>AI 功能</th>
+              <th>配置 AI 模型</th>
+              <th>适用岗位</th>
+              <th>状态</th>
+              <th>提示词</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="tpl in adminState.aiTemplates"
+              :key="tpl.key"
+              :class="{ 'row-muted': !tpl.enabled }"
+            >
+              <td>
+                <span class="mod-pill">{{ tpl.moduleLabel || '全平台' }}</span>
+              </td>
+              <td>
+                <div class="fn-name-cell">
+                  <strong>{{ tpl.title }}</strong>
+                  <span v-if="tpl.requireHumanConfirm" class="crm-badge crm-badge-teal">人工复核</span>
+                </div>
+              </td>
+              <td>
+                <div class="model-select-cell">
+                  <select
+                    v-model="tpl.assignedModelConfigId"
+                    :disabled="!isCurrentUserAdmin()"
+                    class="crm-select scenario-model-select"
+                    :aria-label="`${tpl.title} 配置的 AI 模型`"
+                  >
+                    <option
+                      v-for="m in adminState.llmModels"
+                      :key="m.id"
+                      :value="m.id"
+                    >
+                      {{ m.brandName }} · {{ m.modelId }}{{ !m.enabled ? ' (已停用)' : '' }}
+                    </option>
+                  </select>
+                  <span v-if="isScenarioUsingFallback(tpl)" class="fallback-mini-tag">
+                    已切换备用：{{ getEffectiveModelForScenario(tpl)?.brandName }}
+                  </span>
+                </div>
+              </td>
+              <td>
+                <div class="role-pills-inline">
+                  <button
+                    v-for="r in roleLabels"
+                    :key="r.role"
+                    type="button"
+                    class="role-toggle-pill"
+                    :class="{ active: tpl.allowedRoles.includes(r.role) }"
+                    :disabled="!isCurrentUserAdmin()"
+                    @click="toggleRoleForScenario(tpl, r.role)"
+                  >
+                    {{ r.label }}
+                  </button>
+                </div>
+              </td>
+              <td>
+                <label class="enable-switch">
                   <input
+                    v-model="tpl.enabled"
                     type="checkbox"
-                    :checked="activeScenario.allowedRoles.includes(r.role)"
-                    @change="toggleRoleInScenario(r.role)"
+                    :disabled="!isCurrentUserAdmin()"
                   />
-                  <span>{{ r.label }}</span>
+                  <span>{{ tpl.enabled ? '开启' : '停用' }}</span>
                 </label>
-              </div>
-            </div>
-          </div>
+              </td>
+              <td>
+                <button
+                  type="button"
+                  class="crm-btn crm-btn-outline crm-btn-sm"
+                  @click="openPromptModal(tpl)"
+                >
+                  <SlidersHorizontal :size="13" />
+                  提示词
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
-          <div class="var-bar">
-            <span>点击插入动态脱敏变量：</span>
+    <!-- 弹窗：单个 AI 功能的系统提示词编辑 -->
+    <div v-if="editingScenario" class="modal-backdrop" @click.self="editingScenarioKey = null">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="编辑 AI 提示词">
+        <button
+          type="button"
+          class="crm-btn crm-btn-outline crm-btn-sm close-modal"
+          aria-label="关闭弹窗"
+          @click="editingScenarioKey = null"
+        >
+          <X :size="14" />
+        </button>
+        <div class="modal-head">
+          <div class="prompt-modal-title-row">
+            <h3>{{ editingScenario.title }}</h3>
+            <span class="crm-badge crm-badge-brand">
+              {{ getEffectiveModelForScenario(editingScenario)?.brandName }}
+            </span>
+          </div>
+        </div>
+        <div class="modal-body">
+          <div class="var-bar" style="margin-top: 0">
+            <span>可用变量：</span>
             <button
-              v-for="v in activeScenario.variables"
+              v-for="v in editingScenario.variables"
               :key="v"
               type="button"
               class="var-chip"
@@ -663,61 +657,26 @@ useModalEsc([
               {{ v }}
             </button>
           </div>
-
           <label class="field-item">
-            <span>系统提示词模板 (System Prompt)</span>
+            <span>系统提示词 (System Prompt)</span>
             <textarea
-              :disabled="!isCurrentUserAdmin()" v-model="activeScenario.systemPrompt"
-              rows="5"
+              v-model="promptDraft"
+              :disabled="!isCurrentUserAdmin()"
+              rows="7"
               class="crm-textarea mono-area"
             />
           </label>
         </div>
-
-        <!-- 右：真实客户脱敏输入与模型试运行输出预览 -->
-        <div class="pw-right">
-          <div class="preview-head">
-            <span>
-              <Zap :size="14" />
-              真实客户沙盒试运行预览
-            </span>
-            <div class="preview-target">
-              <select v-model="previewCompanyId" class="crm-select" style="height: 32px">
-                <option
-                  v-for="c in store.state.companies.filter((x) => !x.isBlacklisted)"
-                  :key="c.id"
-                  :value="c.id"
-                >
-                  {{ c.name }} ({{ c.country }})
-                </option>
-              </select>
-              <button
-                v-if="previewCompany"
-                class="crm-btn crm-btn-outline crm-btn-sm"
-                title="滑出 360 客户档案对照"
-                @click="store.openCompanyDrawer(previewCompany.id)"
-              >
-                <ExternalLink :size="13" />
-                360档案
-              </button>
-            </div>
-          </div>
-
-          <div class="payload-box">
-            <div class="box-label">
-              1. 经脱敏边界过滤后模拟发送给 {{ assignedModelForScenario?.brandName }} 的上下文
-              <span v-if="isUsingFallbackRoute" class="crm-badge crm-badge-warning">主力停用 · 已自动路由至备用模型</span>：
-            </div>
-            <pre>{{ sanitizedPayloadPreview }}</pre>
-          </div>
-
-          <div class="output-box">
-            <div class="box-label">2. 模型响应结构化预览：</div>
-            <pre>{{ renderedAiOutputPreview }}</pre>
-          </div>
+        <div class="modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="editingScenarioKey = null">
+            取消
+          </button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="savePromptModal">
+            保存提示词
+          </button>
         </div>
       </div>
-    </section>
+    </div>
 
     <!-- 新增 / 编辑大模型接入弹窗 -->
     <div v-if="showAddModelModal" class="modal-backdrop" @click.self="showAddModelModal = false">
@@ -998,91 +957,97 @@ useModalEsc([
   cursor: pointer;
 }
 
-.prompt-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--crm-divider);
+.scenario-config-table th,
+.scenario-config-table td {
+  vertical-align: middle;
 }
 
-.scenario-tabs {
+.scenario-config-table tr.row-muted td {
+  opacity: 0.6;
+}
+
+.mod-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  background: #f5f2ec;
+  color: var(--crm-text-secondary);
+  white-space: nowrap;
+}
+
+.fn-name-cell {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.sc-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 9px 14px;
-  border-radius: 9px;
-  border: 1px solid var(--crm-border-strong);
-  background: #fff;
-  font-size: 13px;
-  font-weight: 500;
+.fn-name-cell strong {
+  font-size: 13.5px;
+  color: var(--crm-ink);
 }
 
-.sc-tab-btn.active {
+.model-select-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+}
+
+.scenario-model-select {
+  height: 34px;
+  font-size: 12.5px;
+}
+
+.fallback-mini-tag {
+  font-size: 11px;
+  color: #b45309;
+}
+
+.role-pills-inline {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.role-toggle-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #dfd9cf;
+  background: #ffffff;
+  color: var(--crm-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.role-toggle-pill:hover:not(:disabled) {
   border-color: var(--crm-brand);
-  background: var(--crm-brand-soft);
   color: var(--crm-brand-active);
 }
 
-.prompt-workbench {
-  margin-top: 16px;
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 18px;
-}
-
-.pw-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.inline-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13.5px;
-  cursor: pointer;
-}
-
-.teal-lock {
-  font-size: 12px;
-  color: var(--crm-teal);
+.role-toggle-pill.active {
+  background: var(--crm-brand-soft);
+  border-color: var(--crm-brand-border);
+  color: var(--crm-brand-active);
   font-weight: 600;
 }
 
-.sc-sub {
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--crm-text-muted);
+.role-toggle-pill:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
 }
 
-.role-checks {
+.prompt-modal-title-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.role-chip {
-  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 6px 9px;
-  border-radius: 7px;
-  border: 1px solid var(--crm-border);
-  background: var(--crm-bg-subtle);
-  font-size: 12px;
-  cursor: pointer;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .var-bar {
@@ -1103,65 +1068,13 @@ useModalEsc([
   border: 1px solid var(--crm-brand-border);
   background: var(--crm-brand-soft);
   color: var(--crm-brand-active);
+  cursor: pointer;
 }
 
 .mono-area {
   font-family: var(--crm-font-sans);
   font-size: 13px;
-}
-
-.pw-right {
-  padding: 14px 16px;
-  border-radius: 11px;
-  background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--crm-ink);
-}
-
-.preview-target {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.payload-box,
-.output-box {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #fff;
-  border: 1px solid var(--crm-border);
-}
-
-.box-label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--crm-text-secondary);
-  margin-bottom: 6px;
-}
-
-.payload-box pre,
-.output-box pre {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: var(--crm-font-sans);
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--crm-text);
+  line-height: 1.6;
 }
 
 /* Modal */

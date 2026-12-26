@@ -3,19 +3,24 @@ import { computed, reactive, ref, watch } from 'vue'
 import {
   ArrowLeft,
   Building2,
+  Check,
   CheckCircle2,
+  ChevronRight,
   Copy,
   CreditCard,
   Download,
   ExternalLink,
   FileText,
+  Lock,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
+  User,
   X,
 } from 'lucide-vue-next'
+import type { CompanyContact } from '../../../shared/types'
 import { CrmEmptyState } from '../../../shared/ui'
 import {
   formatNowTimestamp,
@@ -54,6 +59,7 @@ const methodFilter = ref<'all' | OrderPaymentMethod>('all')
 const selectedOrderId = ref<string | null>(null)
 const remarkDraft = ref('')
 const showInvoiceModal = ref(false)
+const showContactModal = ref(false)
 
 const viewingOrder = computed<PlatformOrderItem | null>(() => {
   if (!selectedOrderId.value) return null
@@ -63,6 +69,7 @@ const viewingOrder = computed<PlatformOrderItem | null>(() => {
 watch(viewingOrder, () => {
   remarkDraft.value = ''
   showInvoiceModal.value = false
+  showContactModal.value = false
 })
 
 const startDate = ref('')
@@ -151,6 +158,138 @@ function getOrderInvoiceCode(ord: PlatformOrderItem): string {
   }
   return ord.piNumber
 }
+
+function getOrderCompany(ord: PlatformOrderItem) {
+  return store.state.companies.find((c) => c.id === ord.companyId) || null
+}
+
+function getOrderContactRecord(ord: PlatformOrderItem): CompanyContact | null {
+  const comp = getOrderCompany(ord)
+  if (!comp) return null
+  return (
+    comp.contacts.find(
+      (ct) => ct.email === ord.buyerContactEmail || ct.name === ord.buyerContactName
+    ) ||
+    comp.contacts.find((ct) => ct.isPrimary) ||
+    comp.contacts[0] ||
+    null
+  )
+}
+
+function hasLevel3ViewPerm(accountId: string, code: string): boolean {
+  const profile = adminState.permissions.find((p) => p.accountId === accountId)
+  if (!profile) return false
+  if (profile.isSuperAdmin) return true
+  return profile.level3Perms.some((p) => p.code === code && p.canView)
+}
+
+function getCustomerViewPermission(ord: PlatformOrderItem): { allowed: boolean; reason?: string } {
+  const comp = getOrderCompany(ord)
+  if (!comp) return { allowed: false, reason: '该订单尚未关联 CRM 公司档案' }
+  const user = store.currentUser.value
+  const profile = adminState.permissions.find((p) => p.accountId === user.id)
+  if (profile?.isSuperAdmin || user.role === 'admin') return { allowed: true }
+
+  const hasCustomerModuleView =
+    hasLevel3ViewPerm(user.id, '06-1-1') ||
+    hasLevel3ViewPerm(user.id, '06-1-2')
+  if (!hasCustomerModuleView) {
+    return { allowed: false, reason: '当前账号暂无「06 公司客户」查看权限' }
+  }
+
+  const scope = profile?.visibilityScope || 'self_and_pool'
+  if (scope === 'all_platform' || scope === 'audit_only') return { allowed: true }
+  if (scope === 'department') {
+    if (!comp.ownerName || comp.ownerName === user.name || comp.department === user.department) {
+      return { allowed: true }
+    }
+    return { allowed: false, reason: '仅支持查看本部门及公海客户详情' }
+  }
+  if (scope === 'self_and_pool') {
+    if (!comp.ownerName || comp.ownerName === user.name) return { allowed: true }
+    return { allowed: false, reason: '该客户归属其他业务员，当前账号无查看权限' }
+  }
+  if (comp.ownerName === user.name) return { allowed: true }
+  return { allowed: false, reason: '仅支持查看本人名下客户详情' }
+}
+
+function getContactViewPermission(ord: PlatformOrderItem): {
+  allowed: boolean
+  masked: boolean
+  reason?: string
+} {
+  const custPerm = getCustomerViewPermission(ord)
+  if (!custPerm.allowed) return { allowed: false, masked: true, reason: custPerm.reason }
+  const user = store.currentUser.value
+  const profile = adminState.permissions.find((p) => p.accountId === user.id)
+  if (profile?.isSuperAdmin || user.role === 'admin') return { allowed: true, masked: false }
+
+  if (!hasLevel3ViewPerm(user.id, '06-2-1')) {
+    return { allowed: false, masked: true, reason: '当前账号暂无「联系人详情」查看权限' }
+  }
+  const comp = getOrderCompany(ord)
+  const masked = comp ? shouldMaskCompanyForUser(comp, user) : false
+  return { allowed: true, masked }
+}
+
+function openOrderCustomerDetail(ord: PlatformOrderItem) {
+  const perm = getCustomerViewPermission(ord)
+  if (!perm.allowed) {
+    notifyToast(perm.reason || '当前账号无权查看该客户详情', 'warning')
+    return
+  }
+  store.openCompanyDrawer(ord.companyId)
+}
+
+function openOrderContactDetail(ord: PlatformOrderItem) {
+  const perm = getContactViewPermission(ord)
+  if (!perm.allowed) {
+    notifyToast(perm.reason || '当前账号无权查看该联系人详情', 'warning')
+    return
+  }
+  showContactModal.value = true
+}
+
+function getMailStatusMeta(status?: CompanyContact['mailStatus']) {
+  switch (status) {
+    case 'deliverable':
+      return { label: '邮件可达', cls: 'crm-badge-success' }
+    case 'unsubscribed':
+      return { label: '已退订', cls: 'crm-badge-warning' }
+    case 'bounced':
+      return { label: '已退信', cls: 'crm-badge-danger' }
+    default:
+      return { label: '未校验', cls: 'crm-badge-neutral' }
+  }
+}
+
+const activeOrderContact = computed(() => {
+  if (!viewingOrder.value) return null
+  const ord = viewingOrder.value
+  const comp = getOrderCompany(ord)
+  const ct = getOrderContactRecord(ord)
+  const perm = getContactViewPermission(ord)
+  const mask = perm.masked
+  return {
+    name: ct?.name || ord.buyerContactName,
+    title: ct?.title || '订单提交人',
+    isPrimary: ct?.isPrimary ?? true,
+    employmentStatus: ct?.employmentStatus || 'active',
+    email: maskSensitiveText(ct?.email || ord.buyerContactEmail, mask),
+    phone: ct?.phone ? maskSensitiveText(ct.phone, mask) : '暂未登记',
+    whatsapp: ct?.whatsapp ? maskSensitiveText(ct.whatsapp, mask) : '暂未登记',
+    platformAccount: ct?.platformAccount || '未关联平台登录账号',
+    mailStatus: ct?.mailStatus,
+    tenureStart: ct?.tenureStart || '—',
+    tenureEnd: ct?.tenureEnd || '',
+    leadCode: ct?.leadCode || '',
+    alsoAtCompanies: ct?.alsoAtCompanies || [],
+    companyName: comp?.name || ord.companyName,
+    companyCode: comp?.companyCode || ord.companyCode,
+    country: ord.country,
+    masked: mask,
+  }
+})
 
 function formatAmount(currency: 'USD' | 'CNY', amount: number): string {
   const sym = currency === 'CNY' ? '¥' : '$'
@@ -599,6 +738,10 @@ function exportOrdersCsv() {
 
 useModalEsc([
   () => {
+    if (showContactModal.value) {
+      showContactModal.value = false
+      return true
+    }
     if (showInvoiceModal.value) {
       showInvoiceModal.value = false
       return true
@@ -650,11 +793,11 @@ useModalEsc([
         </div>
       </div>
 
-      <!-- 订单基础信息 -->
+      <!-- 顶部摘要卡：订单身份 + 放大状态与金额 -->
       <section class="crm-card detail-hero-card">
         <div class="dh-left">
           <div class="dh-no-line">
-            <span class="dh-order-label">平台订单号</span>
+            <span class="dh-order-label">订单编号</span>
             <strong class="dh-order-no tabular-nums">{{ viewingOrder.orderNo }}</strong>
             <button
               type="button"
@@ -665,16 +808,30 @@ useModalEsc([
               <Copy :size="12" />
               复制
             </button>
-            <span class="dh-created-time tabular-nums">创建时间：{{ viewingOrder.createdAt }}</span>
+            <span class="crm-badge crm-badge-brand">{{ viewingOrder.orderType }}</span>
+            <span class="dh-source-tag">
+              {{ viewingOrder.id.startsWith('ord-1') || viewingOrder.id.startsWith('ord-pull') ? '官网平台同步' : 'CRM 后台创建' }}
+            </span>
           </div>
 
           <div class="dh-base-grid">
             <div class="dh-base-item">
               <span class="dh-item-label">签约客户</span>
-              <strong class="dh-item-val">{{ viewingOrder.companyName }}</strong>
+              <button
+                type="button"
+                class="entity-jump-link"
+                :class="{ locked: !getCustomerViewPermission(viewingOrder).allowed }"
+                :title="getCustomerViewPermission(viewingOrder).allowed ? '点击查看客户 360 详情' : getCustomerViewPermission(viewingOrder).reason"
+                @click="openOrderCustomerDetail(viewingOrder)"
+              >
+                <Building2 :size="14" />
+                <span>{{ viewingOrder.companyName }}</span>
+                <ChevronRight v-if="getCustomerViewPermission(viewingOrder).allowed" :size="14" />
+                <Lock v-else :size="12" />
+              </button>
             </div>
             <div class="dh-base-item">
-              <span class="dh-item-label">所属国家 / 地区</span>
+              <span class="dh-item-label">国家 / 地区</span>
               <strong class="dh-item-val">{{ viewingOrder.country }}</strong>
             </div>
             <div class="dh-base-item">
@@ -684,10 +841,14 @@ useModalEsc([
                   class="crm-badge"
                   :class="getOrderCustomerOwner(viewingOrder).hasOwner ? 'crm-badge-teal' : 'crm-badge-neutral'"
                 >
-                  {{ getOrderCustomerOwner(viewingOrder).hasOwner ? '已有归属' : '无归属' }}
+                  {{ getOrderCustomerOwner(viewingOrder).hasOwner ? '有归属' : '无归属' }}
                 </span>
                 <strong class="dh-item-val">{{ getOrderCustomerOwner(viewingOrder).ownerName }}</strong>
               </div>
+            </div>
+            <div class="dh-base-item">
+              <span class="dh-item-label">订单创建时间</span>
+              <strong class="dh-item-val tabular-nums">{{ viewingOrder.createdAt }}</strong>
             </div>
           </div>
         </div>
@@ -700,243 +861,347 @@ useModalEsc([
             </span>
           </div>
           <div class="dh-amount-box tabular-nums">
-            <span class="dh-hl-label">订单金额 ({{ viewingOrder.currency }})</span>
+            <span class="dh-hl-label">实付金额 ({{ viewingOrder.currency }})</span>
             <strong class="dh-amount-lg">{{ formatAmount(viewingOrder.currency, viewingOrder.paidAmount) }}</strong>
             <small v-if="viewingOrder.discountAmount > 0">
-              标准价 {{ formatAmount(viewingOrder.currency, viewingOrder.listAmount) }} · 已减免 {{ formatAmount(viewingOrder.currency, viewingOrder.discountAmount) }}
+              原价 {{ formatAmount(viewingOrder.currency, viewingOrder.listAmount) }} · 减免 {{ formatAmount(viewingOrder.currency, viewingOrder.discountAmount) }}
             </small>
           </div>
         </div>
       </section>
 
-      <!-- 订单流程 -->
+      <!-- 订单流程（连线 5 步履约进度） -->
       <section class="crm-card detail-flow-card">
-        <div class="section-inline-head">
-          <h4>订单流程</h4>
-        </div>
-        <div class="detail-stepper detail-stepper-5">
-          <div class="step-node done">
-            <span class="sn-idx">1</span>
-            <div>
-              <strong>订单创建时间</strong>
+        <div class="flow-track">
+          <div class="flow-step done">
+            <div class="flow-node">
+              <span class="flow-dot"><Check :size="13" /></span>
+              <span class="flow-line"></span>
+            </div>
+            <div class="flow-meta">
+              <strong>创建订单</strong>
               <small class="tabular-nums">{{ viewingOrder.createdAt }}</small>
             </div>
           </div>
-          <div class="step-node done">
-            <span class="sn-idx">2</span>
-            <div>
-              <strong>选择支付方式</strong>
+
+          <div class="flow-step done">
+            <div class="flow-node">
+              <span class="flow-dot"><Check :size="13" /></span>
+              <span class="flow-line"></span>
+            </div>
+            <div class="flow-meta">
+              <strong>支付方式</strong>
               <small>{{ viewingOrder.paymentMethod }}</small>
             </div>
           </div>
+
           <div
-            class="step-node"
+            class="flow-step"
             :class="{
               done: viewingOrder.paymentStatus === 'paid',
               active: viewingOrder.paymentStatus === 'pending_verify' || viewingOrder.paymentStatus === 'unpaid',
             }"
           >
-            <span class="sn-idx">3</span>
-            <div>
-              <strong>订单状态：{{ getPaymentStatusMeta(viewingOrder.paymentStatus).label }}</strong>
-              <small class="tabular-nums">
-                {{ viewingOrder.paidAt ? `支付于 ${viewingOrder.paidAt}` : '等待完成支付核销' }}
-              </small>
+            <div class="flow-node">
+              <span class="flow-dot">
+                <Check v-if="viewingOrder.paymentStatus === 'paid'" :size="13" />
+                <template v-else>3</template>
+              </span>
+              <span class="flow-line"></span>
+            </div>
+            <div class="flow-meta">
+              <strong>{{ getPaymentStatusMeta(viewingOrder.paymentStatus).label }}</strong>
+              <small class="tabular-nums">{{ viewingOrder.paidAt || '待确认到账' }}</small>
             </div>
           </div>
+
           <div
-            class="step-node"
+            class="flow-step"
             :class="{
               done: viewingOrder.invoiceStatus === '已开具 Commercial Invoice',
               active: viewingOrder.paymentStatus === 'paid' && viewingOrder.invoiceStatus === '待开票',
             }"
           >
-            <span class="sn-idx">4</span>
-            <div>
+            <div class="flow-node">
+              <span class="flow-dot">
+                <Check v-if="viewingOrder.invoiceStatus === '已开具 Commercial Invoice'" :size="13" />
+                <template v-else>4</template>
+              </span>
+              <span class="flow-line"></span>
+            </div>
+            <div class="flow-meta">
               <strong>发票开具</strong>
-              <small>{{ viewingOrder.invoiceStatus === '已开具 Commercial Invoice' ? '已开具商业发票' : viewingOrder.invoiceStatus }}</small>
+              <small>{{ viewingOrder.invoiceStatus === '已开具 Commercial Invoice' ? '已开具发票' : viewingOrder.invoiceStatus }}</small>
             </div>
           </div>
+
           <div
-            class="step-node"
+            class="flow-step"
             :class="{
               done: viewingOrder.crmSyncState === 'synced' && viewingOrder.paymentStatus === 'paid',
               active: viewingOrder.paymentStatus === 'paid' && viewingOrder.crmSyncState !== 'synced',
             }"
           >
-            <span class="sn-idx">5</span>
-            <div>
+            <div class="flow-node">
+              <span class="flow-dot">
+                <Check v-if="viewingOrder.crmSyncState === 'synced' && viewingOrder.paymentStatus === 'paid'" :size="13" />
+                <template v-else>5</template>
+              </span>
+            </div>
+            <div class="flow-meta">
               <strong>权益发放</strong>
-              <small>{{ viewingOrder.crmSyncState === 'synced' && viewingOrder.paymentStatus === 'paid' ? '已发放并生效' : '待发放' }}</small>
+              <small>{{ viewingOrder.crmSyncState === 'synced' && viewingOrder.paymentStatus === 'paid' ? '已发放生效' : '待同步发放' }}</small>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 订单产品 + 支付与结算 -->
-      <div class="detail-cards-grid">
-        <section class="crm-card info-block-card">
-          <h4>
-            <ShieldCheck :size="16" />
-            订单产品
-          </h4>
-          <dl class="detail-dl">
-            <div>
-              <dt>订单业务类型</dt>
-              <dd>{{ viewingOrder.orderType }}</dd>
+      <!-- 主体双栏排版：左列交易产品与结算 / 右列签约客户与修改记录 -->
+      <div class="detail-main-grid">
+        <div class="detail-col-primary">
+          <!-- 订单产品 -->
+          <section class="crm-card info-block-card">
+            <div class="card-head-row">
+              <h4>
+                <ShieldCheck :size="16" />
+                订单产品
+              </h4>
+              <span
+                class="crm-badge"
+                :class="viewingOrder.crmSyncState === 'synced' ? 'crm-badge-teal' : 'crm-badge-warning'"
+              >
+                {{ viewingOrder.crmSyncState === 'synced' ? '权益已同步至客户档案' : '待同步权益' }}
+              </span>
             </div>
-            <div>
-              <dt>开通等级</dt>
-              <dd>
-                <span class="tier-pill" :class="getTierBadgeInfo(viewingOrder.membershipTier).cls">
-                  {{ getTierBadgeInfo(viewingOrder.membershipTier).label }}
-                </span>
-              </dd>
-            </div>
-            <div>
-              <dt>年限</dt>
-              <dd class="tabular-nums"><strong>{{ viewingOrder.durationYears }}</strong></dd>
-            </div>
-            <div>
-              <dt>生效时间</dt>
-              <dd class="tabular-nums">{{ viewingOrder.periodStart }}</dd>
-            </div>
-            <div>
-              <dt>失效时间</dt>
-              <dd class="tabular-nums">{{ viewingOrder.periodEnd }}</dd>
-            </div>
-            <div class="full-dl">
-              <dt>包含的权益</dt>
-              <dd>{{ viewingOrder.deliverablesSummary }}</dd>
-            </div>
-          </dl>
-        </section>
-
-        <section class="crm-card info-block-card">
-          <h4>
-            <CreditCard :size="16" />
-            支付与结算
-          </h4>
-          <dl class="detail-dl">
-            <div>
-              <dt>订单号</dt>
-              <dd class="tabular-nums mono-inline">{{ viewingOrder.orderNo }}</dd>
-            </div>
-            <div>
-              <dt>支付方式</dt>
-              <dd>{{ viewingOrder.paymentMethod }}</dd>
-            </div>
-            <div>
-              <dt>支付状态</dt>
-              <dd>
-                <span class="crm-badge" :class="getPaymentStatusMeta(viewingOrder.paymentStatus).cls">
-                  {{ getPaymentStatusMeta(viewingOrder.paymentStatus).label }}
-                </span>
-              </dd>
-            </div>
-            <div>
-              <dt>发票号</dt>
-              <dd class="tabular-nums">{{ getOrderInvoiceCode(viewingOrder) }}</dd>
-            </div>
-            <div class="full-dl">
-              <dt>发票查看链接</dt>
-              <dd>
-                <button
-                  v-if="viewingOrder.invoiceStatus === '已开具 Commercial Invoice'"
-                  type="button"
-                  class="invoice-view-link"
-                  @click="showInvoiceModal = true"
-                >
-                  <FileText :size="14" />
-                  查看电子商业发票（{{ getOrderInvoiceCode(viewingOrder) }}）
-                  <ExternalLink :size="12" />
-                </button>
-                <span v-else class="invoice-pending-tag">
-                  {{ viewingOrder.invoiceStatus === '已作废' ? '发票已作废，无有效查看链接' : '暂未开具商业发票（开具后可在此预览）' }}
-                </span>
-              </dd>
-            </div>
-          </dl>
-        </section>
-      </div>
-
-      <!-- 签约公司 -->
-      <section class="crm-card info-block-card">
-        <h4>
-          <Building2 :size="16" />
-          签约公司
-        </h4>
-        <dl class="company-strip-dl">
-          <div>
-            <dt>公司名称</dt>
-            <dd><strong>{{ viewingOrder.companyName }}</strong></dd>
-          </div>
-          <div>
-            <dt>客户编号</dt>
-            <dd class="tabular-nums">{{ viewingOrder.companyCode }}</dd>
-          </div>
-          <div>
-            <dt>订单提交人</dt>
-            <dd>{{ viewingOrder.buyerContactName }}</dd>
-          </div>
-          <div>
-            <dt>提交人联系方式</dt>
-            <dd class="tabular-nums">{{ getMaskedBuyerContact(viewingOrder) }}</dd>
-          </div>
-          <div>
-            <dt>客户归属人</dt>
-            <dd>
-              <template v-if="getOrderCustomerOwner(viewingOrder).hasOwner">
-                <strong>{{ getOrderCustomerOwner(viewingOrder).ownerName }}</strong>
-                <span v-if="getOrderCustomerOwner(viewingOrder).dept" class="owner-dept-sub">
-                  （{{ getOrderCustomerOwner(viewingOrder).dept }}）
-                </span>
-              </template>
-              <span v-else class="crm-badge crm-badge-neutral">无归属（公海）</span>
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      <!-- 订单备注（用于订单修改记录） -->
-      <section class="crm-card info-block-card">
-        <div class="remark-card-head">
-          <h4>
-            <FileText :size="16" />
-            订单备注
-          </h4>
-          <span class="remark-sub-tip">用于记录订单修改、金额核对及状态变更轨迹</span>
-        </div>
-
-        <ul class="order-timeline">
-          <li v-for="(lg, idx) in viewingOrder.syncLogs" :key="idx">
-            <span class="tl-dot"></span>
-            <div class="tl-content">
-              <div class="tl-meta tabular-nums">
-                <span>{{ lg.time }}</span>
-                <strong>{{ lg.actor }}</strong>
+            <dl class="detail-dl detail-dl-3">
+              <div>
+                <dt>业务类型</dt>
+                <dd>{{ viewingOrder.orderType }}</dd>
               </div>
-              <p>{{ lg.action }}</p>
+              <div>
+                <dt>开通等级</dt>
+                <dd>
+                  <span class="tier-pill" :class="getTierBadgeInfo(viewingOrder.membershipTier).cls">
+                    {{ getTierBadgeInfo(viewingOrder.membershipTier).label }}
+                  </span>
+                </dd>
+              </div>
+              <div>
+                <dt>购买年限</dt>
+                <dd class="tabular-nums"><strong>{{ viewingOrder.durationYears }}</strong></dd>
+              </div>
+              <div>
+                <dt>生效时间</dt>
+                <dd class="tabular-nums">{{ viewingOrder.periodStart }}</dd>
+              </div>
+              <div>
+                <dt>失效时间</dt>
+                <dd class="tabular-nums">{{ viewingOrder.periodEnd }}</dd>
+              </div>
+              <div>
+                <dt>最近同步时间</dt>
+                <dd class="tabular-nums">{{ viewingOrder.lastSyncedAt }}</dd>
+              </div>
+            </dl>
+            <div class="entitlement-box">
+              <span class="entitlement-label">包含权益</span>
+              <p>{{ viewingOrder.deliverablesSummary }}</p>
             </div>
-          </li>
-        </ul>
+          </section>
 
-        <div class="remark-edit-box">
-          <textarea
-            v-model="remarkDraft"
-            rows="2"
-            class="crm-textarea"
-            placeholder="记录订单修改说明、水单核对结果、折扣调整或开票备注..."
-          />
-          <button
-            type="button"
-            class="crm-btn crm-btn-primary crm-btn-sm"
-            @click="saveOrderRemark(viewingOrder)"
-          >
-            添加修改备注
-          </button>
+          <!-- 支付与结算 -->
+          <section class="crm-card info-block-card">
+            <div class="card-head-row">
+              <h4>
+                <CreditCard :size="16" />
+                支付与结算
+              </h4>
+              <span class="crm-badge" :class="getPaymentStatusMeta(viewingOrder.paymentStatus).cls">
+                {{ getPaymentStatusMeta(viewingOrder.paymentStatus).label }}
+              </span>
+            </div>
+            <dl class="detail-dl">
+              <div>
+                <dt>支付方式</dt>
+                <dd>{{ viewingOrder.paymentMethod }}</dd>
+              </div>
+              <div>
+                <dt>支付完成时间</dt>
+                <dd class="tabular-nums">{{ viewingOrder.paidAt || '尚未完成支付' }}</dd>
+              </div>
+              <div class="full-dl">
+                <dt>支付流水 / 银行水单号</dt>
+                <dd class="ref-copy-row">
+                  <code class="mono-inline">{{ viewingOrder.transactionRef }}</code>
+                  <button
+                    type="button"
+                    class="copy-chip-btn"
+                    title="复制流水号"
+                    @click="copyOrderNo(viewingOrder.transactionRef)"
+                  >
+                    <Copy :size="11" />
+                    复制
+                  </button>
+                </dd>
+              </div>
+              <div>
+                <dt>形式发票号 (PI)</dt>
+                <dd class="tabular-nums mono-inline">{{ viewingOrder.piNumber }}</dd>
+              </div>
+              <div>
+                <dt>商业发票号 (Invoice)</dt>
+                <dd class="tabular-nums mono-inline">
+                  {{ viewingOrder.invoiceStatus === '已开具 Commercial Invoice' ? getOrderInvoiceCode(viewingOrder) : '暂未开具' }}
+                </dd>
+              </div>
+              <div class="full-dl">
+                <dt>发票查看链接</dt>
+                <dd>
+                  <button
+                    v-if="viewingOrder.invoiceStatus === '已开具 Commercial Invoice'"
+                    type="button"
+                    class="invoice-view-link"
+                    @click="showInvoiceModal = true"
+                  >
+                    <FileText :size="14" />
+                    查看电子商业发票（{{ getOrderInvoiceCode(viewingOrder) }}）
+                    <ExternalLink :size="12" />
+                  </button>
+                  <span v-else class="invoice-pending-tag">
+                    {{ viewingOrder.invoiceStatus === '已作废' ? '发票已作废，无有效查看链接' : '暂未开具商业发票（到账开票后可在此预览）' }}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+
+            <!-- 费用明细汇总条 -->
+            <div class="amount-breakdown-bar tabular-nums">
+              <div class="ab-cell">
+                <span>标准挂牌价</span>
+                <strong>{{ formatAmount(viewingOrder.currency, viewingOrder.listAmount) }}</strong>
+              </div>
+              <div class="ab-cell">
+                <span>优惠减免</span>
+                <strong :class="{ 'discount-val': viewingOrder.discountAmount > 0 }">
+                  {{ viewingOrder.discountAmount > 0 ? `- ${formatAmount(viewingOrder.currency, viewingOrder.discountAmount)}` : formatAmount(viewingOrder.currency, 0) }}
+                </strong>
+              </div>
+              <div class="ab-cell ab-final">
+                <span>实付总额 ({{ viewingOrder.currency }})</span>
+                <strong>{{ formatAmount(viewingOrder.currency, viewingOrder.paidAmount) }}</strong>
+              </div>
+            </div>
+          </section>
         </div>
-      </section>
+
+        <div class="detail-col-secondary">
+          <!-- 签约公司 -->
+          <section class="crm-card info-block-card">
+            <h4>
+              <Building2 :size="16" />
+              签约公司
+            </h4>
+            <dl class="detail-dl">
+              <div class="full-dl">
+                <dt>公司名称</dt>
+                <dd>
+                  <button
+                    type="button"
+                    class="entity-jump-link"
+                    :class="{ locked: !getCustomerViewPermission(viewingOrder).allowed }"
+                    :title="getCustomerViewPermission(viewingOrder).allowed ? '点击打开客户 360 档案' : getCustomerViewPermission(viewingOrder).reason"
+                    @click="openOrderCustomerDetail(viewingOrder)"
+                  >
+                    <span>{{ viewingOrder.companyName }}</span>
+                    <ChevronRight v-if="getCustomerViewPermission(viewingOrder).allowed" :size="14" />
+                    <Lock v-else :size="12" />
+                  </button>
+                </dd>
+              </div>
+              <div>
+                <dt>客户编号</dt>
+                <dd class="tabular-nums mono-inline">{{ viewingOrder.companyCode }}</dd>
+              </div>
+              <div>
+                <dt>客户归属人</dt>
+                <dd>
+                  <template v-if="getOrderCustomerOwner(viewingOrder).hasOwner">
+                    <strong>{{ getOrderCustomerOwner(viewingOrder).ownerName }}</strong>
+                    <span v-if="getOrderCustomerOwner(viewingOrder).dept" class="owner-dept-sub">
+                      （{{ getOrderCustomerOwner(viewingOrder).dept }}）
+                    </span>
+                  </template>
+                  <span v-else class="crm-badge crm-badge-neutral">无归属（公海）</span>
+                </dd>
+              </div>
+              <div class="full-dl">
+                <dt>订单提交人（联系人）</dt>
+                <dd class="contact-jump-row">
+                  <button
+                    type="button"
+                    class="entity-jump-link"
+                    :class="{ locked: !getContactViewPermission(viewingOrder).allowed }"
+                    :title="getContactViewPermission(viewingOrder).allowed ? '点击查看联系人详情' : getContactViewPermission(viewingOrder).reason"
+                    @click="openOrderContactDetail(viewingOrder)"
+                  >
+                    <User :size="14" />
+                    <span>{{ viewingOrder.buyerContactName }}</span>
+                    <ChevronRight v-if="getContactViewPermission(viewingOrder).allowed" :size="14" />
+                    <Lock v-else :size="12" />
+                  </button>
+                  <span v-if="getOrderContactRecord(viewingOrder)?.title" class="contact-title-pill">
+                    {{ getOrderContactRecord(viewingOrder)?.title }}
+                  </span>
+                </dd>
+              </div>
+              <div class="full-dl">
+                <dt>提交人联系方式</dt>
+                <dd class="tabular-nums">{{ getMaskedBuyerContact(viewingOrder) }}</dd>
+              </div>
+            </dl>
+          </section>
+
+          <!-- 订单备注（用于订单修改记录） -->
+          <section class="crm-card info-block-card remark-panel">
+            <div class="remark-card-head">
+              <h4>
+                <FileText :size="16" />
+                订单备注
+              </h4>
+              <span class="remark-sub-tip">订单修改与核对记录</span>
+            </div>
+
+            <ul class="order-timeline">
+              <li v-for="(lg, idx) in viewingOrder.syncLogs" :key="idx">
+                <span class="tl-dot"></span>
+                <div class="tl-content">
+                  <div class="tl-meta tabular-nums">
+                    <span>{{ lg.time }}</span>
+                    <strong>{{ lg.actor }}</strong>
+                  </div>
+                  <p>{{ lg.action }}</p>
+                </div>
+              </li>
+            </ul>
+
+            <div class="remark-edit-box">
+              <textarea
+                v-model="remarkDraft"
+                rows="2"
+                class="crm-textarea"
+                placeholder="记录订单修改说明、水单核对结果、折扣调整或开票备注..."
+              />
+              <button
+                type="button"
+                class="crm-btn crm-btn-primary crm-btn-sm"
+                @click="saveOrderRemark(viewingOrder)"
+              >
+                添加修改备注
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
 
     <!-- ==================== 视图 B：平台同步订单列表 ==================== -->
@@ -1045,8 +1310,8 @@ useModalEsc([
                   <button
                     type="button"
                     class="company-cell-btn"
-                    title="点击滑出 06 模块 360 客户档案抽屉"
-                    @click="store.openCompanyDrawer(ord.companyId)"
+                    :title="getCustomerViewPermission(ord).allowed ? '点击查看客户 360 详情' : getCustomerViewPermission(ord).reason"
+                    @click="openOrderCustomerDetail(ord)"
                   >
                     {{ ord.companyName }}
                   </button>
@@ -1384,6 +1649,112 @@ useModalEsc([
           </button>
           <button type="button" class="crm-btn crm-btn-primary" @click="showInvoiceModal = false">
             关闭预览
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗：联系人详情（受权限与公海脱敏策略保护） -->
+    <div v-if="showContactModal && viewingOrder && activeOrderContact" class="modal-backdrop" @click.self="showContactModal = false">
+      <div class="crm-card modal-card contact-detail-modal" role="dialog" aria-modal="true" aria-label="联系人详情">
+        <button
+          type="button"
+          class="crm-btn crm-btn-outline crm-btn-sm close-modal"
+          aria-label="关闭联系人详情"
+          @click="showContactModal = false"
+        >
+          <X :size="14" />
+        </button>
+
+        <div class="contact-modal-hero">
+          <div class="contact-avatar">{{ activeOrderContact.name.slice(0, 1).toUpperCase() }}</div>
+          <div class="contact-hero-info">
+            <div class="contact-name-row">
+              <h3>{{ activeOrderContact.name }}</h3>
+              <span v-if="activeOrderContact.isPrimary" class="crm-badge crm-badge-brand">主联系人</span>
+              <span
+                class="crm-badge"
+                :class="activeOrderContact.employmentStatus === 'active' ? 'crm-badge-success' : 'crm-badge-neutral'"
+              >
+                {{ activeOrderContact.employmentStatus === 'active' ? '在职' : '已离职' }}
+              </span>
+            </div>
+            <p class="contact-sub-row">
+              {{ activeOrderContact.title }} ·
+              <button
+                type="button"
+                class="inline-text-link"
+                @click="showContactModal = false; openOrderCustomerDetail(viewingOrder)"
+              >
+                {{ activeOrderContact.companyName }}
+              </button>
+            </p>
+          </div>
+        </div>
+
+        <div v-if="activeOrderContact.masked" class="contact-mask-banner">
+          该客户当前处于未认领公海状态，联系方式已按权限策略脱敏展示。
+        </div>
+
+        <div class="modal-body">
+          <dl class="inv-grid">
+            <div>
+              <dt>工作邮箱</dt>
+              <dd class="contact-email-cell">
+                <span class="tabular-nums">{{ activeOrderContact.email }}</span>
+                <span
+                  v-if="activeOrderContact.mailStatus"
+                  class="crm-badge"
+                  :class="getMailStatusMeta(activeOrderContact.mailStatus).cls"
+                >
+                  {{ getMailStatusMeta(activeOrderContact.mailStatus).label }}
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>联系电话</dt>
+              <dd class="tabular-nums">{{ activeOrderContact.phone }}</dd>
+            </div>
+            <div>
+              <dt>WhatsApp</dt>
+              <dd class="tabular-nums">{{ activeOrderContact.whatsapp }}</dd>
+            </div>
+            <div>
+              <dt>SUNSHINE 平台账号</dt>
+              <dd class="tabular-nums mono-inline">{{ activeOrderContact.platformAccount }}</dd>
+            </div>
+            <div>
+              <dt>所属国家 / 地区</dt>
+              <dd>{{ activeOrderContact.country }}</dd>
+            </div>
+            <div>
+              <dt>任职时间</dt>
+              <dd class="tabular-nums">
+                {{ activeOrderContact.tenureStart }}{{ activeOrderContact.tenureEnd ? ` 至 ${activeOrderContact.tenureEnd}` : ' 至今' }}
+              </dd>
+            </div>
+            <div v-if="activeOrderContact.leadCode">
+              <dt>原线索编号</dt>
+              <dd class="tabular-nums mono-inline">{{ activeOrderContact.leadCode }}</dd>
+            </div>
+            <div v-if="activeOrderContact.alsoAtCompanies.length">
+              <dt>跨企业任职记录</dt>
+              <dd>{{ activeOrderContact.alsoAtCompanies.join('、') }}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="modal-foot">
+          <button
+            type="button"
+            class="crm-btn crm-btn-outline"
+            @click="showContactModal = false; openOrderCustomerDetail(viewingOrder)"
+          >
+            <Building2 :size="14" />
+            查看所属公司详情
+          </button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="showContactModal = false">
+            关闭
           </button>
         </div>
       </div>
@@ -1748,93 +2119,325 @@ useModalEsc([
   color: var(--crm-teal);
 }
 
+.dh-source-tag {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f5f2ec;
+  color: var(--crm-text-secondary);
+  border: 1px solid #e6e0d6;
+}
+
+.entity-jump-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--crm-brand-active);
+  cursor: pointer;
+  text-align: left;
+  transition: color 0.15s ease;
+}
+
+.entity-jump-link:hover {
+  color: #c2410c;
+  text-decoration: underline;
+}
+
+.entity-jump-link.locked {
+  color: var(--crm-text-muted);
+  cursor: not-allowed;
+}
+
+.entity-jump-link.locked:hover {
+  color: var(--crm-text-muted);
+  text-decoration: none;
+}
+
 .detail-flow-card {
-  padding: 16px 20px;
+  padding: 18px 22px;
+}
+
+.flow-track {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0;
+}
+
+.flow-step {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+  min-width: 0;
+  padding-right: 12px;
 }
 
-.section-inline-head h4 {
-  margin: 0;
-  font-size: 14.5px;
-  color: var(--crm-ink);
-}
-
-.detail-stepper {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.detail-stepper-5 {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
-.step-node {
+.flow-node {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--crm-bg-subtle);
-  border: 1px solid var(--crm-border);
+  gap: 0;
 }
 
-.step-node.done {
-  background: #f5fbf9;
-  border-color: var(--crm-teal-border);
-}
-
-.step-node.active {
-  background: var(--crm-brand-soft);
-  border-color: var(--crm-brand-border);
-}
-
-.sn-idx {
-  width: 24px;
-  height: 24px;
+.flow-dot {
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  background: #ffffff;
-  border: 1px solid var(--crm-border-strong);
+  background: #faf9f6;
+  border: 1.5px solid #d6d3cd;
+  color: #78716c;
   font-size: 12px;
   font-weight: 700;
-  color: var(--crm-text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.step-node.done .sn-idx {
+.flow-line {
+  flex: 1;
+  height: 2px;
+  margin: 0 8px;
+  background: #e7e5e0;
+  border-radius: 2px;
+}
+
+.flow-step.done .flow-dot {
   background: var(--crm-teal);
   border-color: var(--crm-teal);
   color: #ffffff;
 }
 
-.step-node.active .sn-idx {
+.flow-step.done .flow-line {
+  background: #86d3c3;
+}
+
+.flow-step.active .flow-dot {
   background: var(--crm-brand);
   border-color: var(--crm-brand);
   color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(234, 88, 12, 0.14);
 }
 
-.step-node strong {
+.flow-meta strong {
   display: block;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--crm-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.step-node small {
+.flow-meta small {
   display: block;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 11.5px;
+  color: var(--crm-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.detail-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.detail-col-primary,
+.detail-col-secondary {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.card-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--crm-divider);
+}
+
+.card-head-row h4 {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.detail-dl-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.entitlement-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #faf9f6;
+  border: 1px solid #ece7df;
+}
+
+.entitlement-label {
+  display: block;
+  font-size: 11.5px;
+  color: var(--crm-text-muted);
+  margin-bottom: 4px;
+}
+
+.entitlement-box p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--crm-ink);
+  line-height: 1.55;
+}
+
+.ref-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.amount-breakdown-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #faf9f6;
+  border: 1px solid #ece7df;
+}
+
+.ab-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ab-cell span {
+  font-size: 11.5px;
   color: var(--crm-text-muted);
 }
 
-.detail-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.ab-cell strong {
+  font-size: 14px;
+  color: var(--crm-ink);
+}
+
+.ab-cell .discount-val {
+  color: var(--crm-teal);
+}
+
+.ab-cell.ab-final strong {
+  font-size: 16px;
+  color: var(--crm-brand-active);
+}
+
+.contact-jump-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.contact-title-pill {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f5f2ec;
+  color: var(--crm-text-secondary);
+}
+
+.remark-panel .order-timeline {
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.contact-detail-modal {
+  width: min(580px, 100%);
+}
+
+.contact-modal-hero {
+  display: flex;
+  align-items: center;
   gap: 14px;
+  padding-right: 36px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--crm-divider);
+}
+
+.contact-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #fff3e6;
+  border: 1px solid #f7c79c;
+  color: var(--crm-brand-active);
+  font-size: 18px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.contact-hero-info {
+  min-width: 0;
+}
+
+.contact-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.contact-name-row h3 {
+  margin: 0;
+  font-size: 17px;
+  color: var(--crm-ink);
+}
+
+.contact-sub-row {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--crm-text-muted);
+}
+
+.inline-text-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--crm-brand-active);
+  cursor: pointer;
+}
+
+.inline-text-link:hover {
+  text-decoration: underline;
+}
+
+.contact-mask-banner {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fef7e8;
+  border: 1px solid #f3d79b;
+  font-size: 12px;
+  color: #9a5d0a;
+}
+
+.contact-email-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .info-block-card {
@@ -2170,12 +2773,20 @@ useModalEsc([
 }
 
 @media (max-width: 1180px) {
-  .detail-stepper,
-  .detail-stepper-5 {
+  .flow-track {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
   }
 
-  .company-strip-dl {
+  .flow-line {
+    display: none;
+  }
+
+  .detail-main-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detail-dl-3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -2190,10 +2801,6 @@ useModalEsc([
   .dh-amount-box {
     align-items: flex-start;
     text-align: left;
-  }
-
-  .detail-cards-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
