@@ -766,7 +766,7 @@ function createInitialAdminState() {
     blockPiPriceAndBankSlip: true,
   }
 
-  // 支持按单个具体 AI 功能点独立选择不同大模型网关与授权岗位
+  // 支持按单个具体 AI 功能点独立配置主备模型、推理参数、输出语言、配额与授权岗位
   const aiTemplates: AiScenarioTemplate[] = [
     {
       key: 'backcheck',
@@ -775,6 +775,11 @@ function createInitialAdminState() {
       subtitle: '拉取企业实体规模、主营再生废料品类、ISRI/BIR 行业资质与官网概况',
       enabled: true,
       assignedModelConfigId: 'llm-deepseek',
+      fallbackModelConfigId: 'llm-gemini',
+      temperature: 0.2,
+      maxTokens: 4096,
+      outputLanguage: 'zh',
+      dailyQuotaPerUser: 50,
       allowedRoles: ['admin', 'manager', 'sales'],
       requireHumanConfirm: false,
       variables: ['{{company_name}}', '{{country}}', '{{company_type}}', '{{main_materials}}', '{{website}}'],
@@ -789,6 +794,11 @@ function createInitialAdminState() {
       subtitle: '长上下文分析跨境海运提单频次、巴塞尔公约准入许可及制裁负面新闻',
       enabled: true,
       assignedModelConfigId: 'llm-gemini',
+      fallbackModelConfigId: 'llm-deepseek',
+      temperature: 0.1,
+      maxTokens: 8192,
+      outputLanguage: 'zh',
+      dailyQuotaPerUser: 30,
       allowedRoles: ['admin', 'manager', 'sales', 'auditor'],
       requireHumanConfirm: false,
       variables: ['{{company_name}}', '{{country}}', '{{import_export}}', '{{compliance_note}}'],
@@ -803,6 +813,11 @@ function createInitialAdminState() {
       subtitle: '严格遵守会议圈注：企业信用、平台活跃度、付费意向三者分开评估，强制人工复核留痕',
       enabled: true,
       assignedModelConfigId: 'llm-deepseek',
+      fallbackModelConfigId: 'llm-chatgpt',
+      temperature: 0.1,
+      maxTokens: 2048,
+      outputLanguage: 'zh',
+      dailyQuotaPerUser: 50,
       allowedRoles: ['admin', 'manager', 'sales'],
       requireHumanConfirm: true,
       variables: ['{{company_name}}', '{{company_scale}}', '{{import_export}}', '{{compliance_note}}', '{{activity_level}}'],
@@ -817,6 +832,11 @@ function createInitialAdminState() {
       subtitle: '结合会员周期 ROI 成果账单、当前跟进阻碍与废料行情偏好生成外贸跟进草稿',
       enabled: true,
       assignedModelConfigId: 'llm-chatgpt',
+      fallbackModelConfigId: 'llm-deepseek',
+      temperature: 0.6,
+      maxTokens: 2048,
+      outputLanguage: 'bilingual',
+      dailyQuotaPerUser: 100,
       allowedRoles: ['admin', 'manager', 'sales'],
       requireHumanConfirm: false,
       variables: ['{{company_name}}', '{{contact_title}}', '{{current_tier}}', '{{outcomes_summary}}', '{{current_obstacle}}'],
@@ -831,6 +851,11 @@ function createInitialAdminState() {
       subtitle: '优化续费回访与注册邀约群发主题行、地道商务措辞及垃圾邮件触发词规避',
       enabled: true,
       assignedModelConfigId: 'llm-chatgpt',
+      fallbackModelConfigId: 'llm-gemini',
+      temperature: 0.6,
+      maxTokens: 2048,
+      outputLanguage: 'en',
+      dailyQuotaPerUser: 200,
       allowedRoles: ['admin', 'manager', 'sales'],
       requireHumanConfirm: false,
       variables: ['{{company_name}}', '{{country}}', '{{main_materials}}', '{{current_tier}}'],
@@ -845,6 +870,11 @@ function createInitialAdminState() {
       subtitle: '智能剥离各国公司后缀（GmbH / Sp. z o.o. / FZE / LLC），辅助判断重复建档或集团关联',
       enabled: true,
       assignedModelConfigId: 'llm-gemini',
+      fallbackModelConfigId: 'llm-deepseek',
+      temperature: 0.1,
+      maxTokens: 1024,
+      outputLanguage: 'zh',
+      dailyQuotaPerUser: 0,
       allowedRoles: ['admin', 'manager', 'sales', 'auditor'],
       requireHumanConfirm: false,
       variables: ['{{company_name}}', '{{country}}', '{{website}}'],
@@ -2081,10 +2111,33 @@ function loadPersistedAdminState() {
     const rawAiTemplates: AiScenarioTemplate[] = Array.isArray(parsed.aiTemplates)
       ? parsed.aiTemplates
       : []
-    const mergedAiTemplates: AiScenarioTemplate[] = defaults.aiTemplates.map((defTpl) => {
-      const hit = rawAiTemplates.find((t) => t && t.key === defTpl.key)
-      return hit ? { ...defTpl, ...hit, moduleLabel: hit.moduleLabel || defTpl.moduleLabel } : defTpl
-    })
+    const defaultKeys = new Set(defaults.aiTemplates.map((d) => d.key))
+    const mergedAiTemplates: AiScenarioTemplate[] = [
+      ...defaults.aiTemplates.map((defTpl) => {
+        const hit = rawAiTemplates.find((t) => t && t.key === defTpl.key)
+        return hit
+          ? {
+              ...defTpl,
+              ...hit,
+              moduleLabel: hit.moduleLabel || defTpl.moduleLabel,
+              fallbackModelConfigId:
+                hit.fallbackModelConfigId !== undefined
+                  ? hit.fallbackModelConfigId
+                  : defTpl.fallbackModelConfigId,
+              temperature:
+                typeof hit.temperature === 'number' ? hit.temperature : defTpl.temperature,
+              maxTokens:
+                typeof hit.maxTokens === 'number' ? hit.maxTokens : defTpl.maxTokens,
+              outputLanguage: hit.outputLanguage || defTpl.outputLanguage,
+              dailyQuotaPerUser:
+                typeof hit.dailyQuotaPerUser === 'number'
+                  ? hit.dailyQuotaPerUser
+                  : defTpl.dailyQuotaPerUser,
+            }
+          : defTpl
+      }),
+      ...rawAiTemplates.filter((t) => t && t.isCustom && !defaultKeys.has(t.key)),
+    ]
 
     return {
       departments: normalizedDepts.length ? normalizedDepts : defaults.departments,

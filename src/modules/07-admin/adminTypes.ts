@@ -218,6 +218,9 @@ export type AiFunctionKey =
   | 'followup'
   | 'email_polish'
   | 'dedup_normalize'
+  | (string & {})
+
+export type AiOutputLanguage = 'zh' | 'en' | 'bilingual' | 'auto'
 
 export interface LlmModelConfig {
   id: string
@@ -244,6 +247,12 @@ export interface AiScenarioTemplate {
   subtitle: string
   enabled: boolean
   assignedModelConfigId: string
+  fallbackModelConfigId?: string
+  temperature?: number
+  maxTokens?: number
+  outputLanguage?: AiOutputLanguage
+  dailyQuotaPerUser?: number
+  isCustom?: boolean
   allowedRoles: UserRole[]
   requireHumanConfirm: boolean
   systemPrompt: string
