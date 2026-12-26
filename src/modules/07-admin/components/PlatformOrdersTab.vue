@@ -36,6 +36,7 @@ import type {
   PlatformOrderItem,
 } from '../adminTypes'
 import { canAccountPerform, useAdminState } from '../useAdminState'
+import { buildOrderInvoicePdfBlob } from '../invoicePdf'
 import { useModalEsc } from '../useModalEsc'
 import OrderDateRangePicker from './OrderDateRangePicker.vue'
 
@@ -58,7 +59,6 @@ const methodFilter = ref<'all' | OrderPaymentMethod>('all')
 // 当前正在查看的独立「订单详情页」ID（null 表示列表态）
 const selectedOrderId = ref<string | null>(null)
 const remarkDraft = ref('')
-const showInvoiceModal = ref(false)
 const showContactModal = ref(false)
 
 const viewingOrder = computed<PlatformOrderItem | null>(() => {
@@ -68,7 +68,6 @@ const viewingOrder = computed<PlatformOrderItem | null>(() => {
 
 watch(viewingOrder, () => {
   remarkDraft.value = ''
-  showInvoiceModal.value = false
   showContactModal.value = false
 })
 
@@ -157,6 +156,25 @@ function getOrderInvoiceCode(ord: PlatformOrderItem): string {
     return ord.piNumber.replace(/^PI-/, 'INV-')
   }
   return ord.piNumber
+}
+
+function openOrderInvoicePdf(ord: PlatformOrderItem) {
+  if (ord.invoiceStatus !== '已开具 Commercial Invoice') {
+    notifyToast('该订单暂未开具电子商业发票', 'warning')
+    return
+  }
+  const invoiceNo = getOrderInvoiceCode(ord)
+  const blob = buildOrderInvoicePdfBlob(ord, invoiceNo)
+  const pdfUrl = URL.createObjectURL(blob)
+  const opened = window.open(pdfUrl, '_blank', 'noopener,noreferrer')
+  if (!opened) {
+    const a = document.createElement('a')
+    a.href = pdfUrl
+    a.download = `${invoiceNo}.pdf`
+    a.click()
+    notifyToast(`浏览器拦截了新标签页，已自动下载发票 PDF（${invoiceNo}.pdf）`, 'info')
+  }
+  setTimeout(() => URL.revokeObjectURL(pdfUrl), 60_000)
 }
 
 function getOrderCompany(ord: PlatformOrderItem) {
@@ -742,10 +760,6 @@ useModalEsc([
       showContactModal.value = false
       return true
     }
-    if (showInvoiceModal.value) {
-      showInvoiceModal.value = false
-      return true
-    }
     if (showCreateModal.value) {
       showCreateModal.value = false
       return true
@@ -793,7 +807,7 @@ useModalEsc([
         </div>
       </div>
 
-      <!-- 顶部摘要卡：订单身份、会员等级与年限 + 放大状态与金额 -->
+      <!-- 顶部摘要卡：订单编号、支付状态与金额、会员等级与年限全部左对齐集中展示 -->
       <section class="crm-card detail-hero-card">
         <div class="dh-left">
           <div class="dh-no-line">
@@ -814,6 +828,24 @@ useModalEsc([
             </span>
           </div>
 
+          <div class="dh-primary-metrics">
+            <div class="dh-status-box left-align">
+              <span class="dh-hl-label">订单支付状态</span>
+              <span class="dh-status-lg" :class="getPaymentStatusMeta(viewingOrder.paymentStatus).cls">
+                {{ getPaymentStatusMeta(viewingOrder.paymentStatus).label }}
+              </span>
+            </div>
+            <div class="dh-amount-box left-align tabular-nums">
+              <span class="dh-hl-label">支付金额 ({{ viewingOrder.currency }})</span>
+              <div class="dh-amount-inline">
+                <strong class="dh-amount-lg">{{ formatAmount(viewingOrder.currency, viewingOrder.paidAmount) }}</strong>
+                <small v-if="viewingOrder.discountAmount > 0">
+                  原价 {{ formatAmount(viewingOrder.currency, viewingOrder.listAmount) }} · 减免 {{ formatAmount(viewingOrder.currency, viewingOrder.discountAmount) }}
+                </small>
+              </div>
+            </div>
+          </div>
+
           <div class="dh-base-grid">
             <div class="dh-base-item">
               <span class="dh-item-label">会员等级</span>
@@ -831,22 +863,6 @@ useModalEsc([
               <span class="dh-item-label">订单创建时间</span>
               <strong class="dh-item-val tabular-nums">{{ viewingOrder.createdAt }}</strong>
             </div>
-          </div>
-        </div>
-
-        <div class="dh-highlight-side">
-          <div class="dh-status-box">
-            <span class="dh-hl-label">订单支付状态</span>
-            <span class="dh-status-lg" :class="getPaymentStatusMeta(viewingOrder.paymentStatus).cls">
-              {{ getPaymentStatusMeta(viewingOrder.paymentStatus).label }}
-            </span>
-          </div>
-          <div class="dh-amount-box tabular-nums">
-            <span class="dh-hl-label">支付金额 ({{ viewingOrder.currency }})</span>
-            <strong class="dh-amount-lg">{{ formatAmount(viewingOrder.currency, viewingOrder.paidAmount) }}</strong>
-            <small v-if="viewingOrder.discountAmount > 0">
-              原价 {{ formatAmount(viewingOrder.currency, viewingOrder.listAmount) }} · 减免 {{ formatAmount(viewingOrder.currency, viewingOrder.discountAmount) }}
-            </small>
           </div>
         </div>
       </section>
@@ -971,13 +987,9 @@ useModalEsc([
                 <dt>购买年限</dt>
                 <dd class="tabular-nums"><strong>{{ viewingOrder.durationYears }}</strong></dd>
               </div>
-              <div>
-                <dt>生效时间</dt>
-                <dd class="tabular-nums">{{ viewingOrder.periodStart }}</dd>
-              </div>
-              <div>
-                <dt>失效时间</dt>
-                <dd class="tabular-nums">{{ viewingOrder.periodEnd }}</dd>
+              <div class="span-2-dl">
+                <dt>生效周期（生效 ~ 失效）</dt>
+                <dd class="tabular-nums"><strong>{{ viewingOrder.periodStart }}</strong> 至 <strong>{{ viewingOrder.periodEnd }}</strong></dd>
               </div>
               <div>
                 <dt>最近同步时间</dt>
@@ -1036,20 +1048,20 @@ useModalEsc([
                 </dd>
               </div>
               <div class="full-dl">
-                <dt>发票查看链接</dt>
+                <dt>查看发票（PDF）</dt>
                 <dd>
                   <button
                     v-if="viewingOrder.invoiceStatus === '已开具 Commercial Invoice'"
                     type="button"
                     class="invoice-view-link"
-                    @click="showInvoiceModal = true"
+                    @click="openOrderInvoicePdf(viewingOrder)"
                   >
                     <FileText :size="14" />
-                    查看电子商业发票（{{ getOrderInvoiceCode(viewingOrder) }}）
+                    打开电子商业发票 PDF（{{ getOrderInvoiceCode(viewingOrder) }}.pdf）
                     <ExternalLink :size="12" />
                   </button>
                   <span v-else class="invoice-pending-tag">
-                    {{ viewingOrder.invoiceStatus === '已作废' ? '发票已作废，无有效查看链接' : '暂未开具商业发票（到账开票后可在此预览）' }}
+                    {{ viewingOrder.invoiceStatus === '已作废' ? '发票已作废，无有效 PDF 文档' : '暂未开具商业发票（到账开票后可直接打开 PDF 文档）' }}
                   </span>
                 </dd>
               </div>
@@ -1083,7 +1095,11 @@ useModalEsc([
               签约公司
             </h4>
             <dl class="detail-dl">
-              <div class="full-dl">
+              <div>
+                <dt>客户编号</dt>
+                <dd class="tabular-nums mono-inline">{{ viewingOrder.companyCode }}</dd>
+              </div>
+              <div>
                 <dt>公司名称</dt>
                 <dd>
                   <button
@@ -1100,14 +1116,10 @@ useModalEsc([
                 </dd>
               </div>
               <div>
-                <dt>客户编号</dt>
-                <dd class="tabular-nums mono-inline">{{ viewingOrder.companyCode }}</dd>
-              </div>
-              <div>
                 <dt>国家 / 地区</dt>
                 <dd>{{ viewingOrder.country }}</dd>
               </div>
-              <div class="full-dl">
+              <div>
                 <dt>客户归属人</dt>
                 <dd>
                   <template v-if="getOrderCustomerOwner(viewingOrder).hasOwner">
@@ -1120,8 +1132,8 @@ useModalEsc([
                   <span v-else class="crm-badge crm-badge-neutral">无归属（公海）</span>
                 </dd>
               </div>
-              <div class="full-dl">
-                <dt>订单提交人（联系人）</dt>
+              <div>
+                <dt>订单创建人</dt>
                 <dd class="contact-jump-row">
                   <button
                     type="button"
@@ -1140,8 +1152,8 @@ useModalEsc([
                   </span>
                 </dd>
               </div>
-              <div class="full-dl">
-                <dt>提交人联系方式</dt>
+              <div>
+                <dt>创建人联系方式</dt>
                 <dd class="tabular-nums">{{ getMaskedBuyerContact(viewingOrder) }}</dd>
               </div>
             </dl>
@@ -1561,80 +1573,6 @@ useModalEsc([
           </button>
           <button type="button" class="crm-btn crm-btn-primary" @click="handleCreateOrderSubmit">
             确认创建并查看详情
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 弹窗：商业发票电子凭证预览 -->
-    <div v-if="showInvoiceModal && viewingOrder" class="modal-backdrop" @click.self="showInvoiceModal = false">
-      <div class="crm-card modal-card invoice-preview-modal" role="dialog" aria-modal="true" aria-label="电子商业发票预览">
-        <button
-          type="button"
-          class="crm-btn crm-btn-outline crm-btn-sm close-modal"
-          aria-label="关闭发票预览"
-          @click="showInvoiceModal = false"
-        >
-          <X :size="14" />
-        </button>
-        <div class="modal-head">
-          <h3>COMMERCIAL INVOICE · 电子商业发票</h3>
-          <p>发票编号：{{ getOrderInvoiceCode(viewingOrder) }} · 关联平台订单 {{ viewingOrder.orderNo }}</p>
-        </div>
-        <div class="modal-body invoice-sheet">
-          <div class="inv-head-bar">
-            <div>
-              <strong>SUNSHINE INTERNATIONAL RECYCLING PLATFORM</strong>
-              <div class="sub-text">正阳信息 · SUNSHINE 国际再生资源 B2B 交易平台</div>
-            </div>
-            <span class="crm-badge crm-badge-success">已开具生效</span>
-          </div>
-          <dl class="inv-grid">
-            <div>
-              <dt>付款方（Bill To）</dt>
-              <dd><strong>{{ viewingOrder.companyName }}</strong>（{{ viewingOrder.companyCode }}）</dd>
-            </div>
-            <div>
-              <dt>国家 / 地区</dt>
-              <dd>{{ viewingOrder.country }}</dd>
-            </div>
-            <div>
-              <dt>订单提交人</dt>
-              <dd>{{ viewingOrder.buyerContactName }}</dd>
-            </div>
-            <div>
-              <dt>开票金额</dt>
-              <dd class="tabular-nums inv-amt">{{ formatAmount(viewingOrder.currency, viewingOrder.paidAmount) }} ({{ viewingOrder.currency }})</dd>
-            </div>
-            <div>
-              <dt>服务项目</dt>
-              <dd>{{ viewingOrder.orderType }} · {{ viewingOrder.membershipTier }} 会员（{{ viewingOrder.durationYears }}）</dd>
-            </div>
-            <div>
-              <dt>服务周期</dt>
-              <dd class="tabular-nums">{{ viewingOrder.periodStart }} 至 {{ viewingOrder.periodEnd }}</dd>
-            </div>
-            <div>
-              <dt>支付方式</dt>
-              <dd>{{ viewingOrder.paymentMethod }}</dd>
-            </div>
-            <div>
-              <dt>支付流水凭证</dt>
-              <dd class="tabular-nums">{{ viewingOrder.transactionRef }}</dd>
-            </div>
-          </dl>
-        </div>
-        <div class="modal-foot">
-          <button
-            type="button"
-            class="crm-btn crm-btn-outline"
-            @click="copyOrderNo(getOrderInvoiceCode(viewingOrder))"
-          >
-            <Copy :size="13" />
-            复制发票号
-          </button>
-          <button type="button" class="crm-btn crm-btn-primary" @click="showInvoiceModal = false">
-            关闭预览
           </button>
         </div>
       </div>
@@ -2084,6 +2022,29 @@ useModalEsc([
   border: 1px solid #d6d3d1;
 }
 
+.dh-primary-metrics {
+  display: flex;
+  align-items: flex-end;
+  gap: 28px;
+  flex-wrap: wrap;
+  padding: 12px 0;
+  border-top: 1px dashed var(--crm-brand-border);
+  border-bottom: 1px dashed var(--crm-brand-border);
+}
+
+.dh-status-box.left-align,
+.dh-amount-box.left-align {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.dh-amount-inline {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .dh-amount-box {
   text-align: right;
   display: flex;
@@ -2258,6 +2219,10 @@ useModalEsc([
 
 .detail-dl-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.detail-dl > div.span-2-dl {
+  grid-column: span 2;
 }
 
 .entitlement-box {
