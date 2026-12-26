@@ -1209,7 +1209,7 @@ function createInitialAdminState() {
   ]
 
   const recycleRules: RecycleRulesConfig = {
-    meetingExecutionMode: 'auto_recycle',
+    meetingExecutionMode: 'remind_only_paused',
     leadRecycleEnabled: true,
     leadNoFirstContactDays: 7,
     leadNoFollowUpDays: 15,
@@ -1310,6 +1310,7 @@ function createInitialAdminState() {
     blockedDomains: ['shadowalloys.in', 'fake-scrap-escrow.org', 'bogus-shipping-lines.net'],
     riskKeywords: ['伪造提单', '虚假装柜检验证书', '诱导私人账户定金', 'OFAC制裁命中'],
     manualBlacklistRecords: [],
+    archivedCompanyData: {},
     updatedAt: '2026-12-24 09:00',
   }
 
@@ -1696,6 +1697,8 @@ function createInitialAdminState() {
     {
       id: 'ord-1',
       orderNo: 'ORD-20261225-8905',
+      orderSource: 'platform_sync',
+      createdByName: '官网买家自助下单',
       companyId: 'comp-apex',
       companyCode: 'CUS-2026-0012',
       companyName: 'Apex Global Recycling FZE',
@@ -1735,6 +1738,8 @@ function createInitialAdminState() {
     {
       id: 'ord-2',
       orderNo: 'ORD-20261224-8902',
+      orderSource: 'platform_sync',
+      createdByName: '官网买家自助下单',
       companyId: 'comp-meridian',
       companyCode: 'CUS-2026-0108',
       companyName: 'Meridian Plastics Inc.',
@@ -1773,6 +1778,8 @@ function createInitialAdminState() {
     {
       id: 'ord-3',
       orderNo: 'ORD-20261223-8903',
+      orderSource: 'platform_sync',
+      createdByName: '陈倩倩',
       companyId: 'comp-northstar',
       companyCode: 'CUS-2026-0205',
       companyName: 'Northstar Metal GmbH',
@@ -1811,6 +1818,8 @@ function createInitialAdminState() {
     {
       id: 'ord-4',
       orderNo: 'ORD-20261220-8876',
+      orderSource: 'platform_sync',
+      createdByName: '李志颖',
       companyId: 'comp-harbor',
       companyCode: 'CUS-2026-0142',
       companyName: 'Harbor Copper Recycling Ltd.',
@@ -1849,6 +1858,8 @@ function createInitialAdminState() {
     {
       id: 'ord-5',
       orderNo: 'ORD-20261212-8840',
+      orderSource: 'crm_manual',
+      createdByName: '单林涛',
       companyId: 'comp-westloop',
       companyCode: 'CUS-2026-0115',
       companyName: 'Westloop Metals LLC',
@@ -1886,6 +1897,8 @@ function createInitialAdminState() {
     {
       id: 'ord-6',
       orderNo: 'ORD-20261128-8795',
+      orderSource: 'platform_sync',
+      createdByName: '官网买家自助下单',
       companyId: 'comp-baltic',
       companyCode: 'CUS-2026-0278',
       companyName: 'Baltic Scrap Trading Sp. z o.o.',
@@ -1909,7 +1922,7 @@ function createInitialAdminState() {
       piNumber: 'PI-SUN-2026-1150',
       transactionRef: 're_3QWp11BalticRefund',
       invoiceStatus: '已作废',
-      crmSyncState: 'synced',
+      crmSyncState: 'revoked',
       createdAt: '2026-11-28 11:05',
       paidAt: '2026-11-28 11:07',
       lastSyncedAt: '2026-11-29 16:30',
@@ -2204,6 +2217,11 @@ function loadPersistedAdminState() {
         manualBlacklistRecords: Array.isArray(parsed.blacklistPolicy?.manualBlacklistRecords)
           ? parsed.blacklistPolicy.manualBlacklistRecords
           : defaults.blacklistPolicy.manualBlacklistRecords,
+        archivedCompanyData:
+          parsed.blacklistPolicy?.archivedCompanyData &&
+          typeof parsed.blacklistPolicy.archivedCompanyData === 'object'
+            ? parsed.blacklistPolicy.archivedCompanyData
+            : defaults.blacklistPolicy.archivedCompanyData,
       },
       syncTickets:
         Array.isArray(parsed.syncTickets) && parsed.syncTickets.length
@@ -3285,9 +3303,22 @@ export function useAdminState() {
     return false
   }
 
-  function resetAdminConfigToDefault() {
+  function resetAdminConfigToDefault(options?: {
+    includeOrdersAndBlacklist?: boolean
+    skipConfirm?: boolean
+  }) {
     if (!requireAdminAction('重置平台管理全部配置')) return
-    if (!window.confirm('确认重置平台配置及账号？共享业务数据与操作日志将保留。')) return
+    const includeOrdersAndBlacklist = Boolean(options?.includeOrdersAndBlacklist)
+    if (
+      !options?.skipConfirm &&
+      !window.confirm(
+        includeOrdersAndBlacklist
+          ? '确认将平台管理全部配置、订单与黑名单记录恢复为初始演示基线？操作日志将保留。'
+          : '确认重置组织权限、AI 模型、字段与回收规则为默认基线？（会员订单、黑名单记录与操作日志将保留）'
+      )
+    ) {
+      return
+    }
     const fresh = createInitialAdminState()
     const removed = new Set(
       adminState.accounts
@@ -3317,19 +3348,28 @@ export function useAdminState() {
     adminState.aiTemplates = fresh.aiTemplates
     adminState.fields = fresh.fields
     adminState.recycleRules = fresh.recycleRules
-    adminState.blacklistPolicy = fresh.blacklistPolicy
     adminState.syncTickets = fresh.syncTickets
-    adminState.platformOrders = fresh.platformOrders
+    if (includeOrdersAndBlacklist) {
+      adminState.blacklistPolicy = fresh.blacklistPolicy
+      adminState.platformOrders = fresh.platformOrders
+    }
     appendAuditLog({
       actionCategory: '账号权限变更',
       actionType: '系统与AI配置',
       targetEntity: '系统规则',
       riskLevel: 'critical',
       targetLabel: '平台管理配置',
-      summary: '恢复默认配置及账号，保留既有操作审计记录',
+      summary: includeOrdersAndBlacklist
+        ? '恢复全部默认配置、账号、订单与黑名单基线（保留操作日志）'
+        : '恢复默认系统配置与账号基线（保留会员订单、黑名单记录与操作日志）',
     })
 
-    notifyToast('已将【07 平台管理】全部规则、三级权限矩阵与模型配置恢复为默认演示基线！', 'info')
+    notifyToast(
+      includeOrdersAndBlacklist
+        ? '已将【07 平台管理】全部配置、订单与黑名单恢复为演示基线！'
+        : '已恢复默认系统配置（会员订单、黑名单记录与操作日志均已保留）！',
+      'info'
+    )
   }
 
   function setAccountPasswordByAdmin(

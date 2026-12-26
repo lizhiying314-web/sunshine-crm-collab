@@ -152,10 +152,110 @@ function getMaskedBuyerContact(ord: PlatformOrderItem): string {
 }
 
 function getOrderInvoiceCode(ord: PlatformOrderItem): string {
-  if (ord.invoiceStatus === '已开具 Commercial Invoice') {
+  if (ord.invoiceStatus === '已开具 Commercial Invoice' || ord.invoiceStatus === '已作废') {
     return ord.piNumber.replace(/^PI-/, 'INV-')
   }
   return ord.piNumber
+}
+
+function getOrderSourceLabel(ord: PlatformOrderItem): string {
+  if (ord.orderSource) {
+    return ord.orderSource === 'platform_sync' ? '官网平台同步' : 'CRM 后台创建'
+  }
+  const legacyPlatformIds = new Set(['ord-1', 'ord-2', 'ord-3', 'ord-4', 'ord-6'])
+  return legacyPlatformIds.has(ord.id) || ord.id.startsWith('ord-pull')
+    ? '官网平台同步'
+    : 'CRM 后台创建'
+}
+
+function getOrderCreatorLabel(ord: PlatformOrderItem): string {
+  if (ord.createdByName && ord.createdByName.trim()) return ord.createdByName
+  return getOrderSourceLabel(ord) === '官网平台同步' ? '官网买家自助下单' : ord.operatorName
+}
+
+function getOrderAmounts(ord: PlatformOrderItem) {
+  const listAmount = Number(ord.listAmount) || 0
+  const discountAmount = Math.max(0, Number(ord.discountAmount) || 0)
+  const payableAmount = listAmount > 0 ? Math.max(0, listAmount - discountAmount) : Math.max(0, Number(ord.paidAmount) || 0)
+  const actualPaidAmount =
+    ord.paymentStatus === 'paid' || ord.paymentStatus === 'refunded'
+      ? Math.max(0, Number(ord.paidAmount) || 0)
+      : 0
+  const refundedAmount = ord.paymentStatus === 'refunded' ? actualPaidAmount : 0
+  const netAmount = Math.max(0, actualPaidAmount - refundedAmount)
+
+  let heroLabel = `应付金额 (${ord.currency})`
+  let heroAmount = payableAmount
+  if (ord.paymentStatus === 'paid') {
+    heroLabel = `实付金额 (${ord.currency})`
+    heroAmount = actualPaidAmount
+  } else if (ord.paymentStatus === 'refunded') {
+    heroLabel = `已退金额 (${ord.currency})`
+    heroAmount = refundedAmount
+  }
+
+  return {
+    listAmount,
+    discountAmount,
+    payableAmount,
+    actualPaidAmount,
+    refundedAmount,
+    netAmount,
+    heroLabel,
+    heroAmount,
+  }
+}
+
+function getOrderEntitlementMeta(ord: PlatformOrderItem): {
+  flowText: string
+  flowDone: boolean
+  flowActive: boolean
+  badgeText: string
+  badgeCls: string
+} {
+  if (ord.paymentStatus === 'refunded' || ord.crmSyncState === 'revoked') {
+    return {
+      flowText: '已撤销 / 已冲正',
+      flowDone: false,
+      flowActive: false,
+      badgeText: '权益已撤销（已退款）',
+      badgeCls: 'crm-badge-danger',
+    }
+  }
+  if (ord.paymentStatus === 'cancelled') {
+    return {
+      flowText: '未发放（已关闭）',
+      flowDone: false,
+      flowActive: false,
+      badgeText: '订单已关闭',
+      badgeCls: 'crm-badge-neutral',
+    }
+  }
+  if (ord.paymentStatus === 'paid' && ord.crmSyncState === 'synced') {
+    return {
+      flowText: '已发放生效',
+      flowDone: true,
+      flowActive: false,
+      badgeText: '权益已同步至客户档案',
+      badgeCls: 'crm-badge-teal',
+    }
+  }
+  if (ord.paymentStatus === 'paid') {
+    return {
+      flowText: '待同步发放',
+      flowDone: false,
+      flowActive: true,
+      badgeText: '待同步权益',
+      badgeCls: 'crm-badge-warning',
+    }
+  }
+  return {
+    flowText: '待支付后发放',
+    flowDone: false,
+    flowActive: false,
+    badgeText: '未开通（待确认收款）',
+    badgeCls: 'crm-badge-neutral',
+  }
 }
 
 function openOrderInvoicePdf(ord: PlatformOrderItem) {
@@ -168,12 +268,24 @@ function openOrderInvoicePdf(ord: PlatformOrderItem) {
   const pdfUrl = URL.createObjectURL(blob)
   const opened = window.open(pdfUrl, '_blank', 'noopener,noreferrer')
   if (!opened) {
-    const a = document.createElement('a')
-    a.href = pdfUrl
-    a.download = `${invoiceNo}.pdf`
-    a.click()
-    notifyToast(`浏览器拦截了新标签页，已自动下载发票 PDF（${invoiceNo}.pdf）`, 'info')
+    notifyToast(`浏览器拦截了预览窗口，请允许弹窗或点击右侧「下载 PDF」保存（${invoiceNo}.pdf）`, 'warning')
   }
+  setTimeout(() => URL.revokeObjectURL(pdfUrl), 60_000)
+}
+
+function downloadOrderInvoicePdf(ord: PlatformOrderItem) {
+  if (ord.invoiceStatus !== '已开具 Commercial Invoice') {
+    notifyToast('该订单暂未开具电子商业发票', 'warning')
+    return
+  }
+  const invoiceNo = getOrderInvoiceCode(ord)
+  const blob = buildOrderInvoicePdfBlob(ord, invoiceNo)
+  const pdfUrl = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = pdfUrl
+  a.download = `${invoiceNo}.pdf`
+  a.click()
+  notifyToast(`已下载电子商业发票 PDF（${invoiceNo}.pdf）`)
   setTimeout(() => URL.revokeObjectURL(pdfUrl), 60_000)
 }
 
@@ -370,6 +482,8 @@ function handlePullPlatformOrders() {
     adminState.platformOrders.unshift({
       id: `ord-pull-${Date.now()}`,
       orderNo: demoOrderNo,
+      orderSource: 'platform_sync',
+      createdByName: '官网买家自助下单',
       companyId: cedar?.id || 'comp-cedar',
       companyCode: cedar?.companyCode || 'CUS-2026-0319',
       companyName: cedar?.name || 'Cedar Metals Corp.',
@@ -426,25 +540,72 @@ function handlePullPlatformOrders() {
   }
 }
 
-function confirmWirePaymentReceived(ord: PlatformOrderItem) {
+const PLACEHOLDER_TX_REFS = new Set(['', '待补充支付流水号', '等待买家安排付款', '-', '—'])
+
+function isValidTransactionRef(refStr: string): boolean {
+  const trimmed = (refStr || '').trim()
+  if (trimmed.length < 6) return false
+  if (PLACEHOLDER_TX_REFS.has(trimmed)) return false
+  return true
+}
+
+const verifyingOrder = ref<PlatformOrderItem | null>(null)
+const verifyForm = reactive({
+  transactionRef: '',
+  receivedAmount: 0,
+  verifyNote: '',
+})
+
+function openVerifyWireModal(ord: PlatformOrderItem) {
   if (!requireOrderAction('canEdit')) return
+  const amounts = getOrderAmounts(ord)
+  verifyingOrder.value = ord
+  verifyForm.transactionRef = isValidTransactionRef(ord.transactionRef) ? ord.transactionRef : ''
+  verifyForm.receivedAmount = amounts.payableAmount
+  verifyForm.verifyNote = ''
+}
+
+function confirmWirePaymentReceived() {
+  if (!requireOrderAction('canEdit')) return
+  const ord = verifyingOrder.value
+  if (!ord) return
+  const refCode = verifyForm.transactionRef.trim()
+  if (!isValidTransactionRef(refCode)) {
+    notifyToast('请填写有效的银行水单号 / 支付网关流水号（至少 6 位，不可使用占位说明）', 'warning')
+    return
+  }
+  const received = Number(verifyForm.receivedAmount)
+  if (!(received > 0)) {
+    notifyToast('请填写大于 0 的实际到账金额', 'warning')
+    return
+  }
+
   const now = formatNowTimestamp()
+  const verifier = store.currentUser.value.name
+  ord.transactionRef = refCode
+  ord.paidAmount = received
   ord.paymentStatus = 'paid'
   ord.paidAt = now
+  ord.verifiedByName = verifier
   ord.invoiceStatus = '已开具 Commercial Invoice'
   ord.lastSyncedAt = now
-  ord.syncLogs.push({
+  const noteSuffix = verifyForm.verifyNote.trim() ? `（备注：${verifyForm.verifyNote.trim()}）` : ''
+  ord.syncLogs.unshift({
     time: now,
-    actor: store.currentUser.value.name,
-    action: `核验银行电汇水单到账 ${formatAmount(ord.currency, ord.paidAmount)}，订单状态更新为【已支付】`,
+    actor: verifier,
+    action: `核验银行电汇水单（流水号 ${refCode}）实收 ${formatAmount(ord.currency, received)}，订单状态更新为【已支付】${noteSuffix}`,
   })
   appendAuditLog({
     actionCategory: '平台审核与同步',
+    actionType: '订单与会员核销',
+    targetEntity: '平台订单',
+    companyId: ord.companyId,
     riskLevel: 'sensitive',
     targetLabel: `${ord.orderNo} (${ord.companyName})`,
-    summary: `确认订单 ${ord.orderNo} 银行电汇水单核销到账 ${formatAmount(ord.currency, ord.paidAmount)}`,
+    summary: `确认订单 ${ord.orderNo} 水单核销到账 ${formatAmount(ord.currency, received)}，流水号：${refCode}${noteSuffix}`,
   })
-  notifyToast(`已确认订单 ${ord.orderNo} 到账！现在可一键同步开通客户会员周期。`)
+  verifyingOrder.value = null
+  notifyToast(`已核销订单 ${ord.orderNo} 到账 ${formatAmount(ord.currency, received)}！现在可一键同步开通客户会员周期。`)
 }
 
 function syncOrderToCompanyMembership(ord: PlatformOrderItem) {
@@ -453,39 +614,54 @@ function syncOrderToCompanyMembership(ord: PlatformOrderItem) {
     notifyToast('仅【已支付】状态的订单可同步开通客户会员周期', 'warning')
     return
   }
-  const now = formatNowTimestamp()
   const comp = store.state.companies.find((c) => c.id === ord.companyId)
-  if (comp) {
-    store.addMembershipPeriod(comp.id, {
-      periodLabel: `${ord.periodStart.slice(0, 4)}-${ord.periodEnd.slice(0, 4)} ${ord.membershipTier} (${ord.durationYears})`,
-      tier: ord.membershipTier,
-      grantType: ord.orderType === '升级补差' ? 'upgrade_diff' : 'paid_annual',
-      startDate: ord.periodStart,
-      endDate: ord.periodEnd,
-      amountUsd: ord.currency === 'USD' ? ord.paidAmount : Math.round(ord.paidAmount / 7.2),
-      approver: store.currentUser.value.name,
-      renewalStatus: ord.orderType === '到期续费' ? 'renewed' : 'converted_to_paid',
-      quotas: {
-        marketViewsLimit: ord.membershipTier === 'Bronze' ? 20 : 'Unlimited',
-        marketViewsUsed: 0,
-        leadsViewsLimit: ord.membershipTier === 'Bronze' ? 30 : 120,
-        leadsViewsUsed: 0,
-        activePostsCount: comp.sunshineLeadsPosts?.length ?? 0,
-        serviceDeliverables: ord.deliverablesSummary,
-      },
-      outcomes: {
-        validSupplyDemandPosts: comp.sunshineLeadsPosts?.length ?? 0,
-        unlockedPartners: 0,
-        directChatsInitiated: 0,
-        inquiriesReceived: 0,
-        effectiveReplies: 0,
-      },
+  if (!comp) {
+    ord.crmSyncState = 'sync_anomaly'
+    notifyToast(
+      `同步失败：未在 06 公司客户中找到关联档案（${ord.companyCode || ord.companyId}），请先核实客户档案后再同步！`,
+      'warning'
+    )
+    appendAuditLog({
+      actionCategory: '平台审核与同步',
+      actionType: '订单与会员核销',
+      targetEntity: '平台订单',
+      riskLevel: 'sensitive',
+      targetLabel: `${ord.orderNo} (${ord.companyName})`,
+      summary: `尝试同步会员权益失败：未找到对应客户档案（companyId=${ord.companyId}），状态保持未同步`,
     })
+    return
   }
+
+  const now = formatNowTimestamp()
+  store.addMembershipPeriod(comp.id, {
+    periodLabel: `${ord.periodStart.slice(0, 4)}-${ord.periodEnd.slice(0, 4)} ${ord.membershipTier} (${ord.durationYears})`,
+    tier: ord.membershipTier,
+    grantType: ord.orderType === '升级补差' ? 'upgrade_diff' : 'paid_annual',
+    startDate: ord.periodStart,
+    endDate: ord.periodEnd,
+    amountUsd: ord.currency === 'USD' ? ord.paidAmount : Math.round(ord.paidAmount / 7.2),
+    approver: store.currentUser.value.name,
+    renewalStatus: ord.orderType === '到期续费' ? 'renewed' : 'converted_to_paid',
+    quotas: {
+      marketViewsLimit: ord.membershipTier === 'Bronze' ? 20 : 'Unlimited',
+      marketViewsUsed: 0,
+      leadsViewsLimit: ord.membershipTier === 'Bronze' ? 30 : 120,
+      leadsViewsUsed: 0,
+      activePostsCount: comp.sunshineLeadsPosts?.length ?? 0,
+      serviceDeliverables: ord.deliverablesSummary,
+    },
+    outcomes: {
+      validSupplyDemandPosts: comp.sunshineLeadsPosts?.length ?? 0,
+      unlockedPartners: 0,
+      directChatsInitiated: 0,
+      inquiriesReceived: 0,
+      effectiveReplies: 0,
+    },
+  })
 
   ord.crmSyncState = 'synced'
   ord.lastSyncedAt = now
-  ord.syncLogs.push({
+  ord.syncLogs.unshift({
     time: now,
     actor: store.currentUser.value.name,
     action: `已将 ${ord.membershipTier}（${ord.durationYears}：${ord.periodStart} ~ ${ord.periodEnd}）会员权益同步写入 06 客户档案`,
@@ -493,6 +669,9 @@ function syncOrderToCompanyMembership(ord: PlatformOrderItem) {
 
   appendAuditLog({
     actionCategory: '平台审核与同步',
+    actionType: '订单与会员核销',
+    targetEntity: '平台订单',
+    companyId: comp.id,
     targetLabel: `${ord.orderNo} (${ord.companyName})`,
     summary: `将已支付订单 ${ord.orderNo} 同步写入客户「${ord.companyName}」会员周期档案（${ord.membershipTier} · ${ord.durationYears}）`,
   })
@@ -559,6 +738,32 @@ const selectableCompanies = computed(() =>
   store.state.companies.filter((c) => !c.isBlacklisted)
 )
 
+const activeOperators = computed(() =>
+  adminState.accounts.filter((x) => x.status === 'active' && x.role !== 'auditor')
+)
+
+function getTodayDateStr(): string {
+  return formatNowTimestamp().slice(0, 10)
+}
+
+function addDaysToDateStr(dateStr: string, days: number): string {
+  const m = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return getTodayDateStr()
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function generateUniqueOrderNo(): string {
+  const dateCompact = getTodayDateStr().replace(/-/g, '')
+  const existingNos = new Set(adminState.platformOrders.map((o) => o.orderNo))
+  for (let i = 0; i < 30; i++) {
+    const seq = String(Math.floor(1000 + Math.random() * 9000))
+    const candidate = `ORD-${dateCompact}-${seq}`
+    if (!existingNos.has(candidate)) return candidate
+  }
+  return `ORD-${dateCompact}-${String(Date.now()).slice(-4)}`
+}
+
 const tierDefaultPrices: Record<OrderMembershipTier, number> = {
   Bronze: 1980,
   Silver: 3800,
@@ -591,17 +796,18 @@ function syncPaidFromDiscount() {
 function openCreateOrderModal() {
   if (!requireOrderAction('canCreate')) return
   const firstComp = selectableCompanies.value[0]
+  const today = getTodayDateStr()
   createForm.companyId = firstComp?.id || ''
   createForm.orderType = '新签开通'
   createForm.membershipTier = 'Gold'
   createForm.yearCount = 1
-  createForm.periodStart = '2026-12-25'
+  createForm.periodStart = today
   createForm.paymentMethod = '国际电汇 (T/T Wire)'
   createForm.paymentStatus = 'pending_verify'
   createForm.currency = 'USD'
   createForm.discountAmount = 0
   createForm.invoiceStatus = '待开票'
-  createForm.piNumber = `PI-SUN-2026-${Math.floor(1300 + Math.random() * 600)}`
+  createForm.piNumber = `PI-SUN-${today.slice(0, 4)}-${Math.floor(1300 + Math.random() * 600)}`
   createForm.transactionRef = ''
   createForm.remark = ''
   onCreateCompanyChange()
@@ -612,10 +818,30 @@ function openCreateOrderModal() {
 function onCreateCompanyChange() {
   const comp = store.state.companies.find((c) => c.id === createForm.companyId)
   if (!comp) return
-  if (comp.ownerName) createForm.operatorName = comp.ownerName
+  const activeOwner = activeOperators.value.find((a) => a.name === comp.ownerName)
+  if (activeOwner) {
+    createForm.operatorName = activeOwner.name
+  } else if (!activeOperators.value.some((a) => a.name === createForm.operatorName)) {
+    createForm.operatorName = activeOperators.value[0]?.name || store.currentUser.value.name
+  }
   const primaryCt = comp.contacts.find((ct) => ct.isPrimary) || comp.contacts[0]
   createForm.buyerContactName = primaryCt?.name || 'Procurement Desk'
   createForm.buyerContactEmail = primaryCt?.email || 'billing@buyer.example.com'
+  onCreateOrderTypeChange()
+}
+
+function onCreateOrderTypeChange() {
+  const comp = store.state.companies.find((c) => c.id === createForm.companyId)
+  if (createForm.orderType === '到期续费' && comp?.membershipExpireDate) {
+    createForm.periodStart = addDaysToDateStr(comp.membershipExpireDate, 1)
+    syncPeriodEndFromStart()
+  }
+}
+
+function onCreatePaymentStatusChange() {
+  if (createForm.paymentStatus === 'unpaid' && createForm.invoiceStatus === '已开具 Commercial Invoice') {
+    createForm.invoiceStatus = '待开票'
+  }
 }
 
 function handleCreateOrderSubmit() {
@@ -625,43 +851,74 @@ function handleCreateOrderSubmit() {
     notifyToast('请选择订单关联的公司客户', 'warning')
     return
   }
-  if (!(createForm.paidAmount > 0)) {
-    notifyToast('请输入大于 0 的实付订单金额', 'warning')
+  const operatorAcc = activeOperators.value.find((a) => a.name === createForm.operatorName)
+  if (!operatorAcc) {
+    notifyToast('客户归属人必须为在职启用状态的非审核员工', 'warning')
+    return
+  }
+  if (!createForm.periodStart || !createForm.periodEnd || createForm.periodStart > createForm.periodEnd) {
+    notifyToast('会员生效开始日期不能晚于结束日期', 'warning')
+    return
+  }
+  const listAmt = Number(createForm.listAmount)
+  const discountAmt = Number(createForm.discountAmount) || 0
+  if (!(listAmt > 0)) {
+    notifyToast('标准挂牌价必须大于 0', 'warning')
+    return
+  }
+  if (discountAmt < 0 || discountAmt > listAmt) {
+    notifyToast('优惠减免金额须在 0 与标准挂牌价之间', 'warning')
+    return
+  }
+  const expectedPayable = Math.max(0, listAmt - discountAmt)
+  const paidAmt = Number(createForm.paidAmount)
+  if (!(paidAmt > 0)) {
+    notifyToast('请输入大于 0 的应付 / 实付订单金额', 'warning')
+    return
+  }
+  if (createForm.paymentStatus === 'paid' && !isValidTransactionRef(createForm.transactionRef)) {
+    notifyToast('【已支付】订单必须填写有效的支付流水号 / 银行水单号（至少 6 位）', 'warning')
+    return
+  }
+  if (createForm.paymentStatus === 'unpaid' && createForm.invoiceStatus === '已开具 Commercial Invoice') {
+    notifyToast('【待支付】订单不可标记为「已开具 Commercial Invoice」，请先确认收款', 'warning')
     return
   }
 
   const now = formatNowTimestamp()
-  const seq = String(Math.floor(8920 + Math.random() * 900))
-  const orderNo = `ORD-20261225-${seq}`
-  const operatorAcc = adminState.accounts.find((a) => a.name === createForm.operatorName)
+  const orderNo = generateUniqueOrderNo()
   const primaryCt = comp.contacts.find((ct) => ct.isPrimary) || comp.contacts[0]
+  const txRefClean = createForm.transactionRef.trim()
 
   const newOrd: PlatformOrderItem = {
-    id: `ord-${Date.now()}`,
+    id: `ord-crm-${Date.now()}`,
     orderNo,
+    orderSource: 'crm_manual',
+    createdByName: store.currentUser.value.name,
+    verifiedByName: createForm.paymentStatus === 'paid' ? store.currentUser.value.name : undefined,
     companyId: comp.id,
     companyCode: comp.companyCode,
     companyName: comp.name,
     country: `${comp.country} · ${comp.city}`,
     buyerContactName: createForm.buyerContactName.trim() || primaryCt?.name || 'Procurement Desk',
     buyerContactEmail: createForm.buyerContactEmail.trim() || primaryCt?.email || 'billing@buyer.example.com',
-    operatorName: createForm.operatorName,
-    operatorDept: operatorAcc?.department || comp.department || '国际业务一部',
+    operatorName: operatorAcc.name,
+    operatorDept: operatorAcc.department || comp.department || '国际业务一部',
     orderType: createForm.orderType,
     membershipTier: createForm.membershipTier,
     durationYears: `${createForm.yearCount} 年`,
     yearCount: createForm.yearCount,
-    periodStart: createForm.periodStart || '2026-12-25',
-    periodEnd: createForm.periodEnd || '2027-12-24',
+    periodStart: createForm.periodStart,
+    periodEnd: createForm.periodEnd,
     paymentMethod: createForm.paymentMethod,
     paymentStatus: createForm.paymentStatus,
     currency: createForm.currency,
-    listAmount: Number(createForm.listAmount) || createForm.paidAmount,
-    discountAmount: Number(createForm.discountAmount) || 0,
-    paidAmount: Number(createForm.paidAmount),
-    piNumber: createForm.piNumber.trim() || `PI-SUN-2026-${seq}`,
-    transactionRef: createForm.transactionRef.trim() || '待补充支付流水号',
-    invoiceStatus: createForm.invoiceStatus,
+    listAmount: listAmt,
+    discountAmount: discountAmt,
+    paidAmount: createForm.paymentStatus === 'paid' ? paidAmt : expectedPayable,
+    piNumber: createForm.piNumber.trim() || `PI-SUN-${now.slice(0, 4)}-${orderNo.slice(-4)}`,
+    transactionRef: txRefClean || (createForm.paymentStatus === 'unpaid' ? '等待买家安排付款' : '待补充支付流水号'),
+    invoiceStatus: createForm.paymentStatus === 'unpaid' ? '待开票' : createForm.invoiceStatus,
     crmSyncState: 'pending_sync',
     createdAt: now,
     paidAt: createForm.paymentStatus === 'paid' ? now : null,
@@ -682,9 +939,11 @@ function handleCreateOrderSubmit() {
   appendAuditLog({
     actionCategory: '平台审核与同步',
     actionType: '订单与会员核销',
+    targetEntity: '平台订单',
+    companyId: comp.id,
     riskLevel: 'sensitive',
     targetLabel: `${orderNo} (${comp.name})`,
-    summary: `创建会员订单 ${orderNo}：${createForm.membershipTier} ${createForm.yearCount}年，金额 ${formatAmount(newOrd.currency, newOrd.paidAmount)}，操作人：${newOrd.operatorName}`,
+    summary: `创建会员订单 ${orderNo}：${createForm.membershipTier} ${createForm.yearCount}年，应付 ${formatAmount(newOrd.currency, expectedPayable)}，状态：${getPaymentStatusMeta(newOrd.paymentStatus).label}，归属人：${newOrd.operatorName}`,
   })
   showCreateModal.value = false
   selectedOrderId.value = newOrd.id
@@ -756,6 +1015,10 @@ function exportOrdersCsv() {
 
 useModalEsc([
   () => {
+    if (verifyingOrder.value) {
+      verifyingOrder.value = null
+      return true
+    }
     if (showContactModal.value) {
       showContactModal.value = false
       return true
@@ -786,10 +1049,10 @@ useModalEsc([
 
         <div class="detail-top-actions">
           <button
-            v-if="viewingOrder.paymentStatus === 'pending_verify'"
+            v-if="viewingOrder.paymentStatus === 'pending_verify' || viewingOrder.paymentStatus === 'unpaid'"
             type="button"
             class="crm-btn crm-btn-teal crm-btn-sm"
-            @click="confirmWirePaymentReceived(viewingOrder)"
+            @click="openVerifyWireModal(viewingOrder)"
           >
             <CheckCircle2 :size="14" />
             确认水单核销到账
@@ -824,15 +1087,15 @@ useModalEsc([
             </button>
             <span class="crm-badge crm-badge-brand">{{ viewingOrder.orderType }}</span>
             <span class="dh-source-tag">
-              {{ viewingOrder.id.startsWith('ord-1') || viewingOrder.id.startsWith('ord-pull') ? '官网平台同步' : 'CRM 后台创建' }}
+              {{ getOrderSourceLabel(viewingOrder) }}
             </span>
           </div>
 
           <div class="dh-primary-metrics">
             <div class="dh-amount-box left-align tabular-nums">
-              <span class="dh-hl-label">支付金额 ({{ viewingOrder.currency }})</span>
+              <span class="dh-hl-label">{{ getOrderAmounts(viewingOrder).heroLabel }}</span>
               <div class="dh-amount-inline">
-                <strong class="dh-amount-lg">{{ formatAmount(viewingOrder.currency, viewingOrder.paidAmount) }}</strong>
+                <strong class="dh-amount-lg">{{ formatAmount(viewingOrder.currency, getOrderAmounts(viewingOrder).heroAmount) }}</strong>
                 <small v-if="viewingOrder.discountAmount > 0">
                   原价 {{ formatAmount(viewingOrder.currency, viewingOrder.listAmount) }} · 减免 {{ formatAmount(viewingOrder.currency, viewingOrder.discountAmount) }}
                 </small>
@@ -928,19 +1191,19 @@ useModalEsc([
           <div
             class="flow-step"
             :class="{
-              done: viewingOrder.crmSyncState === 'synced' && viewingOrder.paymentStatus === 'paid',
-              active: viewingOrder.paymentStatus === 'paid' && viewingOrder.crmSyncState !== 'synced',
+              done: getOrderEntitlementMeta(viewingOrder).flowDone,
+              active: getOrderEntitlementMeta(viewingOrder).flowActive,
             }"
           >
             <div class="flow-node">
               <span class="flow-dot">
-                <Check v-if="viewingOrder.crmSyncState === 'synced' && viewingOrder.paymentStatus === 'paid'" :size="13" />
+                <Check v-if="getOrderEntitlementMeta(viewingOrder).flowDone" :size="13" />
                 <template v-else>5</template>
               </span>
             </div>
             <div class="flow-meta">
               <strong>权益发放</strong>
-              <small>{{ viewingOrder.crmSyncState === 'synced' && viewingOrder.paymentStatus === 'paid' ? '已发放生效' : '待同步发放' }}</small>
+              <small>{{ getOrderEntitlementMeta(viewingOrder).flowText }}</small>
             </div>
           </div>
         </div>
@@ -958,9 +1221,9 @@ useModalEsc([
               </h4>
               <span
                 class="crm-badge"
-                :class="viewingOrder.crmSyncState === 'synced' ? 'crm-badge-teal' : 'crm-badge-warning'"
+                :class="getOrderEntitlementMeta(viewingOrder).badgeCls"
               >
-                {{ viewingOrder.crmSyncState === 'synced' ? '权益已同步至客户档案' : '待同步权益' }}
+                {{ getOrderEntitlementMeta(viewingOrder).badgeText }}
               </span>
             </div>
             <dl class="detail-dl detail-dl-3">
@@ -1037,24 +1300,39 @@ useModalEsc([
               <div>
                 <dt>商业发票号 (Invoice)</dt>
                 <dd class="tabular-nums mono-inline">
-                  {{ viewingOrder.invoiceStatus === '已开具 Commercial Invoice' ? getOrderInvoiceCode(viewingOrder) : '暂未开具' }}
+                  <template v-if="viewingOrder.invoiceStatus === '已开具 Commercial Invoice'">
+                    {{ getOrderInvoiceCode(viewingOrder) }}
+                  </template>
+                  <template v-else-if="viewingOrder.invoiceStatus === '已作废'">
+                    {{ getOrderInvoiceCode(viewingOrder) }}（已作废）
+                  </template>
+                  <template v-else>暂未开具</template>
                 </dd>
               </div>
               <div class="full-dl">
-                <dt>查看发票（PDF）</dt>
+                <dt>商业发票（PDF）</dt>
                 <dd>
-                  <button
-                    v-if="viewingOrder.invoiceStatus === '已开具 Commercial Invoice'"
-                    type="button"
-                    class="invoice-view-link"
-                    @click="openOrderInvoicePdf(viewingOrder)"
-                  >
-                    <FileText :size="14" />
-                    打开电子商业发票 PDF（{{ getOrderInvoiceCode(viewingOrder) }}.pdf）
-                    <ExternalLink :size="12" />
-                  </button>
+                  <div v-if="viewingOrder.invoiceStatus === '已开具 Commercial Invoice'" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                    <button
+                      type="button"
+                      class="invoice-view-link"
+                      @click="openOrderInvoicePdf(viewingOrder)"
+                    >
+                      <FileText :size="14" />
+                      预览发票 PDF（{{ getOrderInvoiceCode(viewingOrder) }}.pdf）
+                      <ExternalLink :size="12" />
+                    </button>
+                    <button
+                      type="button"
+                      class="crm-btn crm-btn-outline crm-btn-sm"
+                      @click="downloadOrderInvoicePdf(viewingOrder)"
+                    >
+                      <Download :size="13" />
+                      下载 PDF
+                    </button>
+                  </div>
                   <span v-else class="invoice-pending-tag">
-                    {{ viewingOrder.invoiceStatus === '已作废' ? '发票已作废，无有效 PDF 文档' : '暂未开具商业发票（到账开票后可直接打开 PDF 文档）' }}
+                    {{ viewingOrder.invoiceStatus === '已作废' ? '发票已作废，原发票编号保留备查' : '暂未开具商业发票（确认到账开票后可预览或下载 PDF）' }}
                   </span>
                 </dd>
               </div>
@@ -1064,7 +1342,7 @@ useModalEsc([
             <div class="amount-breakdown-bar tabular-nums">
               <div class="ab-cell">
                 <span>标准挂牌价</span>
-                <strong>{{ formatAmount(viewingOrder.currency, viewingOrder.listAmount) }}</strong>
+                <strong>{{ formatAmount(viewingOrder.currency, getOrderAmounts(viewingOrder).listAmount) }}</strong>
               </div>
               <div class="ab-cell">
                 <span>优惠减免</span>
@@ -1072,9 +1350,28 @@ useModalEsc([
                   {{ viewingOrder.discountAmount > 0 ? `- ${formatAmount(viewingOrder.currency, viewingOrder.discountAmount)}` : formatAmount(viewingOrder.currency, 0) }}
                 </strong>
               </div>
+              <div class="ab-cell">
+                <span>应付总额</span>
+                <strong>{{ formatAmount(viewingOrder.currency, getOrderAmounts(viewingOrder).payableAmount) }}</strong>
+              </div>
               <div class="ab-cell ab-final">
-                <span>实付总额 ({{ viewingOrder.currency }})</span>
-                <strong>{{ formatAmount(viewingOrder.currency, viewingOrder.paidAmount) }}</strong>
+                <span>
+                  {{
+                    viewingOrder.paymentStatus === 'refunded'
+                      ? `净收款 (${viewingOrder.currency} · 已全额退款)`
+                      : `实付到账 (${viewingOrder.currency})`
+                  }}
+                </span>
+                <strong>
+                  {{
+                    formatAmount(
+                      viewingOrder.currency,
+                      viewingOrder.paymentStatus === 'refunded'
+                        ? getOrderAmounts(viewingOrder).netAmount
+                        : getOrderAmounts(viewingOrder).actualPaidAmount
+                    )
+                  }}
+                </strong>
               </div>
             </div>
           </section>
@@ -1126,7 +1423,7 @@ useModalEsc([
                 </dd>
               </div>
               <div>
-                <dt>订单创建人</dt>
+                <dt>签约联系人</dt>
                 <dd class="contact-jump-row">
                   <button
                     type="button"
@@ -1146,8 +1443,17 @@ useModalEsc([
                 </dd>
               </div>
               <div>
-                <dt>创建人联系方式</dt>
+                <dt>签约人联系方式</dt>
                 <dd class="tabular-nums">{{ getMaskedBuyerContact(viewingOrder) }}</dd>
+              </div>
+              <div>
+                <dt>订单创建人</dt>
+                <dd>
+                  <strong>{{ getOrderCreatorLabel(viewingOrder) }}</strong>
+                  <span v-if="viewingOrder.verifiedByName" class="owner-dept-sub">
+                    · 核销人：{{ viewingOrder.verifiedByName }}
+                  </span>
+                </dd>
               </div>
             </dl>
           </section>
@@ -1418,7 +1724,7 @@ useModalEsc([
             <span>客户归属人 *</span>
             <select v-model="createForm.operatorName" class="crm-select">
               <option
-                v-for="a in adminState.accounts.filter((x) => x.role !== 'auditor')"
+                v-for="a in activeOperators"
                 :key="a.id"
                 :value="a.name"
               >
@@ -1429,7 +1735,7 @@ useModalEsc([
 
           <label class="field-item">
             <span>订单业务类型 *</span>
-            <select v-model="createForm.orderType" class="crm-select">
+            <select v-model="createForm.orderType" class="crm-select" @change="onCreateOrderTypeChange">
               <option value="新签开通">新签开通</option>
               <option value="到期续费">到期续费</option>
               <option value="升级补差">升级补差</option>
@@ -1488,7 +1794,7 @@ useModalEsc([
 
           <label class="field-item">
             <span>支付状态 *</span>
-            <select v-model="createForm.paymentStatus" class="crm-select">
+            <select v-model="createForm.paymentStatus" class="crm-select" @change="onCreatePaymentStatusChange">
               <option value="pending_verify">水单待核销</option>
               <option value="paid">已支付</option>
               <option value="unpaid">待支付</option>
@@ -1518,7 +1824,7 @@ useModalEsc([
           </label>
 
           <label class="field-item">
-            <span>实付订单金额 *</span>
+            <span>{{ createForm.paymentStatus === 'paid' ? '实付到账金额 *' : '应付订单金额 *' }}</span>
             <input v-model.number="createForm.paidAmount" type="number" min="1" class="crm-input tabular-nums" />
           </label>
 
@@ -1566,6 +1872,62 @@ useModalEsc([
           </button>
           <button type="button" class="crm-btn crm-btn-primary" @click="handleCreateOrderSubmit">
             确认创建并查看详情
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗：水单核销到账确认（强制填写有效流水号与实收金额） -->
+    <div v-if="verifyingOrder" class="modal-backdrop" @click.self="verifyingOrder = null">
+      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="确认水单核销到账" style="width: min(520px, 100%)">
+        <button
+          type="button"
+          class="crm-btn crm-btn-outline crm-btn-sm close-modal"
+          aria-label="关闭核销弹窗"
+          @click="verifyingOrder = null"
+        >
+          <X :size="14" />
+        </button>
+        <div class="modal-head">
+          <h3>确认水单核销到账</h3>
+          <p>
+            订单 <strong>{{ verifyingOrder.orderNo }}</strong> · {{ verifyingOrder.companyName }}（应付
+            {{ formatAmount(verifyingOrder.currency, getOrderAmounts(verifyingOrder).payableAmount) }}）
+          </p>
+        </div>
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
+          <label class="field-item">
+            <span>银行水单号 / 支付网关流水号 *</span>
+            <input
+              v-model="verifyForm.transactionRef"
+              class="crm-input tabular-nums"
+              placeholder="请输入真实银行电汇水单号或支付流水号（至少 6 位）"
+            />
+          </label>
+          <label class="field-item">
+            <span>实收到账金额 ({{ verifyingOrder.currency }}) *</span>
+            <input
+              v-model.number="verifyForm.receivedAmount"
+              type="number"
+              min="1"
+              step="0.01"
+              class="crm-input tabular-nums"
+            />
+          </label>
+          <label class="field-item">
+            <span>核销备注（选填）</span>
+            <input
+              v-model="verifyForm.verifyNote"
+              class="crm-input"
+              placeholder="如：已核对入账水单原件与银行回单"
+            />
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="verifyingOrder = null">取消</button>
+          <button type="button" class="crm-btn crm-btn-teal" @click="confirmWirePaymentReceived">
+            <CheckCircle2 :size="14" />
+            确认到账并开具发票
           </button>
         </div>
       </div>
@@ -2259,7 +2621,7 @@ useModalEsc([
 
 .amount-breakdown-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 10px;
   padding: 12px 14px;
   border-radius: 10px;

@@ -411,13 +411,19 @@ function collectHandover(name: string) {
   }
   const companyIds = new Set(assets.companies.map(c => c.id))
   const leadIds = new Set(assets.leads.map(l => l.id))
-  const deals = store.state.companies.flatMap(c => c.deals.filter(d =>
-    d.ownerName === name && d.stage !== '赢单开通' && d.stage !== '未成交'
-  ))
+  const dealCompanyMap = new Map<string, { companyId: string; companyName: string }>()
+  const deals = store.state.companies.flatMap(c =>
+    c.deals
+      .filter(d => d.ownerName === name && d.stage !== '赢单开通' && d.stage !== '未成交')
+      .map(d => {
+        dealCompanyMap.set(d.id, { companyId: c.id, companyName: c.name })
+        return d
+      })
+  )
   const tasks = store.state.tasks.filter(t => t.status !== 'completed' &&
     (t.ownerName === name || (t.targetType === 'company' ? companyIds : leadIds).has(t.targetId)))
   const segments = store.state.companySegments.filter(s => s.ownerName === name)
-  return { ...assets, deals, tasks, segments }
+  return { ...assets, deals, tasks, segments, dealCompanyMap }
 }
 
 const handingOver = ref<AdminAccountItem | null>(null)
@@ -571,6 +577,74 @@ function toggleIdInList(list: string[], id: string) {
   const idx = list.indexOf(id)
   if (idx >= 0) list.splice(idx, 1)
   else list.push(id)
+}
+
+function getLinkedItemsForCompany(companyId: string) {
+  const assets = handoverAssets.value
+  if (!assets) return { dealIds: [] as string[], taskIds: [] as string[] }
+  const dealIds = assets.deals
+    .filter((d) => assets.dealCompanyMap.get(d.id)?.companyId === companyId)
+    .map((d) => d.id)
+  const taskIds = assets.tasks
+    .filter((t) => t.targetType === 'company' && t.targetId === companyId)
+    .map((t) => t.id)
+  return { dealIds, taskIds }
+}
+
+// 勾选/取消公司时，默认联动同步勾选/取消该公司名下的在跟商机与未结日程，避免客户和日程归属割裂
+function toggleCompanyHandover(companyId: string) {
+  const wasSelected = selectedCompanyIds.value.includes(companyId)
+  toggleIdInList(selectedCompanyIds.value, companyId)
+  const { dealIds, taskIds } = getLinkedItemsForCompany(companyId)
+  if (!wasSelected) {
+    let linkedCount = 0
+    for (const id of dealIds) {
+      if (!selectedDealIds.value.includes(id)) {
+        selectedDealIds.value.push(id)
+        linkedCount += 1
+      }
+    }
+    for (const id of taskIds) {
+      if (!selectedTaskIds.value.includes(id)) {
+        selectedTaskIds.value.push(id)
+        linkedCount += 1
+      }
+    }
+    if (linkedCount > 0) {
+      notifyToast(`已自动联动勾选该公司关联的 ${dealIds.length} 个商机与 ${taskIds.length} 条未结日程`, 'info')
+    }
+  } else {
+    if (dealIds.length) {
+      const set = new Set(dealIds)
+      selectedDealIds.value = selectedDealIds.value.filter((id) => !set.has(id))
+    }
+    if (taskIds.length) {
+      const set = new Set(taskIds)
+      selectedTaskIds.value = selectedTaskIds.value.filter((id) => !set.has(id))
+    }
+  }
+}
+
+const unlinkedCompanyWarning = computed(() => {
+  if (handoverMode.value !== 'partial' || !handoverAssets.value) return ''
+  let missingDeals = 0
+  let missingTasks = 0
+  for (const cid of selectedCompanyIds.value) {
+    const { dealIds, taskIds } = getLinkedItemsForCompany(cid)
+    missingDeals += dealIds.filter((id) => !selectedDealIds.value.includes(id)).length
+    missingTasks += taskIds.filter((id) => !selectedTaskIds.value.includes(id)).length
+  }
+  if (!missingDeals && !missingTasks) return ''
+  return `注意：已选移交的公司名下还有 ${missingDeals} 个在跟商机、${missingTasks} 条未结日程未被勾选，如不一起移交将导致客户与跟进任务归属分离。`
+})
+
+function syncUnlinkedCompanyAssets() {
+  for (const cid of selectedCompanyIds.value) {
+    const { dealIds, taskIds } = getLinkedItemsForCompany(cid)
+    for (const id of dealIds) if (!selectedDealIds.value.includes(id)) selectedDealIds.value.push(id)
+    for (const id of taskIds) if (!selectedTaskIds.value.includes(id)) selectedTaskIds.value.push(id)
+  }
+  notifyToast('已将已选公司关联的全部商机与未结日程补全勾选！')
 }
 
 function selectAllHandover(selectAll: boolean) {
@@ -1415,13 +1489,20 @@ useModalEsc([
             </div>
           </div>
 
+          <div v-if="unlinkedCompanyWarning" class="ho-link-warn" role="alert">
+            <span>{{ unlinkedCompanyWarning }}</span>
+            <button type="button" class="crm-btn crm-btn-soft crm-btn-sm" @click="syncUnlinkedCompanyAssets">
+              一键补全联动勾选
+            </button>
+          </div>
+
           <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'companies') && filteredHoCompanies.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>公司客户（显示 {{ filteredHoCompanies.length }} / 已选 {{ handoverMode === 'all' ? handoverAssets.companies.length : selectedCompanyIds.length }} 家）</strong>
+              <strong>公司客户（显示 {{ filteredHoCompanies.length }} / 已选 {{ handoverMode === 'all' ? handoverAssets.companies.length : selectedCompanyIds.length }} 家；勾选公司自动联动商机与未结日程）</strong>
             </div>
             <div class="ho-check-grid">
               <label v-for="c in filteredHoCompanies" :key="c.id" class="ho-check-item" :class="{ picked: handoverMode === 'all' || selectedCompanyIds.includes(c.id) }">
-                <input type="checkbox" :disabled="handoverMode === 'all'" :checked="handoverMode === 'all' || selectedCompanyIds.includes(c.id)" @change="toggleIdInList(selectedCompanyIds, c.id)" />
+                <input type="checkbox" :disabled="handoverMode === 'all'" :checked="handoverMode === 'all' || selectedCompanyIds.includes(c.id)" @change="toggleCompanyHandover(c.id)" />
                 <span><strong>{{ c.name }}</strong><small>{{ c.country }} · {{ c.currentTier }} · {{ c.companyCode }}</small></span>
                 <em class="ho-state-tag">{{ handoverMode === 'all' || selectedCompanyIds.includes(c.id) ? '移交' : '保留' }}</em>
               </label>
@@ -1596,6 +1677,7 @@ useModalEsc([
 .action-menu button:hover { background:#f1f5f9 }
 .action-menu button:disabled { opacity:.45; cursor:not-allowed }
 .handover-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 14px; border-radius:8px; background:#F5F2EC; border:1px solid #E5E0D8; font-size:12.5px; color:#57534E }
+.ho-link-warn { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 14px; border-radius:8px; background:#FFFBEB; border:1px solid #F5D093; color:#92400E; font-size:12.5px }
 .ho-filter-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
 .ho-kw { flex:1 1 160px; height:32px; font-size:12.5px }
 .ho-sel { height:32px; font-size:12.5px; padding-inline:8px }

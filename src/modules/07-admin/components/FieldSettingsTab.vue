@@ -109,13 +109,22 @@ function toggleFormVisible(f: CrmFieldConfig) {
     return
   }
   f.visibleInForm = !f.visibleInForm
+  let autoClearedRequired = false
+  if (!f.visibleInForm && f.required) {
+    f.required = false
+    autoClearedRequired = true
+  }
   f.updatedAt = formatNowTimestamp().slice(0, 10)
   appendAuditLog({
     actionCategory: '字段与字典设置',
     targetLabel: `${activeEntity.value === 'company' ? '06公司客户' : '05线索库'} · ${f.label}`,
-    summary: `切换字段「${f.label} (${f.fieldKey})」表单录入状态为：${f.visibleInForm ? '展示' : '隐藏'}`,
+    summary: `切换字段「${f.label} (${f.fieldKey})」表单录入状态为：${f.visibleInForm ? '展示' : '隐藏'}${autoClearedRequired ? '（已同步取消必填校验，防止隐藏字段阻塞表单提交）' : ''}`,
   })
-  notifyToast(`字段「${f.label}」已设为表单${f.visibleInForm ? '展示' : '隐藏'}`)
+  notifyToast(
+    autoClearedRequired
+      ? `字段「${f.label}」已设为隐藏，并自动取消必填校验（避免隐藏后无法提交表单）`
+      : `字段「${f.label}」已设为表单${f.visibleInForm ? '展示' : '隐藏'}`
+  )
 }
 
 function toggleTableVisible(f: CrmFieldConfig, event?: Event) {
@@ -135,6 +144,11 @@ function toggleRequired(f: CrmFieldConfig, event?: Event) {
   if (f.coreLocked) {
     if (event) (event.target as HTMLInputElement).checked = f.required
     notifyToast(`核心主档主键字段「${f.label}」必须保持必填`, 'warning')
+    return
+  }
+  if (!f.required && !f.visibleInForm) {
+    if (event) (event.target as HTMLInputElement).checked = false
+    notifyToast(`字段「${f.label}」当前处于表单隐藏状态，请先开启「表单展示」再设为必填！`, 'warning')
     return
   }
   f.required = !f.required
@@ -247,6 +261,11 @@ function saveFieldModal() {
 
   if (needsDict && (!parsedOptions || parsedOptions.length === 0)) {
     notifyToast('单选或多选字段请至少填写一个字典选项', 'warning')
+    return
+  }
+
+  if (!fieldForm.visibleInForm && fieldForm.required) {
+    notifyToast('隐藏字段不可同时设为必填，请取消勾选「设为必填」或开启「表单展示」', 'warning')
     return
   }
 
@@ -511,7 +530,8 @@ useModalEsc([
                 <input
                   type="checkbox"
                   :checked="fld.required"
-                  :disabled="fld.coreLocked || !isCurrentUserAdmin()"
+                  :disabled="fld.coreLocked || !fld.visibleInForm || !isCurrentUserAdmin()"
+                  :title="!fld.visibleInForm ? '表单隐藏字段不可设为必填' : undefined"
                   @change="toggleRequired(fld, $event)"
                 />
               </td>
@@ -677,6 +697,7 @@ useModalEsc([
                 v-model="fieldForm.visibleInForm"
                 type="checkbox"
                 :disabled="Boolean(editingFieldObj?.coreLocked)"
+                @change="() => { if (!fieldForm.visibleInForm) fieldForm.required = false }"
               />
               在新建/编辑表单中展示
             </label>
@@ -685,9 +706,9 @@ useModalEsc([
               <input
                 v-model="fieldForm.required"
                 type="checkbox"
-                :disabled="Boolean(editingFieldObj?.coreLocked)"
+                :disabled="Boolean(editingFieldObj?.coreLocked) || !fieldForm.visibleInForm"
               />
-              设为必填校验字段
+              设为必填校验字段{{ !fieldForm.visibleInForm ? '（隐藏态不可必填）' : '' }}
             </label>
           </div>
         </div>

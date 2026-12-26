@@ -75,8 +75,23 @@ const drilledCategoryId = ref<string | null>(null)
 const menuSearch = ref('')
 const secondColCollapsed = ref(false)
 const showMeetingNotes = ref(false)
+const showResetModal = ref(false)
+const resetIncludeOrdersAndBlacklist = ref(false)
 const configVersion = ref(0)
 watch(() => adminState.accounts, () => { configVersion.value++ })
+
+function openResetDialog() {
+  resetIncludeOrdersAndBlacklist.value = false
+  showResetModal.value = true
+}
+
+function confirmResetConfig() {
+  resetAdminConfigToDefault({
+    includeOrdersAndBlacklist: resetIncludeOrdersAndBlacklist.value,
+    skipConfirm: true,
+  })
+  showResetModal.value = false
+}
 
 // 仅还原进入本页时触发的折叠；并监听点击最左侧一级分类「平台管理」回到全部二级分类列表
 let restoreSidebar: (() => void) | undefined
@@ -578,13 +593,13 @@ function switchFromLoginToPersonal() {
             </button>
 
             <button
-              v-if="isCurrentUserAdmin() && currentActiveMeta.groupId !== 'cat-personal'"
+              v-if="isCurrentUserAdmin() && activeMenuKey === 'operation_logs'"
               class="crm-btn crm-btn-outline crm-btn-sm"
-              title="将 07 平台管理恢复为初始演示配置"
-              @click="resetAdminConfigToDefault"
+              title="仅限运维演示：恢复平台管理默认配置（默认保留会员订单与黑名单记录）"
+              @click="openResetDialog"
             >
               <RotateCcw :size="13" />
-              重置配置
+              演示配置维护
             </button>
           </template>
         </CrmPageHeader>
@@ -639,6 +654,31 @@ function switchFromLoginToPersonal() {
         </div>
       </div>
     </section>
+
+    <!-- 二次确认弹窗：演示配置维护（默认保留会员订单、黑名单与审计日志） -->
+    <div v-if="showResetModal" class="reset-modal-backdrop" @click.self="showResetModal = false">
+      <div class="crm-card reset-modal-card" role="dialog" aria-modal="true" aria-label="演示配置维护">
+        <div class="rm-head">
+          <strong>演示配置维护 · 恢复默认基线</strong>
+          <button type="button" class="clear-menu-search" style="position: static; transform: none" aria-label="关闭弹窗" @click="showResetModal = false">
+            <X :size="15" />
+          </button>
+        </div>
+        <p class="rm-desc">
+          将重置部门、账号、权限矩阵、AI 模型配置、字段设置与回收规则为初始演示基线。<strong>系统操作日志始终保留。</strong>
+        </p>
+        <label class="rm-check">
+          <input v-model="resetIncludeOrdersAndBlacklist" type="checkbox" />
+          <span>同时重置「会员订单」与「黑名单风控策略」（默认不勾选，保留现有业务记录）</span>
+        </label>
+        <div class="rm-foot">
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="showResetModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-danger crm-btn-sm" @click="confirmResetConfig">
+            确认恢复基线
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -1129,6 +1169,60 @@ function switchFromLoginToPersonal() {
   .sheet-body {
     padding-inline: 14px;
   }
+}
+
+.reset-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3200;
+  background: rgba(28, 25, 23, 0.42);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.reset-modal-card {
+  width: min(460px, 100%);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 15.5px;
+  color: #1C1917;
+}
+
+.rm-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #57534E;
+}
+
+.rm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #FAF9F6;
+  border: 1px solid #EAE6DF;
+  font-size: 12.5px;
+  color: #44403C;
+  cursor: pointer;
+}
+
+.rm-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
 }
 </style>
 

@@ -1,4 +1,10 @@
-import type { ModuleId, UserRole } from '../../shared/types'
+import type {
+  CompanyAccount,
+  ModuleId,
+  SharedCrmTask,
+  SharedLeadSummary,
+  UserRole,
+} from '../../shared/types'
 
 export type AccountStatus = 'active' | 'disabled'
 
@@ -377,6 +383,15 @@ export interface ManualBlacklistRecord {
   reason: string
   addedBy: string
   addedAt: string
+  linkedDomain?: string
+}
+
+export interface ArchivedBlacklistedCompanyData {
+  companyId: string
+  archivedAt: string
+  prevFollowUpStage?: CompanyAccount['followUpStage']
+  leads: SharedLeadSummary[]
+  suspendedTasks: SharedCrmTask[]
 }
 
 export interface BlacklistPolicyConfig {
@@ -388,6 +403,7 @@ export interface BlacklistPolicyConfig {
   blockedDomains: string[]
   riskKeywords: string[]
   manualBlacklistRecords?: ManualBlacklistRecord[]
+  archivedCompanyData?: Record<string, ArchivedBlacklistedCompanyData>
   updatedAt: string
 }
 
@@ -423,7 +439,9 @@ export type OrderPaymentStatus =
   | 'refunded'        // 已退款
   | 'cancelled'       // 已关闭
 
-export type OrderSyncCrmState = 'synced' | 'pending_sync' | 'sync_anomaly'
+export type OrderSyncCrmState = 'synced' | 'pending_sync' | 'sync_anomaly' | 'revoked'
+
+export type OrderSourceType = 'platform_sync' | 'crm_manual'
 
 export interface PlatformOrderLogEntry {
   time: string
@@ -434,6 +452,9 @@ export interface PlatformOrderLogEntry {
 export interface PlatformOrderItem {
   id: string
   orderNo: string
+  orderSource?: OrderSourceType
+  createdByName?: string
+  verifiedByName?: string
   companyId: string
   companyCode: string
   companyName: string

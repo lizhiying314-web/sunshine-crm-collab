@@ -38,17 +38,32 @@ const subZone = computed({
   },
 })
 
-const canEditRecycle = computed(() => {
+const canCreateRecycle = computed(() => {
   const uid = store.currentUser.value.id
-  return (
-    isCurrentUserAdmin() ||
-    canAccountPerform(uid, '07-6-1', 'canEdit') ||
-    canAccountPerform(uid, '07-6-1', 'canCreate')
-  )
+  return isCurrentUserAdmin() || canAccountPerform(uid, '07-6-1', 'canCreate')
 })
 
-function requireRecyclePermission(actionLabel: string): boolean {
-  if (canEditRecycle.value) return true
+const canEditRecycle = computed(() => {
+  const uid = store.currentUser.value.id
+  return isCurrentUserAdmin() || canAccountPerform(uid, '07-6-1', 'canEdit')
+})
+
+const canDeleteRecycle = computed(() => {
+  const uid = store.currentUser.value.id
+  return isCurrentUserAdmin() || canAccountPerform(uid, '07-6-1', 'canDelete')
+})
+
+function requireRecyclePermission(
+  actionLabel: string,
+  required: 'create' | 'edit' | 'delete' = 'edit'
+): boolean {
+  const allowed =
+    required === 'create'
+      ? canCreateRecycle.value
+      : required === 'delete'
+        ? canDeleteRecycle.value
+        : canEditRecycle.value
+  if (allowed) return true
   notifyToast(`当前账号（${store.currentUser.value.name}）没有「${actionLabel}」权限，请联系管理员授权！`, 'warning')
   return false
 }
@@ -138,7 +153,7 @@ const ruleForm = reactive({
 })
 
 function openCreateRuleModal() {
-  if (!requireRecyclePermission('创建回收规则')) return
+  if (!requireRecyclePermission('创建回收规则', 'create')) return
   editingRuleId.value = null
   ruleForm.name = ''
   ruleForm.targetEntity = 'company'
@@ -166,7 +181,8 @@ function openEditRuleModal(r: CustomRecycleRule) {
 }
 
 function saveCustomRule() {
-  if (!requireRecyclePermission('保存回收规则')) return
+  const isEditing = Boolean(editingRuleId.value)
+  if (!requireRecyclePermission(isEditing ? '编辑回收规则' : '创建回收规则', isEditing ? 'edit' : 'create')) return
   if (!ruleForm.name.trim()) {
     notifyToast('请填写回收规则名称', 'warning')
     return
@@ -232,7 +248,7 @@ function toggleCustomRule(r: CustomRecycleRule) {
 }
 
 function deleteCustomRule(r: CustomRecycleRule) {
-  if (!requireRecyclePermission('删除回收规则')) return
+  if (!requireRecyclePermission('删除回收规则', 'delete')) return
   adminState.recycleRules.customRules = adminState.recycleRules.customRules.filter((x) => x.id !== r.id)
   appendAuditLog({
     actionCategory: '客户回收规则',
@@ -268,7 +284,7 @@ function toggleManualPoolReasonRequired() {
 }
 
 function openCreatePoolReasonModal() {
-  if (!requireRecyclePermission('创建移入公海原因')) return
+  if (!requireRecyclePermission('创建移入公海原因', 'create')) return
   editingPoolReasonId.value = null
   poolReasonForm.label = ''
   poolReasonForm.desc = ''
@@ -286,7 +302,8 @@ function openEditPoolReasonModal(item: ManualPoolReasonItem) {
 }
 
 function savePoolReason() {
-  if (!requireRecyclePermission('保存移入公海原因')) return
+  const isEditing = Boolean(editingPoolReasonId.value)
+  if (!requireRecyclePermission(isEditing ? '编辑移入公海原因' : '创建移入公海原因', isEditing ? 'edit' : 'create')) return
   const label = poolReasonForm.label.trim()
   if (!label) {
     notifyToast('请填写移入公海原因名称', 'warning')
@@ -336,7 +353,7 @@ function togglePoolReasonEnabled(item: ManualPoolReasonItem) {
 }
 
 function deletePoolReason(item: ManualPoolReasonItem) {
-  if (!requireRecyclePermission('删除移入公海原因')) return
+  if (!requireRecyclePermission('删除移入公海原因', 'delete')) return
   adminState.recycleRules.manualPoolReasons = (adminState.recycleRules.manualPoolReasons || []).filter(
     (r) => r.id !== item.id
   )
@@ -368,12 +385,13 @@ function saveRecycleRules() {
   adminState.recycleRules.updatedBy = store.currentUser.value.name
   const r = adminState.recycleRules
 
+  const modeText = r.meetingExecutionMode === 'remind_only_paused' ? '仅提醒（首期默认）' : '自动回收'
   appendAuditLog({
     actionCategory: '客户回收规则',
     actionType: '系统与AI配置',
     riskLevel: 'sensitive',
     targetLabel: '回收规则、公海领取限制与移入原因',
-    summary: `保存公海领取限制（${r.poolClaimLimit.enabled ? `每日限${r.poolClaimLimit.maxClaimPerDay}家/上限${r.poolClaimLimit.maxPrivateCustomers}家/冷却${r.poolClaimLimit.cooldownDaysAfterReturn}天` : '无限制'}）与移入原因设置（${r.manualPoolReasonRequired ? '必填' : '非必填'}）`,
+    summary: `保存执行模式【${modeText}】、公海领取限制（${r.poolClaimLimit.enabled ? `每日限${r.poolClaimLimit.maxClaimPerDay}家/上限${r.poolClaimLimit.maxPrivateCustomers}家/冷却${r.poolClaimLimit.cooldownDaysAfterReturn}天` : '无限制'}）与移入原因设置（${r.manualPoolReasonRequired ? '必填' : '非必填'}）`,
   })
 
   store.pushBusEvent(
@@ -482,6 +500,19 @@ function openAddBlacklistModal() {
   showAddBlacklistModal.value = true
 }
 
+function getArchivedBlacklistInfo(companyId: string) {
+  return adminState.blacklistPolicy.archivedCompanyData?.[companyId] || null
+}
+
+function extractDomainFromContact(contact: string): string {
+  const domainMatch = contact.match(/@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/)
+  if (domainMatch) return domainMatch[1].toLowerCase()
+  if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(contact.trim())) {
+    return contact.trim().toLowerCase()
+  }
+  return ''
+}
+
 function confirmAddBlacklist() {
   if (!requireAdminAction('添加黑名单')) return
   const reason = blacklistForm.reason.trim()
@@ -496,23 +527,40 @@ function confirmAddBlacklist() {
       notifyToast('请选择要加入黑名单的客户企业', 'warning')
       return
     }
+    const prevStage = comp.followUpStage
     comp.isBlacklisted = true
     comp.blacklistReason = reason
     comp.blacklistApprovedBy = store.currentUser.value.name
     comp.followUpStage = 'closed'
 
-    store.state.leads = store.state.leads.filter(
-      (l) => l.convertedCompanyId !== comp.id && l.companyName.toLowerCase() !== comp.name.toLowerCase()
+    // 封存关联线索快照（不物理销毁，解封后可完整恢复）
+    const matchedLeads = store.state.leads.filter(
+      (l) => l.convertedCompanyId === comp.id || l.companyName.toLowerCase() === comp.name.toLowerCase()
     )
+    if (matchedLeads.length) {
+      const matchedLeadIds = new Set(matchedLeads.map((l) => l.id))
+      store.state.leads = store.state.leads.filter((l) => !matchedLeadIds.has(l.id))
+    }
 
-    let frozenTasks = 0
-    store.state.tasks.forEach((t) => {
-      if (t.targetType === 'company' && t.targetId === comp.id && t.status !== 'completed') {
-        t.status = 'completed'
-        t.note = `${t.note} | [列入黑名单自动终止待办]`
-        frozenTasks += 1
-      }
-    })
+    // 封存未结任务（绝不误标为 completed，避免污染业绩与任务完成率统计，解封后按原状态恢复）
+    const suspendedTasks = store.state.tasks.filter(
+      (t) => t.targetType === 'company' && t.targetId === comp.id && t.status !== 'completed'
+    )
+    if (suspendedTasks.length) {
+      const suspendedIds = new Set(suspendedTasks.map((t) => t.id))
+      store.state.tasks = store.state.tasks.filter((t) => !suspendedIds.has(t.id))
+    }
+
+    if (!adminState.blacklistPolicy.archivedCompanyData) {
+      adminState.blacklistPolicy.archivedCompanyData = {}
+    }
+    adminState.blacklistPolicy.archivedCompanyData[comp.id] = {
+      companyId: comp.id,
+      archivedAt: formatNowTimestamp(),
+      prevFollowUpStage: prevStage,
+      leads: JSON.parse(JSON.stringify(matchedLeads)),
+      suspendedTasks: JSON.parse(JSON.stringify(suspendedTasks)),
+    }
 
     store.state.timelineEvents.unshift({
       id: `tl-blk-${Date.now()}`,
@@ -521,8 +569,8 @@ function confirmAddBlacklist() {
       category: 'org_merge',
       direction: 'system',
       actor: store.currentUser.value.name,
-      title: '加入黑名单（从线索与客户列表隐藏，仅查重可见）',
-      summary: `原因：${reason} · 操作人：${store.currentUser.value.name}（同步终止 ${frozenTasks} 条未结任务）`,
+      title: '加入黑名单（已禁联隐藏并封存关联线索与待办，解封可恢复）',
+      summary: `原因：${reason} · 操作人：${store.currentUser.value.name}（封存 ${matchedLeads.length} 条关联线索、因禁联挂起 ${suspendedTasks.length} 条未结任务，未计入已完成）`,
     })
 
     appendAuditLog({
@@ -531,16 +579,19 @@ function confirmAddBlacklist() {
       actionType: '黑名单风控',
       riskLevel: 'critical',
       targetLabel: `${comp.name} (${comp.companyCode})`,
-      summary: `将客户「${comp.name}」加入黑名单（原因：${reason}），已从线索及客户列表隐藏，仅客户查重可命中`,
+      summary: `将客户「${comp.name}」加入黑名单（原因：${reason}），封存 ${matchedLeads.length} 条线索与 ${suspendedTasks.length} 条未结任务（解封可恢复）`,
     })
 
     store.pushBusEvent(
       '07 平台管理',
       '04 客户查重 / 05 线索库 / 06 公司客户',
       store.currentUser.value.name,
-      `将「${comp.name}」加入黑名单：线索与客户列表隐藏，查重保留命中`
+      `将「${comp.name}」加入黑名单：隐藏禁联并封存 ${matchedLeads.length} 条线索与 ${suspendedTasks.length} 条待办`
     )
-    notifyToast(`已将「${comp.name}」加入黑名单！该客户已从线索/客户列表隐藏，在客户查重中仍可搜到。`, 'warning')
+    notifyToast(
+      `已将「${comp.name}」加入黑名单！关联的 ${matchedLeads.length} 条线索与 ${suspendedTasks.length} 条未结待办已安全封存（未标为已完成），解封后将自动恢复。`,
+      'warning'
+    )
   } else {
     const name = blacklistForm.manualCompanyName.trim()
     const contact = blacklistForm.manualContactInfo.trim()
@@ -551,6 +602,14 @@ function confirmAddBlacklist() {
     if (!adminState.blacklistPolicy.manualBlacklistRecords) {
       adminState.blacklistPolicy.manualBlacklistRecords = []
     }
+    const dom = extractDomainFromContact(contact)
+    let linkedDomain: string | undefined
+    if (dom) {
+      if (!adminState.blacklistPolicy.blockedDomains.includes(dom)) {
+        adminState.blacklistPolicy.blockedDomains.push(dom)
+      }
+      linkedDomain = dom
+    }
     const rec: ManualBlacklistRecord = {
       id: `mblk-${Date.now()}`,
       companyName: name,
@@ -559,24 +618,16 @@ function confirmAddBlacklist() {
       reason,
       addedBy: store.currentUser.value.name,
       addedAt: formatNowTimestamp(),
+      linkedDomain,
     }
     adminState.blacklistPolicy.manualBlacklistRecords.unshift(rec)
-    const domainMatch = contact.match(/@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/)
-    const dom = domainMatch
-      ? domainMatch[1].toLowerCase()
-      : /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(contact)
-        ? contact.toLowerCase()
-        : ''
-    if (dom && !adminState.blacklistPolicy.blockedDomains.includes(dom)) {
-      adminState.blacklistPolicy.blockedDomains.push(dom)
-    }
     appendAuditLog({
       moduleCode: '07 平台管理',
       actionCategory: '黑名单风控加解锁',
       actionType: '黑名单风控',
       riskLevel: 'critical',
       targetLabel: name,
-      summary: `手工添加外部黑名单「${name}」（${contact || '无邮箱'} · 原因：${reason}）`,
+      summary: `手工添加外部黑名单「${name}」（${contact || '无邮箱'}${linkedDomain ? ` · 联动禁联域名 @${linkedDomain}` : ''} · 原因：${reason}）`,
     })
     notifyToast(`已添加「${name}」至黑名单列表！`)
   }
@@ -654,10 +705,45 @@ function confirmLiftBlacklist() {
 
   if (target.kind === 'company') {
     const comp = target.company
+    const archived = adminState.blacklistPolicy.archivedCompanyData?.[comp.id]
     comp.isBlacklisted = false
-    comp.followUpStage = comp.ownerName ? 'paused' : 'public_pool'
+    comp.followUpStage =
+      archived?.prevFollowUpStage && archived.prevFollowUpStage !== 'closed'
+        ? archived.prevFollowUpStage
+        : comp.ownerName
+          ? 'paused'
+          : 'public_pool'
     const prevReason = comp.blacklistReason || '历史黑名单记录'
     comp.blacklistReason = undefined
+
+    let restoredLeads = 0
+    let restoredTasks = 0
+    if (archived) {
+      const existingLeadIds = new Set(store.state.leads.map((l) => l.id))
+      for (const lead of archived.leads || []) {
+        if (!existingLeadIds.has(lead.id)) {
+          store.state.leads.unshift(JSON.parse(JSON.stringify(lead)))
+          existingLeadIds.add(lead.id)
+          restoredLeads += 1
+        }
+      }
+      const existingTaskIds = new Set(store.state.tasks.map((t) => t.id))
+      for (const task of archived.suspendedTasks || []) {
+        if (!existingTaskIds.has(task.id)) {
+          store.state.tasks.unshift(JSON.parse(JSON.stringify(task)))
+          existingTaskIds.add(task.id)
+          restoredTasks += 1
+        }
+      }
+      if (adminState.blacklistPolicy.archivedCompanyData) {
+        delete adminState.blacklistPolicy.archivedCompanyData[comp.id]
+      }
+    }
+
+    const restoreDesc =
+      restoredLeads || restoredTasks
+        ? `（同步恢复 ${restoredLeads} 条封存线索、${restoredTasks} 条挂起待办）`
+        : ''
 
     store.state.timelineEvents.unshift({
       id: `tl-unblk-${Date.now()}`,
@@ -667,7 +753,7 @@ function confirmLiftBlacklist() {
       direction: 'system',
       actor: store.currentUser.value.name,
       title: '管理员邮箱验证通过 · 解除黑名单限制',
-      summary: `解封依据：${liftReason.value.trim()} · 核验邮箱：${tk.email}（原原因：${prevReason}）`,
+      summary: `解封依据：${liftReason.value.trim()} · 核验邮箱：${tk.email}（原原因：${prevReason}）${restoreDesc}`,
     })
 
     appendAuditLog({
@@ -676,24 +762,52 @@ function confirmLiftBlacklist() {
       actionType: '黑名单风控',
       riskLevel: 'critical',
       targetLabel: `${comp.name} (${comp.companyCode})`,
-      summary: `通过管理员邮箱(${tk.email})验证码核验，解除「${comp.name}」黑名单限制：${liftReason.value.trim()}`,
+      summary: `通过管理员邮箱(${tk.email})验证码核验，解除「${comp.name}」黑名单限制：${liftReason.value.trim()}${restoreDesc}`,
       beforeSnapshot: `isBlacklisted = true (${prevReason})`,
-      afterSnapshot: `isBlacklisted = false · 恢复至 ${comp.followUpStage}`,
+      afterSnapshot: `isBlacklisted = false · 恢复至 ${comp.followUpStage}${restoreDesc}`,
     })
-    notifyToast(`邮箱验证码核验通过，已解除「${comp.name}」黑名单限制！`)
+    store.pushBusEvent(
+      '07 平台管理',
+      '05 线索库 / 06 公司客户 / 01 My工作台',
+      store.currentUser.value.name,
+      `解除「${comp.name}」黑名单并恢复 ${restoredLeads} 条线索与 ${restoredTasks} 条未结待办`
+    )
+    notifyToast(`邮箱验证码核验通过，已解除「${comp.name}」黑名单限制${restoreDesc}！`)
   } else {
     const rec = target.record
-    adminState.blacklistPolicy.manualBlacklistRecords = (
-      adminState.blacklistPolicy.manualBlacklistRecords || []
-    ).filter((x) => x.id !== rec.id)
+    const remainingManual = (adminState.blacklistPolicy.manualBlacklistRecords || []).filter(
+      (x) => x.id !== rec.id
+    )
+    adminState.blacklistPolicy.manualBlacklistRecords = remainingManual
+
+    // 同步清理该记录关联的禁联域名（若无其他仍在黑名单中的记录使用同一域名）
+    const domainToClean = rec.linkedDomain || extractDomainFromContact(rec.contactInfo)
+    let cleanedDomainNote = ''
+    if (domainToClean && adminState.blacklistPolicy.blockedDomains.includes(domainToClean)) {
+      const stillReferencedByManual = remainingManual.some(
+        (m) => (m.linkedDomain || extractDomainFromContact(m.contactInfo)) === domainToClean
+      )
+      const stillReferencedByCompany = store.state.companies.some(
+        (c) =>
+          c.isBlacklisted &&
+          (c.contacts.some((ct) => extractDomainFromContact(ct.email) === domainToClean) ||
+            (c.website || '').toLowerCase().includes(domainToClean))
+      )
+      if (!stillReferencedByManual && !stillReferencedByCompany) {
+        adminState.blacklistPolicy.blockedDomains =
+          adminState.blacklistPolicy.blockedDomains.filter((d) => d !== domainToClean)
+        cleanedDomainNote = `（已同步移出禁联域名 @${domainToClean}）`
+      }
+    }
+
     appendAuditLog({
       actionCategory: '黑名单风控加解锁',
       actionType: '黑名单风控',
       riskLevel: 'critical',
       targetLabel: rec.companyName,
-      summary: `通过管理员邮箱(${tk.email})验证码核验，将「${rec.companyName}」移出黑名单：${liftReason.value.trim()}`,
+      summary: `通过管理员邮箱(${tk.email})验证码核验，将「${rec.companyName}」移出黑名单：${liftReason.value.trim()}${cleanedDomainNote}`,
     })
-    notifyToast(`邮箱验证码核验通过，已将「${rec.companyName}」移出黑名单！`)
+    notifyToast(`邮箱验证码核验通过，已将「${rec.companyName}」移出黑名单${cleanedDomainNote}！`)
   }
 
   liftingTarget.value = null
@@ -785,13 +899,23 @@ useModalEsc([
             </p>
           </div>
           <div class="mn-right">
-            <button type="button" class="crm-btn crm-btn-outline" :disabled="!canEditRecycle" @click="openCreateRuleModal">
+            <select
+              v-model="draft.meetingExecutionMode"
+              :disabled="!canEditRecycle"
+              class="crm-select"
+              aria-label="回收规则执行模式"
+              title="首期默认建议仅提醒，团队拍板后再开启自动回收"
+            >
+              <option value="remind_only_paused">执行模式：仅到期提醒（首期默认）</option>
+              <option value="auto_recycle">执行模式：到期自动回收</option>
+            </select>
+            <button type="button" class="crm-btn crm-btn-outline" :disabled="!canCreateRecycle" @click="openCreateRuleModal">
               <Plus :size="15" />
               创建回收规则
             </button>
             <button type="submit" class="crm-btn crm-btn-primary" :disabled="!canEditRecycle">
               <Save :size="15" />
-              保存公海限制设置
+              保存规则与公海设置
             </button>
           </div>
         </div>
@@ -839,7 +963,7 @@ useModalEsc([
                     <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" :disabled="!canEditRecycle" @click="openEditRuleModal(rule)">
                       <Edit3 :size="12" /> 编辑
                     </button>
-                    <button type="button" class="crm-btn crm-btn-danger crm-btn-sm" :disabled="!canEditRecycle" @click="deleteCustomRule(rule)">
+                    <button type="button" class="crm-btn crm-btn-danger crm-btn-sm" :disabled="!canDeleteRecycle" @click="deleteCustomRule(rule)">
                       <Trash2 :size="12" /> 删除
                     </button>
                   </div>
@@ -977,7 +1101,7 @@ useModalEsc([
             <button
               type="button"
               class="crm-btn crm-btn-primary crm-btn-sm"
-              :disabled="!canEditRecycle"
+              :disabled="!canCreateRecycle"
               @click="openCreatePoolReasonModal"
             >
               <Plus :size="14" />
@@ -1018,7 +1142,7 @@ useModalEsc([
                     <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" :disabled="!canEditRecycle" @click="openEditPoolReasonModal(item)">
                       <Edit3 :size="12" /> 编辑
                     </button>
-                    <button type="button" class="crm-btn crm-btn-danger crm-btn-sm" :disabled="!canEditRecycle" @click="deletePoolReason(item)">
+                    <button type="button" class="crm-btn crm-btn-danger crm-btn-sm" :disabled="!canDeleteRecycle" @click="deletePoolReason(item)">
                       <Trash2 :size="12" /> 删除
                     </button>
                   </div>
@@ -1087,7 +1211,17 @@ useModalEsc([
                       <ExternalLink :size="12" />
                     </button>
                   </div>
-                  <div class="sub-code tabular-nums">{{ comp.companyCode }} · {{ comp.website }}</div>
+                  <div class="sub-code tabular-nums">
+                    {{ comp.companyCode }} · {{ comp.website }}
+                    <span
+                      v-if="getArchivedBlacklistInfo(comp.id)"
+                      class="crm-badge crm-badge-info"
+                      style="margin-left: 6px"
+                    >
+                      已封存 {{ getArchivedBlacklistInfo(comp.id)?.leads.length || 0 }} 线索 /
+                      {{ getArchivedBlacklistInfo(comp.id)?.suspendedTasks.length || 0 }} 待办
+                    </span>
+                  </div>
                 </td>
                 <td><span class="crm-badge crm-badge-neutral">库内客户拉黑</span></td>
                 <td>{{ comp.country }}</td>

@@ -312,7 +312,7 @@ useModalEsc([
     <header class="brand-bar">
       <div class="brand">
         <img :src="logoUrl" alt="SUNSHINE" />
-        <span>连接全球再生资源，让贸易更简单</span>
+        <span>以真实与专业，链接全球循环贸易</span>
       </div>
       <div v-if="!props.fullscreen" class="preview-tools">
         <span v-if="authenticatedAccount && !isFullOverlay" class="session-label">
@@ -333,12 +333,12 @@ useModalEsc([
       <div class="login-visual-stage">
         <img class="login-visual" :src="loginBgUrl" alt="SUNSHINE 国际再生资源港口、再生金属与全球供应链平台视觉" />
         <div class="visual-brand-overlay">
-          <span class="vbo-pill">SUNSHINE · 国际再生资源 B2B 平台</span>
-          <h2>全球再生金属与塑料数字化 CRM</h2>
+          <span class="vbo-pill">SUNSHINE · 全球再生资源 B2B 平台</span>
+          <h2>正阳信息 SUNSHINE CRM</h2>
           <div class="vbo-tags">
-            <span>再生铜铝 / 再生塑料全球贸易</span>
-            <span>360 客户档案与智能查重</span>
-            <span>AI 背调与信用预评</span>
+            <span>客户跟进追踪</span>
+            <span>360 客户档案</span>
+            <span>背调与信用评级</span>
           </div>
         </div>
       </div>

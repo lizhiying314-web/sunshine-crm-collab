@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, ref } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   Activity,
   Bot,
@@ -32,6 +32,57 @@ const props = defineProps<{
 const store = useCrmStore()
 const { adminState, appendAuditLog, isCurrentUserAdmin, requireAdminAction } = useAdminState()
 
+function cloneJson<T>(val: T): T {
+  return JSON.parse(JSON.stringify(val)) as T
+}
+
+// 本地草稿态：页面内切换模型/参数/脱敏开关不会自动静默生效，必须点击「保存」才持久化并写入日志
+const draftBoundary = reactive(cloneJson(adminState.aiBoundary))
+const draftTemplates = ref<AiScenarioTemplate[]>(cloneJson(adminState.aiTemplates))
+let lastSyncedSnapshot = JSON.stringify({
+  boundary: adminState.aiBoundary,
+  templates: adminState.aiTemplates,
+})
+
+function syncDraftsFromStore() {
+  Object.assign(draftBoundary, cloneJson(adminState.aiBoundary))
+  draftTemplates.value = cloneJson(adminState.aiTemplates)
+  lastSyncedSnapshot = JSON.stringify({
+    boundary: adminState.aiBoundary,
+    templates: adminState.aiTemplates,
+  })
+}
+
+watch(
+  () =>
+    JSON.stringify({
+      boundary: adminState.aiBoundary,
+      templates: adminState.aiTemplates,
+    }),
+  (nextSnap) => {
+    if (nextSnap !== lastSyncedSnapshot) {
+      syncDraftsFromStore()
+    }
+  }
+)
+
+const hasUnsavedAiChanges = computed(() => {
+  const currentDraftSnap = JSON.stringify({
+    boundary: draftBoundary,
+    templates: draftTemplates.value,
+  })
+  const savedSnap = JSON.stringify({
+    boundary: adminState.aiBoundary,
+    templates: adminState.aiTemplates,
+  })
+  return currentDraftSnap !== savedSnap
+})
+
+function discardAiDraftChanges() {
+  syncDraftsFromStore()
+  notifyToast('已放弃未保存的 AI 配置修改，恢复为当前生效配置', 'info')
+}
+
 const editingScenarioKey = ref<AiFunctionKey | null>(null)
 const promptDraft = ref('')
 const scenarioModuleFilter = ref<string>('all')
@@ -61,21 +112,21 @@ onUnmounted(() => {
 
 const editingScenario = computed<AiScenarioTemplate | null>(() => {
   if (!editingScenarioKey.value) return null
-  return adminState.aiTemplates.find((t) => t.key === editingScenarioKey.value) || null
+  return draftTemplates.value.find((t) => t.key === editingScenarioKey.value) || null
 })
 
 const scenarioModuleOptions = computed(() => {
-  const mods = Array.from(new Set(adminState.aiTemplates.map((t) => t.moduleLabel || '全平台')))
+  const mods = Array.from(new Set(draftTemplates.value.map((t) => t.moduleLabel || '全平台')))
   return ['all', ...mods]
 })
 
 const filteredScenarios = computed(() => {
-  if (scenarioModuleFilter.value === 'all') return adminState.aiTemplates
-  return adminState.aiTemplates.filter((t) => (t.moduleLabel || '全平台') === scenarioModuleFilter.value)
+  if (scenarioModuleFilter.value === 'all') return draftTemplates.value
+  return draftTemplates.value.filter((t) => (t.moduleLabel || '全平台') === scenarioModuleFilter.value)
 })
 
 const enabledScenarioCount = computed(
-  () => adminState.aiTemplates.filter((t) => t.enabled).length
+  () => draftTemplates.value.filter((t) => t.enabled).length
 )
 
 function getConfiguredPrimaryModel(tpl: AiScenarioTemplate): LlmModelConfig | undefined {
@@ -87,22 +138,24 @@ function getEffectiveModelForScenario(tpl: AiScenarioTemplate): LlmModelConfig |
     (m) => m.id === tpl.assignedModelConfigId && m.enabled
   )
   if (primary) return primary
+  // 严格遵守授权备用模型边界：禁止静默回落到未经授权的其他模型
   if (tpl.fallbackModelConfigId === 'none') return undefined
   if (tpl.fallbackModelConfigId) {
-    const specificFallback = adminState.llmModels.find(
+    return adminState.llmModels.find(
       (m) => m.id === tpl.fallbackModelConfigId && m.enabled
     )
-    if (specificFallback) return specificFallback
   }
-  const globalFallback = adminState.llmModels.find((m) => m.isFallback && m.enabled)
-  if (globalFallback) return globalFallback
-  return adminState.llmModels.find((m) => m.enabled) || adminState.llmModels[0]
+  return adminState.llmModels.find((m) => m.isFallback && m.enabled)
 }
 
 function isScenarioUsingFallback(tpl: AiScenarioTemplate): boolean {
   const configured = getConfiguredPrimaryModel(tpl)
   const effective = getEffectiveModelForScenario(tpl)
   return Boolean(configured && !configured.enabled && effective && effective.id !== configured.id)
+}
+
+function isScenarioBlockedNoModel(tpl: AiScenarioTemplate): boolean {
+  return tpl.enabled && !getEffectiveModelForScenario(tpl)
 }
 
 function testScenarioRoute(tpl: AiScenarioTemplate) {
@@ -178,7 +231,12 @@ function submitNewScenario() {
     systemPrompt: newScenarioForm.systemPrompt.trim() || '请按平台规范输出分析结果。',
     updatedAt: formatNowTimestamp(),
   }
-  adminState.aiTemplates.push(created)
+  adminState.aiTemplates.push(cloneJson(created))
+  draftTemplates.value.push(cloneJson(created))
+  lastSyncedSnapshot = JSON.stringify({
+    boundary: adminState.aiBoundary,
+    templates: adminState.aiTemplates,
+  })
   appendAuditLog({
     moduleCode: '07 平台管理',
     actionCategory: 'AI模型与脱敏配置',
@@ -192,6 +250,11 @@ function submitNewScenario() {
 function removeCustomScenario(tpl: AiScenarioTemplate) {
   if (!requireAdminAction('删除自定义 AI 场景') || !tpl.isCustom) return
   adminState.aiTemplates = adminState.aiTemplates.filter((t) => t.key !== tpl.key)
+  draftTemplates.value = draftTemplates.value.filter((t) => t.key !== tpl.key)
+  lastSyncedSnapshot = JSON.stringify({
+    boundary: adminState.aiBoundary,
+    templates: adminState.aiTemplates,
+  })
   appendAuditLog({
     moduleCode: '07 平台管理',
     actionCategory: 'AI模型与脱敏配置',
@@ -235,8 +298,19 @@ function insertVariableToPrompt(variable: string) {
 
 function savePromptModal() {
   if (!requireAdminAction('保存 AI 提示词模板') || !editingScenario.value) return
-  editingScenario.value.systemPrompt = promptDraft.value.trim()
-  editingScenario.value.updatedAt = formatNowTimestamp()
+  const now = formatNowTimestamp()
+  const nextPrompt = promptDraft.value.trim()
+  editingScenario.value.systemPrompt = nextPrompt
+  editingScenario.value.updatedAt = now
+  const persistedTarget = adminState.aiTemplates.find((t) => t.key === editingScenario.value?.key)
+  if (persistedTarget) {
+    persistedTarget.systemPrompt = nextPrompt
+    persistedTarget.updatedAt = now
+    lastSyncedSnapshot = JSON.stringify({
+      boundary: adminState.aiBoundary,
+      templates: adminState.aiTemplates,
+    })
+  }
   appendAuditLog({
     moduleCode: '07 平台管理',
     actionCategory: 'AI模型与脱敏配置',
@@ -471,13 +545,24 @@ function removeCustomModel(m: LlmModelConfig) {
 function saveAiServiceAll() {
   if (!requireAdminAction('保存 AI 服务配置与脱敏边界')) return
   const now = formatNowTimestamp()
-  adminState.aiTemplates.forEach((tpl) => {
-    tpl.updatedAt = now
+  const nextBoundary = cloneJson(draftBoundary)
+  const nextTemplates = cloneJson(draftTemplates.value).map((tpl) => ({
+    ...tpl,
+    updatedAt: now,
+  }))
+
+  Object.assign(adminState.aiBoundary, nextBoundary)
+  adminState.aiTemplates = nextTemplates
+  draftTemplates.value = cloneJson(nextTemplates)
+  lastSyncedSnapshot = JSON.stringify({
+    boundary: adminState.aiBoundary,
+    templates: adminState.aiTemplates,
   })
+
   const b = adminState.aiBoundary
   const routeSummary = adminState.aiTemplates
     .filter((t) => t.enabled)
-    .map((t) => `${t.title}→${getEffectiveModelForScenario(t)?.brandName || '-'}`)
+    .map((t) => `${t.title}→${getEffectiveModelForScenario(t)?.brandName || '无可用授权模型'}`)
     .join('；')
   appendAuditLog({
     moduleCode: '07 平台管理',
@@ -517,6 +602,19 @@ useModalEsc([
 
 <template>
   <div class="ai-tab-wrap">
+    <div v-if="hasUnsavedAiChanges" class="unsaved-ai-bar" role="status">
+      <span>当前页面有 <strong>未保存的 AI 配置修改</strong>（修改仅在点击「保存」后生效，刷新不会提前覆盖）</span>
+      <div class="head-actions">
+        <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="discardAiDraftChanges">
+          放弃修改
+        </button>
+        <button type="button" class="crm-btn crm-btn-primary crm-btn-sm" @click="saveAiServiceAll">
+          <Save :size="13" />
+          立即保存生效
+        </button>
+      </div>
+    </div>
+
     <!-- 区块 1：多语言大模型网关接入（DeepSeek / ChatGPT / Gemini / 自定义） -->
     <section v-if="!props.mode || props.mode === 'models_and_boundary'" class="crm-card ai-card">
       <div class="sec-head">
@@ -642,12 +740,12 @@ useModalEsc([
         <div class="boundary-box allow">
           <h4>✅ 允许 AI 模型读取的脱敏业务字段</h4>
           <div class="check-grid">
-            <label><input v-model="adminState.aiBoundary.allowCompanyBasic" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 企业名称、国家城市与经营类型</label>
-            <label><input v-model="adminState.aiBoundary.allowMaterialsAndSpecs" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 主营废料品类与 ISRI 标准牌号</label>
-            <label><input v-model="adminState.aiBoundary.allowCustomsSummary" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 企业规模与海关进出口提单统计摘要</label>
-            <label><input v-model="adminState.aiBoundary.allowPlatformOutcomes" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 会员周期使用成果（供求数/询盘回复数）</label>
-            <label><input v-model="adminState.aiBoundary.allowBrowsingTopics" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 平台每日价格订阅与政策新闻阅读标签</label>
-            <label><input v-model="adminState.aiBoundary.allowMaskedContactRole" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 联系人职务头衔（不含私人直拨号码）</label>
+            <label><input v-model="draftBoundary.allowCompanyBasic" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 企业名称、国家城市与经营类型</label>
+            <label><input v-model="draftBoundary.allowMaterialsAndSpecs" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 主营废料品类与 ISRI 标准牌号</label>
+            <label><input v-model="draftBoundary.allowCustomsSummary" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 企业规模与海关进出口提单统计摘要</label>
+            <label><input v-model="draftBoundary.allowPlatformOutcomes" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 会员周期使用成果（供求数/询盘回复数）</label>
+            <label><input v-model="draftBoundary.allowBrowsingTopics" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 平台每日价格订阅与政策新闻阅读标签</label>
+            <label><input v-model="draftBoundary.allowMaskedContactRole" type="checkbox" :disabled="!isCurrentUserAdmin()" /> 联系人职务头衔（不含私人直拨号码）</label>
           </div>
         </div>
 
@@ -655,15 +753,15 @@ useModalEsc([
           <h4>🛡️ 强制脱敏与禁传隐私红线（网关级剥离）</h4>
           <div class="check-grid single-col">
             <label>
-              <input v-model="adminState.aiBoundary.blockRawPhoneAndWhatsapp" type="checkbox" :disabled="!isCurrentUserAdmin()" />
+              <input v-model="draftBoundary.blockRawPhoneAndWhatsapp" type="checkbox" :disabled="!isCurrentUserAdmin()" />
               <span><strong>拦截未脱敏手机与 WhatsApp 号码</strong>（发送前自动替换为 `[REDACTED_PHONE]`）</span>
             </label>
             <label>
-              <input v-model="adminState.aiBoundary.blockRawPersonalEmail" type="checkbox" :disabled="!isCurrentUserAdmin()" />
+              <input v-model="draftBoundary.blockRawPersonalEmail" type="checkbox" :disabled="!isCurrentUserAdmin()" />
               <span><strong>拦截未脱敏联系人直邮地址</strong>（仅保留企业公开主域名用于官网背调核验）</span>
             </label>
             <label>
-              <input v-model="adminState.aiBoundary.blockPiPriceAndBankSlip" type="checkbox" :disabled="!isCurrentUserAdmin()" />
+              <input v-model="draftBoundary.blockPiPriceAndBankSlip" type="checkbox" :disabled="!isCurrentUserAdmin()" />
               <span><strong>禁传形式发票 (PI) 特批折扣底价与银行水单附件</strong>（商业机密本地隔离）</span>
             </label>
           </div>
@@ -680,7 +778,7 @@ useModalEsc([
             AI服务场景设置
           </h3>
           <span class="crm-badge crm-badge-teal tabular-nums">
-            已启用 {{ enabledScenarioCount }} / {{ adminState.aiTemplates.length }}
+            已启用 {{ enabledScenarioCount }} / {{ draftTemplates.length }}
           </span>
         </div>
         <div class="head-actions">
@@ -690,7 +788,7 @@ useModalEsc([
           </button>
           <button type="button" class="crm-btn crm-btn-primary" @click="saveAiServiceAll">
             <Save :size="15" />
-            保存全部配置
+            {{ hasUnsavedAiChanges ? '保存修改 *' : '保存全部配置' }}
           </button>
         </div>
       </div>
@@ -705,7 +803,7 @@ useModalEsc([
           :class="{ active: scenarioModuleFilter === mod }"
           @click="scenarioModuleFilter = mod"
         >
-          {{ mod === 'all' ? `全部功能 (${adminState.aiTemplates.length})` : mod }}
+          {{ mod === 'all' ? `全部功能 (${draftTemplates.length})` : mod }}
         </button>
       </div>
 
@@ -798,7 +896,10 @@ useModalEsc([
           </div>
 
           <div v-if="isScenarioUsingFallback(tpl)" class="sc-fallback-strip">
-            主模型已停用，当前自动路由至：<strong>{{ getEffectiveModelForScenario(tpl)?.brandName }}</strong>
+            主模型已停用，当前自动路由至已授权备用模型：<strong>{{ getEffectiveModelForScenario(tpl)?.brandName }}</strong>
+          </div>
+          <div v-else-if="isScenarioBlockedNoModel(tpl)" class="sc-fallback-strip sc-blocked-strip">
+            主模型与授权备用模型均不可用（按严格安全策略已暂停调用，不会越权切换至未授权模型）
           </div>
 
           <!-- 独立推理参数区（温度 / Token / 语言 / 配额） -->
@@ -1138,6 +1239,26 @@ useModalEsc([
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.unsaved-ai-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #f5d093;
+  color: #92400e;
+  font-size: 13px;
+}
+
+.sc-blocked-strip {
+  background: #fef2f2 !important;
+  border-color: #fecaca !important;
+  color: #b91c1c !important;
 }
 
 .ai-card {
