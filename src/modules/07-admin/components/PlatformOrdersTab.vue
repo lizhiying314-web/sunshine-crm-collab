@@ -807,7 +807,7 @@ useModalEsc([
         </div>
       </div>
 
-      <!-- 顶部摘要卡：订单编号、支付状态与金额、会员等级与年限全部左对齐集中展示 -->
+      <!-- 顶部摘要卡：订单编号 + 单行核心指标（金额、状态、等级、年限） -->
       <section class="crm-card detail-hero-card">
         <div class="dh-left">
           <div class="dh-no-line">
@@ -829,12 +829,6 @@ useModalEsc([
           </div>
 
           <div class="dh-primary-metrics">
-            <div class="dh-status-box left-align">
-              <span class="dh-hl-label">订单支付状态</span>
-              <span class="dh-status-lg" :class="getPaymentStatusMeta(viewingOrder.paymentStatus).cls">
-                {{ getPaymentStatusMeta(viewingOrder.paymentStatus).label }}
-              </span>
-            </div>
             <div class="dh-amount-box left-align tabular-nums">
               <span class="dh-hl-label">支付金额 ({{ viewingOrder.currency }})</span>
               <div class="dh-amount-inline">
@@ -844,24 +838,23 @@ useModalEsc([
                 </small>
               </div>
             </div>
-          </div>
-
-          <div class="dh-base-grid">
+            <div class="dh-status-box left-align">
+              <span class="dh-hl-label">订单支付状态</span>
+              <span class="dh-status-lg" :class="getPaymentStatusMeta(viewingOrder.paymentStatus).cls">
+                {{ getPaymentStatusMeta(viewingOrder.paymentStatus).label }}
+              </span>
+            </div>
             <div class="dh-base-item">
-              <span class="dh-item-label">会员等级</span>
+              <span class="dh-hl-label">会员等级</span>
               <div>
-                <span class="tier-pill" :class="getTierBadgeInfo(viewingOrder.membershipTier).cls">
+                <span class="tier-pill tier-pill-lg" :class="getTierBadgeInfo(viewingOrder.membershipTier).cls">
                   {{ getTierBadgeInfo(viewingOrder.membershipTier).label }}
                 </span>
               </div>
             </div>
             <div class="dh-base-item">
-              <span class="dh-item-label">年限</span>
-              <strong class="dh-item-val tabular-nums">{{ viewingOrder.durationYears }}</strong>
-            </div>
-            <div class="dh-base-item">
-              <span class="dh-item-label">订单创建时间</span>
-              <strong class="dh-item-val tabular-nums">{{ viewingOrder.createdAt }}</strong>
+              <span class="dh-hl-label">年限</span>
+              <strong class="dh-term-lg tabular-nums">{{ viewingOrder.durationYears }}</strong>
             </div>
           </div>
         </div>
@@ -2024,12 +2017,23 @@ useModalEsc([
 
 .dh-primary-metrics {
   display: flex;
-  align-items: flex-end;
-  gap: 28px;
+  align-items: center;
+  gap: 32px;
   flex-wrap: wrap;
-  padding: 12px 0;
+  padding-top: 12px;
   border-top: 1px dashed var(--crm-brand-border);
-  border-bottom: 1px dashed var(--crm-brand-border);
+}
+
+.tier-pill-lg {
+  padding: 5px 12px;
+  font-size: 13.5px;
+}
+
+.dh-term-lg {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--crm-ink);
+  line-height: 1.4;
 }
 
 .dh-status-box.left-align,
