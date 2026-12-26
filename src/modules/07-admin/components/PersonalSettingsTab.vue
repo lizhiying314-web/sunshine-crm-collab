@@ -3,6 +3,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import {
   Bell,
   Camera,
+  Copy,
   ExternalLink,
   Info,
   KeyRound,
@@ -136,54 +137,91 @@ function writePersonalAuditLog(
 
 
 const showBasicEditModal = ref(false)
-const showPhone = ref(false)
-const newPhone = ref('')
-const phonePassword = ref('')
-const inputCode = ref('')
-const ticket = ref<{ code: string; phone: string; expires: number; tries: number } | null>(null)
-const smsPhone = computed(() => showPhone.value ? newPhone.value.trim() : currentProfile.value?.securityPhone || '')
 
-function sendSms() {
-  if (!showPhone.value && !currentProfile.value?.securityPhoneVerified)
-    return notifyToast('请先绑定并验证安全手机', 'warning')
-  const phone = smsPhone.value
-  if (!/^\+?[\d ()-]+$/.test(phone) || !/^\d{7,16}$/.test(phone.replace(/\D/g, '')))
-    return notifyToast('请填写有效的安全手机号码', 'warning')
-  if (showPhone.value && phonePassword.value !== currentProfile.value?.passwordPlain)
-    return notifyToast('请先核对当前密码', 'warning')
-  ticket.value = {
+// ==================== 更换/绑定安全手机（两步向导：第1步验原安全手机 -> 下一步 -> 第2步验新安全手机） ====================
+const showSecurityPhoneModal = ref(false)
+const secPhoneStep = ref<1 | 2>(1)
+const oldSecSmsInput = ref('')
+const oldSecSmsTicket = ref<{ code: string; phone: string; expiresAt: number } | null>(null)
+const nextSecPhone = ref('')
+const newSecSmsInput = ref('')
+const newSecSmsTicket = ref<{ code: string; phone: string; expiresAt: number } | null>(null)
+
+function openSecurityPhoneModal() {
+  const prof = currentProfile.value
+  secPhoneStep.value = prof?.securityPhoneVerified ? 1 : 2
+  oldSecSmsInput.value = ''
+  oldSecSmsTicket.value = null
+  nextSecPhone.value = ''
+  newSecSmsInput.value = ''
+  newSecSmsTicket.value = null
+  showSecurityPhoneModal.value = true
+}
+
+function sendOldSecPhoneCode() {
+  const prof = currentProfile.value
+  if (!prof?.securityPhoneVerified) return notifyToast('当前未绑定安全手机', 'warning')
+  oldSecSmsTicket.value = {
     code: String(Math.floor(100000 + Math.random() * 900000)),
-    phone, expires: Date.now() + VERIFY_CODE_TTL_MS, tries: 0,
+    phone: prof.securityPhone,
+    expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
   }
-  inputCode.value = ''
+  oldSecSmsInput.value = ''
+  notifyToast(`验证码已发送至当前安全手机 ${maskPhoneDisplay(prof.securityPhone)}`, 'info')
 }
-function verifySms() {
-  const t = ticket.value
-  if (!t || t.expires < Date.now() || t.phone !== smsPhone.value || t.tries >= 5) {
-    ticket.value = null
-    notifyToast('请重新获取当前安全手机的验证码', 'warning')
-    return false
+
+function goNextSecurityPhoneStep() {
+  const tk = oldSecSmsTicket.value
+  if (!tk || Date.now() > tk.expiresAt) {
+    oldSecSmsTicket.value = null
+    return notifyToast('请先获取当前安全手机的验证码', 'warning')
   }
-  if (t.code !== inputCode.value.trim()) {
-    t.tries++
-    notifyToast('验证码不正确，请重新输入', 'warning')
-    return false
+  if (oldSecSmsInput.value.trim() !== tk.code) {
+    return notifyToast('安全手机验证码不正确，请重新核对', 'warning')
   }
-  ticket.value = null
-  return true
+  secPhoneStep.value = 2
 }
-function savePhone() {
-  const profile = currentProfile.value
-  if (!profile || phonePassword.value !== profile.passwordPlain)
-    return notifyToast('当前密码验证未通过', 'warning')
-  if (!verifySms()) return
-  profile.securityPhone = smsPhone.value
-  profile.securityPhoneVerified = true
-  profile.abnormalLoginSmsGuard = true
-  profile.updatedAt = formatNowTimestamp()
-  writePersonalAuditLog('已验证并更新安全手机 ' + maskPhoneDisplay(profile.securityPhone), 'sensitive')
-  showPhone.value = false
-  notifyToast('已更新安全手机，异常登录保护已开启')
+
+function sendNewSecPhoneCode() {
+  const phone = nextSecPhone.value.trim()
+  if (!/^\+?[\d ()-]+$/.test(phone) || !/^\d{7,16}$/.test(phone.replace(/\D/g, ''))) {
+    return notifyToast('请填写有效的新安全手机号码（7~16 位数字）', 'warning')
+  }
+  newSecSmsTicket.value = {
+    code: String(Math.floor(100000 + Math.random() * 900000)),
+    phone,
+    expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
+  }
+  newSecSmsInput.value = ''
+  notifyToast(`验证码已发送至新安全手机 ${maskPhoneDisplay(phone)}`, 'info')
+}
+
+function confirmSaveSecurityPhone() {
+  const prof = currentProfile.value
+  if (!prof) return
+  const phone = nextSecPhone.value.trim()
+  const tk = newSecSmsTicket.value
+  if (!tk || Date.now() > tk.expiresAt) {
+    newSecSmsTicket.value = null
+    return notifyToast('请先获取新安全手机验证码', 'warning')
+  }
+  if (tk.phone !== phone) {
+    return notifyToast('新安全手机号已变更，请重新获取验证码', 'warning')
+  }
+  if (newSecSmsInput.value.trim() !== tk.code) {
+    return notifyToast('新安全手机验证码不正确，请重新核对', 'warning')
+  }
+  const prev = prof.securityPhone
+  prof.securityPhone = phone
+  prof.securityPhoneVerified = true
+  prof.abnormalLoginSmsGuard = true
+  prof.updatedAt = formatNowTimestamp()
+  writePersonalAuditLog(
+    `更换安全手机：${prev ? maskPhoneDisplay(prev) + ' → ' : ''}${maskPhoneDisplay(phone)}`,
+    'sensitive'
+  )
+  showSecurityPhoneModal.value = false
+  notifyToast('安全手机已完成更换并生效！')
 }
 
 async function openMailboxBinding() {
@@ -192,7 +230,6 @@ async function openMailboxBinding() {
   emit('close')
   store.navigateToModule('03-email')
   await nextTick()
-  // 邮件模块当前使用功能清单。等待异步组件挂载后定位对应条目。
   const locate = () => {
     const item = Array.from(document.querySelectorAll<HTMLElement>('.subfeature-item'))
       .find(node => node.textContent?.includes('多邮箱绑定'))
@@ -213,6 +250,7 @@ interface EmailVerifyTicket {
 }
 
 const showPrimaryEmailModal = ref(false)
+const emailDropdownOpen = ref(false)
 const nextPrimaryEmail = ref('')
 const primaryInputCode = ref('')
 const primaryVerifyTicket = ref<EmailVerifyTicket | null>(null)
@@ -227,8 +265,20 @@ const boundCandidateEmails = computed(() => {
   )
 })
 
-// 更换业务手机号弹窗（原安全手机验证码 + 新手机号验证码，无需输入密码）
+function pickBoundEmailForLogin(email: string) {
+  nextPrimaryEmail.value = email
+  emailDropdownOpen.value = false
+}
+
+function jumpToEmailBindingTab() {
+  emailDropdownOpen.value = false
+  showPrimaryEmailModal.value = false
+  activeSubTab.value = 'email_settings'
+}
+
+// ==================== 更换手机号（两步向导：第1步验安全验证手机号 -> 下一步 -> 第2步填新手机号+新手机号验证码） ====================
 const showChangeContactPhoneModal = ref(false)
+const contactPhoneStep = ref<1 | 2>(1)
 const nextContactPhone = ref('')
 const oldPhoneSmsInput = ref('')
 const oldPhoneSmsTicket = ref<{ code: string; phone: string; expiresAt: number } | null>(null)
@@ -238,10 +288,11 @@ const newPhoneSmsTicket = ref<{ code: string; targetPhone: string; expiresAt: nu
 function openChangeContactPhoneModal() {
   const prof = currentProfile.value
   if (!prof?.securityPhoneVerified) {
-    notifyToast('更换手机号须验证原安全手机，请先绑定并验证安全手机', 'warning')
-    showPhone.value = true
+    notifyToast('更换手机号须先通过安全验证手机号核验，请先绑定安全手机', 'warning')
+    openSecurityPhoneModal()
     return
   }
+  contactPhoneStep.value = 1
   nextContactPhone.value = ''
   oldPhoneSmsInput.value = ''
   oldPhoneSmsTicket.value = null
@@ -259,7 +310,19 @@ function sendOldPhoneSmsCode() {
     expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
   }
   oldPhoneSmsInput.value = ''
-  notifyToast(`6 位验证码已发送至原安全手机 ${maskPhoneDisplay(prof.securityPhone)}`, 'info')
+  notifyToast(`6 位验证码已发送至安全验证手机 ${maskPhoneDisplay(prof.securityPhone)}`, 'info')
+}
+
+function goNextContactPhoneStep() {
+  const oldTk = oldPhoneSmsTicket.value
+  if (!oldTk || Date.now() > oldTk.expiresAt) {
+    oldPhoneSmsTicket.value = null
+    return notifyToast('请先获取并输入安全验证手机号的验证码', 'warning')
+  }
+  if (oldPhoneSmsInput.value.trim() !== oldTk.code) {
+    return notifyToast('安全验证手机号验证码不正确，请重新核对', 'warning')
+  }
+  contactPhoneStep.value = 2
 }
 
 function sendNewPhoneSmsCode() {
@@ -287,14 +350,6 @@ function confirmChangeContactPhone() {
   if (!/^\+?[\d ()-]+$/.test(phone) || !/^\d{7,16}$/.test(phone.replace(/\D/g, ''))) {
     return notifyToast('请输入有效的新手机号码', 'warning')
   }
-  const oldTk = oldPhoneSmsTicket.value
-  if (!oldTk || Date.now() > oldTk.expiresAt) {
-    oldPhoneSmsTicket.value = null
-    return notifyToast('请先获取并输入原安全手机验证码', 'warning')
-  }
-  if (oldPhoneSmsInput.value.trim() !== oldTk.code) {
-    return notifyToast('原安全手机验证码不正确，请重新核对', 'warning')
-  }
   const newTk = newPhoneSmsTicket.value
   if (!newTk || Date.now() > newTk.expiresAt) {
     newPhoneSmsTicket.value = null
@@ -310,7 +365,7 @@ function confirmChangeContactPhone() {
   acc.phone = phone
   prof.updatedAt = formatNowTimestamp()
   writePersonalAuditLog(
-    `通过原安全手机与新手机号双重验证码核验更换手机号：${maskPhoneDisplay(oldPhone)} → ${maskPhoneDisplay(phone)}`,
+    `通过安全验证手机与新手机号两步核验更换手机号：${maskPhoneDisplay(oldPhone)} → ${maskPhoneDisplay(phone)}`,
     'sensitive',
     maskPhoneDisplay(oldPhone),
     maskPhoneDisplay(phone)
@@ -323,11 +378,11 @@ function openPrimaryEmailModal() {
   const prof = currentProfile.value
   if (!prof?.securityPhoneVerified) {
     notifyToast('更换登录账号邮箱须通过安全手机获取验证码，请先绑定并验证安全手机', 'warning')
-    showPhone.value = true
+    openSecurityPhoneModal()
     return
   }
-  const firstCandidate = boundCandidateEmails.value.find((b) => b.bindStatus === 'normal') || boundCandidateEmails.value[0]
-  nextPrimaryEmail.value = firstCandidate?.email || ''
+  emailDropdownOpen.value = false
+  nextPrimaryEmail.value = ''
   primaryInputCode.value = ''
   primaryVerifyTicket.value = null
   showPrimaryEmailModal.value = true
@@ -437,12 +492,40 @@ function confirmChangePrimaryEmail() {
   notifyToast(`登录账号邮箱已成功更换为 ${mail}！`)
 }
 
+// ==================== 修改登录密码（安全手机验证码 + 新密码 + 确认密码） ====================
 const showPwdModal = ref(false)
+const pwdSmsInput = ref('')
+const pwdSmsTicket = ref<{ code: string; phone: string; expiresAt: number } | null>(null)
 const pwdForm = reactive({
-  oldPassword: '',
   newPassword: '',
   confirmPassword: '',
 })
+
+function openChangePasswordModal() {
+  const prof = currentProfile.value
+  if (!prof?.securityPhoneVerified) {
+    notifyToast('修改登录密码需通过安全手机获取验证码，请先绑定安全手机', 'warning')
+    openSecurityPhoneModal()
+    return
+  }
+  pwdSmsInput.value = ''
+  pwdSmsTicket.value = null
+  pwdForm.newPassword = ''
+  pwdForm.confirmPassword = ''
+  showPwdModal.value = true
+}
+
+function sendPwdSmsCode() {
+  const prof = currentProfile.value
+  if (!prof?.securityPhoneVerified) return notifyToast('请先绑定安全手机', 'warning')
+  pwdSmsTicket.value = {
+    code: String(Math.floor(100000 + Math.random() * 900000)),
+    phone: prof.securityPhone,
+    expiresAt: Date.now() + VERIFY_CODE_TTL_MS,
+  }
+  pwdSmsInput.value = ''
+  notifyToast(`6 位验证码已发送至安全手机 ${maskPhoneDisplay(prof.securityPhone)}`, 'info')
+}
 
 const pwdStrength = computed(() => {
   const val = pwdForm.newPassword
@@ -460,12 +543,14 @@ const pwdStrength = computed(() => {
 function handleChangePassword() {
   const prof = currentProfile.value
   if (!prof) return
-  if (!pwdForm.oldPassword) {
-    notifyToast('请输入当前正在使用的登录密码', 'warning')
+  const tk = pwdSmsTicket.value
+  if (!tk || Date.now() > tk.expiresAt) {
+    pwdSmsTicket.value = null
+    notifyToast('请先获取并输入安全手机验证码', 'warning')
     return
   }
-  if (pwdForm.oldPassword !== prof.passwordPlain) {
-    notifyToast('当前登录密码验证未通过，请核对后重试', 'warning')
+  if (pwdSmsInput.value.trim() !== tk.code) {
+    notifyToast('安全手机验证码不正确，请重新核对', 'warning')
     return
   }
   if (pwdForm.newPassword.trim().length < 6) {
@@ -480,7 +565,6 @@ function handleChangePassword() {
     notifyToast('两次输入的新密码不一致，请核对', 'warning')
     return
   }
-  if (!prof.securityPhoneVerified || !verifySms()) return
   const now = formatNowTimestamp()
   const otherDeviceCount = prof.sessions.filter((s) => !s.isCurrent).length
   prof.passwordPlain = pwdForm.newPassword
@@ -489,20 +573,42 @@ function handleChangePassword() {
   prof.sessions = prof.sessions.filter((s) => s.isCurrent)
   prof.updatedAt = now
 
-  pwdForm.oldPassword = ''
+  pwdSmsInput.value = ''
+  pwdSmsTicket.value = null
   pwdForm.newPassword = ''
   pwdForm.confirmPassword = ''
   showPwdModal.value = false
 
   writePersonalAuditLog(
-    `自主修改登录密码并自动下线其他 ${otherDeviceCount} 台登录设备`,
+    `通过安全手机验证修改登录密码并自动下线其他 ${otherDeviceCount} 台登录设备`,
     'sensitive'
   )
-  notifyToast('密码修改成功，已自动强制下线其他全部登录设备！')
+  notifyToast('登录密码修改成功，已自动强制下线其他全部登录设备！')
 }
 
 const showTotpBindModal = ref(false)
 const totpVerifyInput = ref('')
+
+const googleAuthOtpUri = computed(() => {
+  const acc = currentAccount.value
+  const prof = currentProfile.value
+  if (!acc || !prof) return ''
+  const secretClean = prof.totpSecret.replace(/\s+/g, '').toUpperCase()
+  const label = encodeURIComponent(`SUNSHINE CRM:${acc.email}`)
+  const issuer = encodeURIComponent('SUNSHINE CRM')
+  return `otpauth://totp/${label}?secret=${secretClean}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`
+})
+
+async function copyTotpSecret() {
+  const raw = currentProfile.value?.totpSecret.replace(/\s+/g, '') || ''
+  if (!raw) return
+  try {
+    await navigator.clipboard.writeText(raw)
+    notifyToast('已复制谷歌身份验证器 Base32 密钥！')
+  } catch {
+    notifyToast(`密钥：${raw}`, 'info')
+  }
+}
 
 const currentSimulatedTotp = computed(() =>
   currentProfile.value ? computeSimulatedTotpCode(currentProfile.value.totpSecret) : '000000'
@@ -667,19 +773,22 @@ function toggleAllNotifyItems(enabled: boolean) {
   if (!prof) return
   const p = prof.notificationPrefs
   p.newEmailNotice = enabled
-  p.customerEffectiveReply = enabled
-  p.publicPoolInboundReply = enabled
-  p.newMessageNotice = enabled
-  p.mailboxAnomalyNotice = enabled
+  p.newCustomerInquiryNotice = enabled
+  p.emailBounceNotice = enabled
   p.taskDueRemind = enabled
+  p.taskAssignedNotice = enabled
+  p.taskStatusChangeNotice = enabled
   p.newLeadAssignedNotice = enabled
+  p.newCustomerAssignedNotice = enabled
   p.recycleWarningNotice = enabled
-  p.overdueTaskEscalateNotice = enabled
-  p.platformAuditStatusChange = enabled
-  p.membershipExpire30d = enabled
-  p.orderPaymentSyncNotice = enabled
+  p.leadRecycleWarningNotice = enabled
+  p.poolClaimReturnNotice = enabled
   p.importExportResultNotice = enabled
+  p.orderCreatedNotice = enabled
+  p.mailboxAnomalyNotice = enabled
   p.abnormalLoginNotice = enabled
+  p.securityPolicyChangeNotice = enabled
+  p.exportRiskNotice = enabled
 }
 
 function saveNotificationSettings() {
@@ -690,13 +799,7 @@ function saveNotificationSettings() {
   notifyToast('电脑系统通知弹框设置已保存生效！')
 }
 
-
-watch([showPhone, showPwdModal, targetAccountId], () => {
-  ticket.value = null
-  inputCode.value = newPhone.value = phonePassword.value = ''
-  pwdForm.oldPassword = pwdForm.newPassword = pwdForm.confirmPassword = ''
-})
-const dialogs = [showBasicEditModal, showPhone, showPwdModal, showPrimaryEmailModal, showChangeContactPhoneModal, showTotpBindModal]
+const dialogs = [showBasicEditModal, showSecurityPhoneModal, showPwdModal, showPrimaryEmailModal, showChangeContactPhoneModal, showTotpBindModal]
 watch([activeSubTab, targetAccountId], () => dialogs.forEach(dialog => { dialog.value = false }))
 useModalEsc(dialogs.map(dialog => () => {
   if (!dialog.value) return false
@@ -845,7 +948,7 @@ useModalEsc(dialogs.map(dialog => () => {
                   <span>{{ currentProfile.securityPhoneVerified ? maskPhoneDisplay(currentProfile.securityPhone) : '未验证' }}</span>
                   <span class="s-muted-note">用于修改密码和异常登录验证</span>
                 </div>
-                <button class="action-link-btn" @click="showPhone = true">{{ currentProfile.securityPhoneVerified ? '更换安全手机' : '绑定安全手机' }}</button>
+                <button class="action-link-btn" @click="openSecurityPhoneModal">{{ currentProfile.securityPhoneVerified ? '更换安全手机' : '绑定安全手机' }}</button>
               </div>
               <!-- 行 2：密码 ******** 修改 -->
               <div class="s-row">
@@ -860,18 +963,18 @@ useModalEsc(dialogs.map(dialog => () => {
                     临时密码待修改
                   </span>
                 </div>
-                <button type="button" class="action-link-btn" @click="currentProfile.securityPhoneVerified ? showPwdModal = true : showPhone = true">
+                <button type="button" class="action-link-btn" @click="openChangePasswordModal">
                   修改
                 </button>
               </div>
 
-              <!-- 行 4：安全登录 (2FA) + 说明文案 + 验证器/会话入口 -->
+              <!-- 行 4：安全登录 (2FA) + 谷歌身份验证器入口 -->
               <div class="s-row is-security-block">
                 <div class="sec-login-top">
                   <div class="s-row-left">
                     <ShieldCheck :size="16" class="s-icon" />
                     <strong>安全登录</strong>
-                    <span v-if="currentProfile.totpBound" class="tag-bound">已绑定验证器</span>
+                    <span v-if="currentProfile.totpBound" class="tag-bound">已绑定谷歌验证器</span>
                   </div>
                   <button
                     type="button"
@@ -886,7 +989,7 @@ useModalEsc(dialogs.map(dialog => () => {
                 </div>
 
                 <p class="sec-login-desc">
-                  开启后每次登录都需验证。绑定安全手机后，异常登录将优先使用短信验证。
+                  开启后每次登录都需验证。绑定安全手机后，异常登录将优先使用短信验证；也可免费绑定谷歌身份验证器 (Google Authenticator)。
                 </p>
 
                 <div class="sec-login-subbar">
@@ -900,7 +1003,7 @@ useModalEsc(dialogs.map(dialog => () => {
                     >
                       <option value="sms" :disabled="!currentProfile.securityPhoneVerified">安全手机短信验证码</option>
                       <option value="email">企业主邮箱动态验证码</option>
-                      <option value="authenticator">TOTP 手机身份验证器</option>
+                      <option value="authenticator">谷歌身份验证器 (Google Authenticator)</option>
                     </select>
                   </label>
                   <button
@@ -909,7 +1012,7 @@ useModalEsc(dialogs.map(dialog => () => {
                     @click="showTotpBindModal = true"
                   >
                     <QrCode :size="12" />
-                    {{ currentProfile.totpBound ? '重新绑定验证器密钥' : '绑定手机身份验证器' }}
+                    {{ currentProfile.totpBound ? '重新绑定谷歌身份验证器' : '绑定谷歌身份验证器' }}
                   </button>
                 </div>
               </div>
@@ -1036,7 +1139,7 @@ useModalEsc(dialogs.map(dialog => () => {
             </div>
           </div>
 
-          <div class="notify-group-title">一、客户沟通与询盘触达（03 邮件 / 即时会话）</div>
+          <div class="notify-group-title">一、客户消息通知</div>
           <div class="notify-rows">
             <div class="s-row">
               <div class="s-row-left">
@@ -1048,38 +1151,22 @@ useModalEsc(dialogs.map(dialog => () => {
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>海外买家实质回信提醒</strong>
-                <span class="s-muted-note">跟进中的客户回复报价、询盘或意向确认邮件时优先弹窗</span>
+                <strong>新客户留言 / 站内询盘提醒</strong>
+                <span class="s-muted-note">官网或交易平台买家提交新询盘、报价请求或留言时即时弹出通知</span>
               </div>
-              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.customerEffectiveReply" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.customerEffectiveReply }" @click="currentProfile.notificationPrefs.customerEffectiveReply = !currentProfile.notificationPrefs.customerEffectiveReply"><span class="ios-knob"></span></button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.newCustomerInquiryNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.newCustomerInquiryNotice }" @click="currentProfile.notificationPrefs.newCustomerInquiryNotice = !currentProfile.notificationPrefs.newCustomerInquiryNotice"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>公海客户主动回信优先提醒</strong>
-                <span class="s-muted-note">公海池未认领客户主动发来新询盘或回信时即时推送抢单提醒</span>
+                <strong>邮件退信 / 发送失败提醒</strong>
+                <span class="s-muted-note">外发跟进邮件被对方拒收退信或投递失败时弹出桌面提醒</span>
               </div>
-              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.publicPoolInboundReply" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.publicPoolInboundReply }" @click="currentProfile.notificationPrefs.publicPoolInboundReply = !currentProfile.notificationPrefs.publicPoolInboundReply"><span class="ios-knob"></span></button>
-            </div>
-
-            <div class="s-row">
-              <div class="s-row-left">
-                <strong>站内消息与即时会话提醒</strong>
-                <span class="s-muted-note">收到同事协同消息、WhatsApp 或官网 Direct Chat 买家新消息时弹出</span>
-              </div>
-              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.newMessageNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.newMessageNotice }" @click="currentProfile.notificationPrefs.newMessageNotice = !currentProfile.notificationPrefs.newMessageNotice"><span class="ios-knob"></span></button>
-            </div>
-
-            <div class="s-row">
-              <div class="s-row-left">
-                <strong>绑定邮箱收发异常提醒</strong>
-                <span class="s-muted-note">当工作邮箱 IMAP/SMTP 授权过期、密码失效或连接中断时及时预警</span>
-              </div>
-              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.mailboxAnomalyNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.mailboxAnomalyNotice }" @click="currentProfile.notificationPrefs.mailboxAnomalyNotice = !currentProfile.notificationPrefs.mailboxAnomalyNotice"><span class="ios-knob"></span></button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.emailBounceNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.emailBounceNotice }" @click="currentProfile.notificationPrefs.emailBounceNotice = !currentProfile.notificationPrefs.emailBounceNotice"><span class="ios-knob"></span></button>
             </div>
           </div>
 
-          <div class="notify-group-title">二、日程待办与线索客户流转（01 工作台 / 05 线索 / 06 客户）</div>
+          <div class="notify-group-title">二、任务提醒</div>
           <div class="notify-rows">
             <div class="s-row">
               <div class="s-row-left">
@@ -1096,72 +1183,115 @@ useModalEsc(dialogs.map(dialog => () => {
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>新线索 / 客户指派与交接提醒</strong>
-                <span class="s-muted-note">有新线索、公司客户或商机被主管指派或交接转入本人名下时弹窗通知</span>
+                <strong>新建 / 协同任务指派提醒</strong>
+                <span class="s-muted-note">主管或同事为你分配新的客户跟进待办或协同任务时弹窗提醒</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.taskAssignedNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.taskAssignedNotice }" @click="currentProfile.notificationPrefs.taskAssignedNotice = !currentProfile.notificationPrefs.taskAssignedNotice"><span class="ios-knob"></span></button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>任务改期与完成状态变更提醒</strong>
+                <span class="s-muted-note">你创建或协办的任务被修改承诺日期、批注或标记办结时弹出通知</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.taskStatusChangeNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.taskStatusChangeNotice }" @click="currentProfile.notificationPrefs.taskStatusChangeNotice = !currentProfile.notificationPrefs.taskStatusChangeNotice"><span class="ios-knob"></span></button>
+            </div>
+          </div>
+
+          <div class="notify-group-title">三、客户提醒</div>
+          <div class="notify-rows">
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>新线索指派与交接提醒</strong>
+                <span class="s-muted-note">有新线索被主管指派或业务交接转入本人名下时弹出桌面通知</span>
               </div>
               <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.newLeadAssignedNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.newLeadAssignedNotice }" @click="currentProfile.notificationPrefs.newLeadAssignedNotice = !currentProfile.notificationPrefs.newLeadAssignedNotice"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>逾期未办结任务督办提醒</strong>
-                <span class="s-muted-note">超过承诺跟进日期尚未办结的待办日程触发超时提醒</span>
+                <strong>新客户指派与交接提醒</strong>
+                <span class="s-muted-note">有公司客户被指派或业务交接转入本人名下时弹出桌面通知</span>
               </div>
-              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.overdueTaskEscalateNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.overdueTaskEscalateNotice }" @click="currentProfile.notificationPrefs.overdueTaskEscalateNotice = !currentProfile.notificationPrefs.overdueTaskEscalateNotice"><span class="ios-knob"></span></button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.newCustomerAssignedNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.newCustomerAssignedNotice }" @click="currentProfile.notificationPrefs.newCustomerAssignedNotice = !currentProfile.notificationPrefs.newCustomerAssignedNotice"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>线索 / 客户超期回收前预警</strong>
-                <span class="s-muted-note">在触发公海或总线索库自动回收阈值前发送保护提醒弹框</span>
+                <strong>客户超期回收预警</strong>
+                <span class="s-muted-note">名下公司客户即将触达回收规则移入公海前发送保护预警弹框</span>
               </div>
               <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.recycleWarningNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.recycleWarningNotice }" @click="currentProfile.notificationPrefs.recycleWarningNotice = !currentProfile.notificationPrefs.recycleWarningNotice"><span class="ios-knob"></span></button>
             </div>
-          </div>
 
-          <div class="notify-group-title">三、平台认证、会员与订单履约（06 客户 / 07 订单管理）</div>
-          <div class="notify-rows">
             <div class="s-row">
               <div class="s-row-left">
-                <strong>企业认证与店铺审核结果变更提醒</strong>
-                <span class="s-muted-note">客户重新提交补件、或现有平台审核后台推送认证/店铺审核通过与驳回时弹窗</span>
+                <strong>线索超期回收预警</strong>
+                <span class="s-muted-note">名下未转化线索即将超期移回总线索库前发送保护预警弹框</span>
               </div>
-              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.platformAuditStatusChange" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.platformAuditStatusChange }" @click="currentProfile.notificationPrefs.platformAuditStatusChange = !currentProfile.notificationPrefs.platformAuditStatusChange"><span class="ios-knob"></span></button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.leadRecycleWarningNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.leadRecycleWarningNotice }" @click="currentProfile.notificationPrefs.leadRecycleWarningNotice = !currentProfile.notificationPrefs.leadRecycleWarningNotice"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>付费会员 30 天到期续签预警</strong>
-                <span class="s-muted-note">名下体验期转正或年费会员进入 30 天续签窗口期时弹出续费提醒</span>
+                <strong>客户公海认领 / 退回变更提醒</strong>
+                <span class="s-muted-note">公海认领成功、或名下客户被管理员手工移入公海时即时通知</span>
               </div>
-              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.membershipExpire30d" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.membershipExpire30d }" @click="currentProfile.notificationPrefs.membershipExpire30d = !currentProfile.notificationPrefs.membershipExpire30d"><span class="ios-knob"></span></button>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.poolClaimReturnNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.poolClaimReturnNotice }" @click="currentProfile.notificationPrefs.poolClaimReturnNotice = !currentProfile.notificationPrefs.poolClaimReturnNotice"><span class="ios-knob"></span></button>
             </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>会员订单支付到账与水单待核销提醒</strong>
-                <span class="s-muted-note">平台同步新成交订单、电汇水单待核销或会员权益待同步开通时弹出通知</span>
-              </div>
-              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.orderPaymentSyncNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.orderPaymentSyncNotice }" @click="currentProfile.notificationPrefs.orderPaymentSyncNotice = !currentProfile.notificationPrefs.orderPaymentSyncNotice"><span class="ios-knob"></span></button>
-            </div>
-          </div>
-
-          <div class="notify-group-title">四、数据任务与账号安全（04 查重 / 07 平台管理）</div>
-          <div class="notify-rows">
-            <div class="s-row">
-              <div class="s-row-left">
-                <strong>批量导入 / 导出与查重结果提醒</strong>
-                <span class="s-muted-note">批量导入线索/客户完成、查重清洗报告生成或报表导出完成时弹出结果弹框</span>
+                <strong>批量导入 / 查重结果提醒</strong>
+                <span class="s-muted-note">批量导入线索或客户完成、生成查重去重报告时弹出结果通知</span>
               </div>
               <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.importExportResultNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.importExportResultNotice }" @click="currentProfile.notificationPrefs.importExportResultNotice = !currentProfile.notificationPrefs.importExportResultNotice"><span class="ios-knob"></span></button>
             </div>
+          </div>
+
+          <div class="notify-group-title">四、订单提醒</div>
+          <div class="notify-rows">
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>客户创建订单提醒</strong>
+                <span class="s-muted-note">客户在平台提交创建新会员订单或系统同步新订单时第一时间弹出通知</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.orderCreatedNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.orderCreatedNotice }" @click="currentProfile.notificationPrefs.orderCreatedNotice = !currentProfile.notificationPrefs.orderCreatedNotice"><span class="ios-knob"></span></button>
+            </div>
+          </div>
+
+          <div class="notify-group-title">五、账号安全</div>
+          <div class="notify-rows">
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>绑定邮箱收发异常提醒</strong>
+                <span class="s-muted-note">已绑定工作邮箱的 IMAP/SMTP 授权过期、密码失效或连接中断时及时预警</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.mailboxAnomalyNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.mailboxAnomalyNotice }" @click="currentProfile.notificationPrefs.mailboxAnomalyNotice = !currentProfile.notificationPrefs.mailboxAnomalyNotice"><span class="ios-knob"></span></button>
+            </div>
 
             <div class="s-row">
               <div class="s-row-left">
-                <strong>异地 / 新设备异常登录与安全预警</strong>
-                <span class="s-muted-note">账号在新设备登录、密码被重置或安全策略发生变更时第一时间弹窗预警</span>
+                <strong>异地 / 新设备异常登录预警</strong>
+                <span class="s-muted-note">当前账号在异地或陌生终端成功登录时立即弹出安全预警</span>
               </div>
               <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.abnormalLoginNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.abnormalLoginNotice }" @click="currentProfile.notificationPrefs.abnormalLoginNotice = !currentProfile.notificationPrefs.abnormalLoginNotice"><span class="ios-knob"></span></button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>密码、安全手机或权限变更提醒</strong>
+                <span class="s-muted-note">登录密码被重置、安全手机变更或账号模块权限被管理员调整时即时提醒</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.securityPolicyChangeNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.securityPolicyChangeNotice }" @click="currentProfile.notificationPrefs.securityPolicyChangeNotice = !currentProfile.notificationPrefs.securityPolicyChangeNotice"><span class="ios-knob"></span></button>
+            </div>
+
+            <div class="s-row">
+              <div class="s-row-left">
+                <strong>数据导出完成与黑名单风控拦截提醒</strong>
+                <span class="s-muted-note">大批量报表导出完成、或操作触发黑名单禁联风控拦截时弹出提醒</span>
+              </div>
+              <button type="button" role="switch" :aria-checked="currentProfile.notificationPrefs.exportRiskNotice" class="ios-switch" :class="{ on: currentProfile.notificationPrefs.exportRiskNotice }" @click="currentProfile.notificationPrefs.exportRiskNotice = !currentProfile.notificationPrefs.exportRiskNotice"><span class="ios-knob"></span></button>
             </div>
           </div>
         </fieldset>
@@ -1254,7 +1384,7 @@ useModalEsc(dialogs.map(dialog => () => {
       @request-change-email="showBasicEditModal = false; openPrimaryEmailModal()"
       @request-change-phone="showBasicEditModal = false; openChangeContactPhoneModal()"
     />
-    <!-- ==================== 弹窗 2：更换主登录邮箱（仅限选择已绑定邮箱 + 安全手机验证码，无需密码） ==================== -->
+    <!-- ==================== 弹窗 2：更换主登录邮箱（自定义下拉：默认提示“选择已绑定邮箱”+纯邮箱列表+底部“去绑定邮箱”入口） ==================== -->
     <div v-if="showPrimaryEmailModal && currentAccount && currentProfile" class="p-modal-mask" @click.self="showPrimaryEmailModal = false">
       <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="更换主登录邮箱">
         <div class="p-modal-head">
@@ -1268,20 +1398,43 @@ useModalEsc(dialogs.map(dialog => () => {
             <span>当前登录账号</span>
             <input :value="currentAccount.email" disabled class="crm-input is-readonly" />
           </label>
-          <label class="field-item">
-            <span>选择已绑定邮箱 *</span>
-            <select v-if="boundCandidateEmails.length" v-model="nextPrimaryEmail" class="crm-select">
-              <option value="" disabled>请选择已绑定的工作邮箱</option>
-              <option v-for="box in boundCandidateEmails" :key="box.id" :value="box.email">
-                {{ box.email }}（{{ box.label }} · {{ box.verified ? '已验证' : '未验证' }}）
-              </option>
-            </select>
-            <div v-else class="empty-hint" style="text-align: left; padding: 10px 12px">
-              暂无其他已绑定邮箱，请先前往「邮箱绑定」新增并验证工作邮箱后再切换。
+          <div class="field-item">
+            <span>更换为已绑定邮箱 *</span>
+            <div class="email-picker">
+              <button
+                type="button"
+                class="crm-input email-picker-trigger"
+                @click="emailDropdownOpen = !emailDropdownOpen"
+              >
+                <span v-if="nextPrimaryEmail">{{ nextPrimaryEmail }}</span>
+                <span v-else class="ep-placeholder">选择已绑定邮箱</span>
+                <span class="ep-caret">▾</span>
+              </button>
+              <div v-if="emailDropdownOpen" class="email-picker-menu">
+                <button
+                  v-for="box in boundCandidateEmails"
+                  :key="box.id"
+                  type="button"
+                  class="ep-opt"
+                  :class="{ selected: nextPrimaryEmail === box.email }"
+                  @click="pickBoundEmailForLogin(box.email)"
+                >
+                  {{ box.email }}
+                </button>
+                <div v-if="!boundCandidateEmails.length" class="ep-empty">暂无其他已绑定邮箱</div>
+                <button
+                  type="button"
+                  class="ep-go-bind"
+                  @click="jumpToEmailBindingTab"
+                >
+                  <Plus :size="13" />
+                  去绑定邮箱
+                </button>
+              </div>
             </div>
-          </label>
+          </div>
           <label class="field-item">
-            <span>安全手机验证码（{{ maskPhoneDisplay(currentProfile.securityPhone) }}） *</span>
+            <span>安全验证手机验证码（{{ maskPhoneDisplay(currentProfile.securityPhone) }}） *</span>
             <div class="inline-send-row">
               <input
                 v-model="primaryInputCode"
@@ -1293,7 +1446,7 @@ useModalEsc(dialogs.map(dialog => () => {
               <button
                 type="button"
                 class="crm-btn crm-btn-soft"
-                :disabled="!boundCandidateEmails.length || !nextPrimaryEmail"
+                :disabled="!nextPrimaryEmail"
                 @click="sendPrimaryVerifyCode"
               >
                 获取验证码
@@ -1309,7 +1462,7 @@ useModalEsc(dialogs.map(dialog => () => {
           <button
             type="button"
             class="crm-btn crm-btn-primary"
-            :disabled="!boundCandidateEmails.length"
+            :disabled="!nextPrimaryEmail"
             @click="confirmChangePrimaryEmail"
           >
             确认更换邮箱
@@ -1318,102 +1471,199 @@ useModalEsc(dialogs.map(dialog => () => {
       </div>
     </div>
 
-    <!-- ==================== 弹窗 2B：更换手机号（原安全手机验证码 + 新手机号验证码，无需密码） ==================== -->
+    <!-- ==================== 弹窗 2B：更换手机号（两步向导：第1步验安全验证手机 -> 下一步 -> 第2步新手机号+新手机号验证码） ==================== -->
     <div v-if="showChangeContactPhoneModal && currentAccount && currentProfile" class="p-modal-mask" @click.self="showChangeContactPhoneModal = false">
       <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="更换手机号">
         <div class="p-modal-head">
-          <h4>更换手机号</h4>
+          <h4>更换手机号（第 {{ contactPhoneStep }}/2 步）</h4>
           <button type="button" class="icon-close-btn" @click="showChangeContactPhoneModal = false">
             <X :size="15" />
           </button>
         </div>
         <div class="p-modal-body">
-          <label class="field-item">
-            <span>当前手机号</span>
-            <input :value="currentAccount.phone" disabled class="crm-input is-readonly tabular-nums" />
-          </label>
-          <label class="field-item">
-            <span>原安全手机验证码（{{ maskPhoneDisplay(currentProfile.securityPhone) }}） *</span>
-            <div class="inline-send-row">
-              <input
-                v-model="oldPhoneSmsInput"
-                maxlength="6"
-                inputmode="numeric"
-                class="crm-input tabular-nums"
-                placeholder="输入原安全手机 6 位验证码"
-              />
-              <button type="button" class="crm-btn crm-btn-soft" @click="sendOldPhoneSmsCode">
-                获取验证码
-              </button>
-            </div>
-          </label>
-          <p v-if="oldPhoneSmsTicket" class="sim-code-tip tabular-nums">
-            测试环境发往原安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ oldPhoneSmsTicket.code }}</strong>
-          </p>
+          <div class="step-pills">
+            <span :class="{ active: contactPhoneStep === 1, done: contactPhoneStep > 1 }">1. 安全手机验证</span>
+            <span class="sp-sep">→</span>
+            <span :class="{ active: contactPhoneStep === 2 }">2. 绑定新手机号</span>
+          </div>
 
-          <label class="field-item">
-            <span>新的手机号码 *</span>
-            <input
-              v-model="nextContactPhone"
-              type="tel"
-              class="crm-input tabular-nums"
-              placeholder="输入新的手机号码"
-            />
-          </label>
-          <label class="field-item">
-            <span>新手机号验证码 *</span>
-            <div class="inline-send-row">
+          <template v-if="contactPhoneStep === 1">
+            <label class="field-item">
+              <span>当前安全验证手机号</span>
+              <input :value="maskPhoneDisplay(currentProfile.securityPhone)" disabled class="crm-input is-readonly tabular-nums" />
+            </label>
+            <label class="field-item">
+              <span>安全验证手机验证码 *</span>
+              <div class="inline-send-row">
+                <input
+                  v-model="oldPhoneSmsInput"
+                  maxlength="6"
+                  inputmode="numeric"
+                  class="crm-input tabular-nums"
+                  placeholder="输入 6 位安全手机验证码"
+                />
+                <button type="button" class="crm-btn crm-btn-soft" @click="sendOldPhoneSmsCode">
+                  获取验证码
+                </button>
+              </div>
+            </label>
+            <p v-if="oldPhoneSmsTicket" class="sim-code-tip tabular-nums">
+              测试环境发往安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ oldPhoneSmsTicket.code }}</strong>
+            </p>
+          </template>
+
+          <template v-else>
+            <label class="field-item">
+              <span>新手机号码 *</span>
               <input
-                v-model="newPhoneSmsInput"
-                maxlength="6"
-                inputmode="numeric"
+                v-model="nextContactPhone"
+                type="tel"
                 class="crm-input tabular-nums"
-                placeholder="输入新手机号 6 位验证码"
+                placeholder="输入新的手机号码"
               />
-              <button type="button" class="crm-btn crm-btn-soft" @click="sendNewPhoneSmsCode">
-                获取验证码
-              </button>
-            </div>
-          </label>
-          <p v-if="newPhoneSmsTicket" class="sim-code-tip tabular-nums">
-            测试环境发往新手机号 {{ maskPhoneDisplay(newPhoneSmsTicket.targetPhone) }} 的验证码：<strong>{{ newPhoneSmsTicket.code }}</strong>
-          </p>
+            </label>
+            <label class="field-item">
+              <span>新手机号验证码 *</span>
+              <div class="inline-send-row">
+                <input
+                  v-model="newPhoneSmsInput"
+                  maxlength="6"
+                  inputmode="numeric"
+                  class="crm-input tabular-nums"
+                  placeholder="输入新手机号 6 位验证码"
+                />
+                <button type="button" class="crm-btn crm-btn-soft" @click="sendNewPhoneSmsCode">
+                  获取验证码
+                </button>
+              </div>
+            </label>
+            <p v-if="newPhoneSmsTicket" class="sim-code-tip tabular-nums">
+              测试环境发往新手机号 {{ maskPhoneDisplay(newPhoneSmsTicket.targetPhone) }} 的验证码：<strong>{{ newPhoneSmsTicket.code }}</strong>
+            </p>
+          </template>
         </div>
         <div class="p-modal-foot">
           <button type="button" class="crm-btn crm-btn-outline" @click="showChangeContactPhoneModal = false">取消</button>
-          <button type="button" class="crm-btn crm-btn-primary" @click="confirmChangeContactPhone">确认更换手机号</button>
+          <button v-if="contactPhoneStep === 1" type="button" class="crm-btn crm-btn-primary" @click="goNextContactPhoneStep">下一步</button>
+          <button v-else type="button" class="crm-btn crm-btn-primary" @click="confirmChangeContactPhone">完成</button>
         </div>
       </div>
     </div>
 
-    <!-- ==================== 弹窗 4：修改登录密码 ==================== -->
-    <div v-if="(showPwdModal || showPhone) && currentProfile" class="p-modal-mask" @click.self="showPwdModal = showPhone = false">
-      <div class="p-modal-card crm-card" role="dialog" aria-modal="true">
+    <!-- ==================== 弹窗 3：更换 / 绑定安全手机号（两步向导：第1步脱敏验原安全手机 -> 下一步 -> 第2步填新安全手机+验证码） ==================== -->
+    <div v-if="showSecurityPhoneModal && currentProfile" class="p-modal-mask" @click.self="showSecurityPhoneModal = false">
+      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="更换安全手机号">
         <div class="p-modal-head">
-          <h4>{{ showPhone ? '验证安全手机' : '修改登录密码' }}</h4>
-          <button type="button" class="icon-close-btn" @click="showPwdModal = showPhone = false">
+          <h4>{{ currentProfile.securityPhoneVerified ? `更换安全手机号（第 ${secPhoneStep}/2 步）` : '绑定安全手机号' }}</h4>
+          <button type="button" class="icon-close-btn" @click="showSecurityPhoneModal = false">
             <X :size="15" />
           </button>
         </div>
         <div class="p-modal-body">
-          <template v-if="showPhone">
-            <label class="field-item">当前登录密码<input class="crm-input" type="password" v-model="phonePassword" /></label>
-            <label class="field-item">新安全手机<input class="crm-input" type="tel" v-model="newPhone" /></label>
+          <div v-if="currentProfile.securityPhoneVerified" class="step-pills">
+            <span :class="{ active: secPhoneStep === 1, done: secPhoneStep > 1 }">1. 验证当前安全手机</span>
+            <span class="sp-sep">→</span>
+            <span :class="{ active: secPhoneStep === 2 }">2. 绑定新安全手机</span>
+          </div>
+
+          <template v-if="secPhoneStep === 1 && currentProfile.securityPhoneVerified">
+            <label class="field-item">
+              <span>当前安全手机号</span>
+              <input :value="maskPhoneDisplay(currentProfile.securityPhone)" disabled class="crm-input is-readonly tabular-nums" />
+            </label>
+            <label class="field-item">
+              <span>安全验证手机验证码 *</span>
+              <div class="inline-send-row">
+                <input
+                  v-model="oldSecSmsInput"
+                  maxlength="6"
+                  inputmode="numeric"
+                  class="crm-input tabular-nums"
+                  placeholder="输入 6 位安全手机验证码"
+                />
+                <button type="button" class="crm-btn crm-btn-soft" @click="sendOldSecPhoneCode">
+                  获取验证码
+                </button>
+              </div>
+            </label>
+            <p v-if="oldSecSmsTicket" class="sim-code-tip tabular-nums">
+              测试环境发往当前安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ oldSecSmsTicket.code }}</strong>
+            </p>
           </template>
+
           <template v-else>
+            <label class="field-item">
+              <span>新安全手机号 *</span>
+              <input
+                v-model="nextSecPhone"
+                type="tel"
+                class="crm-input tabular-nums"
+                placeholder="输入新的安全手机号"
+              />
+            </label>
+            <label class="field-item">
+              <span>新手机号验证码 *</span>
+              <div class="inline-send-row">
+                <input
+                  v-model="newSecSmsInput"
+                  maxlength="6"
+                  inputmode="numeric"
+                  class="crm-input tabular-nums"
+                  placeholder="输入新手机号 6 位验证码"
+                />
+                <button type="button" class="crm-btn crm-btn-soft" @click="sendNewSecPhoneCode">
+                  获取验证码
+                </button>
+              </div>
+            </label>
+            <p v-if="newSecSmsTicket" class="sim-code-tip tabular-nums">
+              测试环境发往新安全手机 {{ maskPhoneDisplay(newSecSmsTicket.phone) }} 的验证码：<strong>{{ newSecSmsTicket.code }}</strong>
+            </p>
+          </template>
+        </div>
+        <div class="p-modal-foot">
+          <button type="button" class="crm-btn crm-btn-outline" @click="showSecurityPhoneModal = false">取消</button>
+          <button v-if="secPhoneStep === 1 && currentProfile.securityPhoneVerified" type="button" class="crm-btn crm-btn-primary" @click="goNextSecurityPhoneStep">下一步</button>
+          <button v-else type="button" class="crm-btn crm-btn-primary" @click="confirmSaveSecurityPhone">完成</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 弹窗 4：修改登录密码（安全手机号脱敏 + 验证码 + 新密码 + 确认密码） ==================== -->
+    <div v-if="showPwdModal && currentProfile" class="p-modal-mask" @click.self="showPwdModal = false">
+      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="修改登录密码">
+        <div class="p-modal-head">
+          <h4>修改登录密码</h4>
+          <button type="button" class="icon-close-btn" @click="showPwdModal = false">
+            <X :size="15" />
+          </button>
+        </div>
+        <div class="p-modal-body">
           <label class="field-item">
-            <span>当前登录密码 *</span>
-            <input
-              v-model="pwdForm.oldPassword"
-              type="password"
-              autocomplete="current-password"
-              class="crm-input"
-              placeholder="输入当前正在使用的密码"
-            />
+            <span>当前安全手机号</span>
+            <input :value="maskPhoneDisplay(currentProfile.securityPhone)" disabled class="crm-input is-readonly tabular-nums" />
           </label>
           <label class="field-item">
+            <span>安全验证手机验证码 *</span>
+            <div class="inline-send-row">
+              <input
+                v-model="pwdSmsInput"
+                maxlength="6"
+                inputmode="numeric"
+                class="crm-input tabular-nums"
+                placeholder="输入 6 位安全手机验证码"
+              />
+              <button type="button" class="crm-btn crm-btn-soft" @click="sendPwdSmsCode">
+                获取验证码
+              </button>
+            </div>
+          </label>
+          <p v-if="pwdSmsTicket" class="sim-code-tip tabular-nums">
+            测试环境发往安全手机 {{ maskPhoneDisplay(currentProfile.securityPhone) }} 的验证码：<strong>{{ pwdSmsTicket.code }}</strong>
+          </p>
+          <label class="field-item">
             <div class="field-label-between">
-              <span>新登录密码（至少 6 位） *</span>
+              <span>新密码（至少 6 位） *</span>
               <span v-if="pwdForm.newPassword" class="crm-badge" :class="`crm-badge-${pwdStrength.tone}`">
                 {{ pwdStrength.label }}
               </span>
@@ -1427,7 +1677,7 @@ useModalEsc(dialogs.map(dialog => () => {
             />
           </label>
           <label class="field-item">
-            <span>确认新登录密码 *</span>
+            <span>确认密码 *</span>
             <input
               v-model="pwdForm.confirmPassword"
               type="password"
@@ -1436,42 +1686,50 @@ useModalEsc(dialogs.map(dialog => () => {
               placeholder="再次输入新密码"
             />
           </label>
-          </template>
-          <label class="field-item">短信验证码 {{ maskPhoneDisplay(smsPhone) }}
-            <input class="crm-input" v-model="inputCode" inputmode="numeric" maxlength="6" placeholder="输入 6 位短信验证码" />
-          </label>
-          <button class="crm-btn crm-btn-soft" @click="sendSms">获取验证码</button>
-          <p class="sim-code-tip">测试环境模拟短信，5 分钟内有效。<strong v-if="ticket">{{ ticket.code }}</strong></p>
         </div>
         <div class="p-modal-foot">
-          <button class="crm-btn crm-btn-outline" @click="showPwdModal = showPhone = false">取消</button>
-          <button class="crm-btn crm-btn-primary" @click="showPhone ? savePhone() : handleChangePassword()">{{ showPhone ? '验证并保存' : '确认修改密码' }}</button>
+          <button type="button" class="crm-btn crm-btn-outline" @click="showPwdModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="handleChangePassword">完成</button>
         </div>
       </div>
     </div>
 
-    <!-- ==================== 弹窗 7：TOTP 手机身份验证器扫码密钥绑定 ==================== -->
+    <!-- ==================== 弹窗 7：谷歌身份验证器 (Google Authenticator · RFC 6238 免费标准) ==================== -->
     <div v-if="showTotpBindModal && currentProfile" class="p-modal-mask" @click.self="showTotpBindModal = false">
-      <div class="p-modal-card crm-card" role="dialog" aria-modal="true" aria-label="绑定手机身份验证器">
+      <div class="p-modal-card crm-card p-modal-wide" role="dialog" aria-modal="true" aria-label="绑定谷歌身份验证器">
         <div class="p-modal-head">
-          <h4>绑定 TOTP 手机身份验证器</h4>
+          <h4>绑定谷歌身份验证器 (Google Authenticator)</h4>
           <button type="button" class="icon-close-btn" @click="showTotpBindModal = false">
             <X :size="15" />
           </button>
         </div>
         <div class="p-modal-body">
+          <div class="ga-free-badge">
+            <ShieldCheck :size="15" />
+            <span>基于 RFC 6238 开放 TOTP 标准，支持 <strong>Google Authenticator 免费商用接入</strong>（无需任何 API 费用或授权费）。</span>
+          </div>
           <div class="totp-bind-card">
             <div class="totp-qr-mock" aria-hidden="true">
-              <QrCode :size="54" />
-              <span>Authenticator</span>
+              <QrCode :size="58" />
+              <span>Google Auth</span>
             </div>
             <div class="totp-setup-main">
-              <p>请在手机验证器 App 扫描或录入以下密钥，并输入显示的 6 位动态码激活安全登录：</p>
+              <p>打开手机 <strong>Google Authenticator</strong> App，点击右下角「+」选择「扫描二维码」或「输入设置密钥」：</p>
               <div class="totp-secret-bar tabular-nums">
                 <code>{{ currentProfile.totpSecret }}</code>
+                <button type="button" class="crm-btn crm-btn-soft crm-btn-sm" @click="copyTotpSecret">
+                  <Copy :size="12" />
+                  复制密钥
+                </button>
                 <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="regenerateTotpSecret">
                   更换密钥
                 </button>
+              </div>
+              <div class="ga-links-row">
+                <a :href="googleAuthOtpUri" class="crm-btn crm-btn-outline crm-btn-sm" style="text-decoration: none">
+                  <ExternalLink :size="12" />
+                  唤起本机谷歌验证器 (otpauth://)
+                </a>
               </div>
               <p class="totp-sim-code tabular-nums">
                 测试环境当前 30s 动态码：<strong>{{ currentSimulatedTotp }}</strong>
@@ -1479,18 +1737,19 @@ useModalEsc(dialogs.map(dialog => () => {
             </div>
           </div>
           <label class="field-item">
-            <span>6 位动态验证码 *</span>
+            <span>输入 Google Authenticator 显示的 6 位动态验证码 *</span>
             <input
               v-model="totpVerifyInput"
               maxlength="6"
+              inputmode="numeric"
               class="crm-input tabular-nums"
-              placeholder="输入验证器显示的 6 位动态码"
+              placeholder="输入 6 位动态验证码"
             />
           </label>
         </div>
         <div class="p-modal-foot">
           <button type="button" class="crm-btn crm-btn-outline" @click="showTotpBindModal = false">取消</button>
-          <button type="button" class="crm-btn crm-btn-primary" @click="confirmBindTotpAuthenticator">验证并开启 2FA</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="confirmBindTotpAuthenticator">验证并绑定谷歌验证器</button>
         </div>
       </div>
     </div>
@@ -2300,4 +2559,37 @@ fieldset:disabled button { opacity:.55; cursor:not-allowed }
 .mail-verify-sub { margin-top: 4px; font-size: 11px; color: #78716C; }
 .notify-group-title { font-size: 13px; font-weight: 700; color: #1C1917; margin-top: 6px; padding-left: 8px; border-left: 3px solid var(--crm-brand); }
 .proto-pill { font-size: 11.5px; padding: 2px 8px; border-radius: 5px; background: #F5F2EC; border: 1px solid #E5E0D8; color: #57534E; white-space: nowrap; }
+.email-picker { position: relative; }
+.email-picker-trigger { width: 100%; display: flex; align-items: center; justify-content: space-between; cursor: pointer; text-align: left; background: #FFFFFF; }
+.ep-placeholder { color: #A8A29E; }
+.ep-caret { color: #78716C; }
+.email-picker-menu {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30;
+  background: #FFFFFF; border: 1px solid #E5E0D8; border-radius: 9px;
+  box-shadow: 0 10px 26px rgba(41, 37, 36, 0.14); padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.ep-opt {
+  border: 0; background: transparent; width: 100%; text-align: left;
+  padding: 8px 10px; border-radius: 6px; font-size: 13px; color: #1C1917; cursor: pointer;
+}
+.ep-opt:hover { background: #F5F2EC; }
+.ep-opt.selected { background: #FFF5EC; color: #C25311; font-weight: 600; }
+.ep-empty { padding: 8px 10px; font-size: 12px; color: #78716C; }
+.ep-go-bind {
+  margin-top: 4px; padding: 8px 10px; border: 0; border-top: 1px solid #EFECE6;
+  background: transparent; color: #D95C12; font-size: 12.5px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer;
+}
+.ep-go-bind:hover { background: #FFF5EC; border-radius: 6px; }
+.step-pills { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #78716C; padding: 6px 10px; border-radius: 8px; background: #FAF9F6; border: 1px solid #EAE6DF; }
+.step-pills span.active { color: #D95C12; font-weight: 700; }
+.step-pills span.done { color: var(--crm-teal); font-weight: 600; }
+.sp-sep { color: #CBD5E1; }
+.ga-free-badge {
+  display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px;
+  background: var(--crm-teal-soft); border: 1px solid var(--crm-teal-border);
+  color: var(--crm-teal); font-size: 12px; line-height: 1.5;
+}
+.ga-links-row { display: flex; gap: 8px; flex-wrap: wrap; }
 </style>

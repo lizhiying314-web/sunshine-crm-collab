@@ -70,21 +70,29 @@ export interface LoginDeviceSession {
 
 export interface PersonalNotificationPrefs {
   desktopEnabled: boolean
+  // 一、客户消息通知
   newEmailNotice: boolean
-  customerEffectiveReply: boolean
-  publicPoolInboundReply: boolean
-  newMessageNotice: boolean
-  mailboxAnomalyNotice: boolean
+  newCustomerInquiryNotice: boolean
+  emailBounceNotice: boolean
+  // 二、任务提醒
   taskDueRemind: boolean
   taskAdvanceMinutes: 15 | 30 | 60
+  taskAssignedNotice: boolean
+  taskStatusChangeNotice: boolean
+  // 三、客户提醒
   newLeadAssignedNotice: boolean
+  newCustomerAssignedNotice: boolean
   recycleWarningNotice: boolean
-  overdueTaskEscalateNotice: boolean
-  platformAuditStatusChange: boolean
-  membershipExpire30d: boolean
-  orderPaymentSyncNotice: boolean
+  leadRecycleWarningNotice: boolean
+  poolClaimReturnNotice: boolean
   importExportResultNotice: boolean
+  // 四、订单提醒
+  orderCreatedNotice: boolean
+  // 五、账号安全
+  mailboxAnomalyNotice: boolean
   abnormalLoginNotice: boolean
+  securityPolicyChangeNotice: boolean
+  exportRiskNotice: boolean
 }
 
 export type PersonalSubTabKey =
