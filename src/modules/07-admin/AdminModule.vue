@@ -24,6 +24,7 @@ const PermissionsTab = defineAsyncComponent(() => import('./components/Permissio
 const FieldSettingsTab = defineAsyncComponent(() => import('./components/FieldSettingsTab.vue'))
 const OperationLogsTab = defineAsyncComponent(() => import('./components/OperationLogsTab.vue'))
 const AiServiceTab = defineAsyncComponent(() => import('./components/AiServiceTab.vue'))
+const AiUsageTab = defineAsyncComponent(() => import('./components/AiUsageTab.vue'))
 const CustomerRulesTab = defineAsyncComponent(() => import('./components/CustomerRulesTab.vue'))
 const PersonalSettingsTab = defineAsyncComponent(() => import('./components/PersonalSettingsTab.vue'))
 const PlatformLoginView = defineAsyncComponent(() => import('./components/PlatformLoginView.vue'))
@@ -43,6 +44,7 @@ export type SecondaryMenuKey =
   | 'perm_manage'
   | 'ai_models'
   | 'ai_prompts'
+  | 'ai_usage'
   | 'fields_company'
   | 'fields_lead'
   | 'recycle_rules'
@@ -203,7 +205,7 @@ const allCategories = computed<SecondaryCategory[]>(() => [
   {
     id: 'cat-ai',
     title: '外部对接',
-    summary: '大模型服务配置（DeepSeek / ChatGPT / Gemini）与 AI服务场景设置',
+    summary: '大模型服务配置（DeepSeek / ChatGPT / Gemini）、AI服务场景设置与用量查询',
     items: [
       {
         key: 'ai_models',
@@ -215,8 +217,15 @@ const allCategories = computed<SecondaryCategory[]>(() => [
       {
         key: 'ai_prompts',
         label: 'AI服务场景设置',
-        desc: '分别管理各项 AI 服务场景的调用模型、适用岗位与提示词模板',
+        desc: '左右分栏统一管理各 AI 场景的主备模型路由、岗位配额、提示词模板与进阶推理参数',
         keywords: 'ai服务场景设置 提示词 prompt 背调 信用评级 跟进话术 岗位',
+      },
+      {
+        key: 'ai_usage',
+        label: 'AI用量与费用查询',
+        desc: '按大模型、业务场景与成员查询调用次数、Token 消耗、费用估算、日配额与调用流水明细',
+        keywords: 'ai用量 token 费用 账单 调用次数 配额 统计 消耗',
+        badge: `${adminState.aiUsageLogs.length}`,
       },
     ],
   },
@@ -502,15 +511,6 @@ function switchFromLoginToPersonal() {
               </em>
             </button>
           </div>
-
-          <button
-            type="button"
-            class="return-all-cats-link"
-            @click="backToAllSecondaryCategories"
-          >
-            <ArrowLeft :size="13" />
-            返回全部二级分类
-          </button>
         </template>
 
         <!-- 状态 C：打开一级分类「平台管理」时 -> 全部二级分类正常列出（无前置小图标） -->
@@ -645,6 +645,7 @@ function switchFromLoginToPersonal() {
           <PermissionsTab v-else-if="activeMenuKey === 'perm_manage'" />
           <AiServiceTab v-else-if="activeMenuKey === 'ai_models'" mode="models_and_boundary" />
           <AiServiceTab v-else-if="activeMenuKey === 'ai_prompts'" mode="prompts" />
+          <AiUsageTab v-else-if="activeMenuKey === 'ai_usage'" />
           <FieldSettingsTab v-else-if="activeMenuKey === 'fields_company'" entity="company" />
           <FieldSettingsTab v-else-if="activeMenuKey === 'fields_lead'" entity="lead" />
           <CustomerRulesTab v-else-if="activeMenuKey === 'recycle_rules'" mode="recycle_rules" />

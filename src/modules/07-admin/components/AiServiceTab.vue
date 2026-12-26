@@ -2,11 +2,16 @@
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   Activity,
+  ArrowRight,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   KeyRound,
   Plus,
+  RotateCcw,
   Save,
+  Search,
   Shield,
   SlidersHorizontal,
   Sparkles,
@@ -83,9 +88,11 @@ function discardAiDraftChanges() {
   notifyToast('已放弃未保存的 AI 配置修改，恢复为当前生效配置', 'info')
 }
 
-const editingScenarioKey = ref<AiFunctionKey | null>(null)
-const promptDraft = ref('')
+const selectedScenarioKey = ref<AiFunctionKey>(draftTemplates.value[0]?.key || 'backcheck')
 const scenarioModuleFilter = ref<string>('all')
+const scenarioKeyword = ref('')
+const batchTargetModelId = ref('')
+const showAdvancedParams = ref(false)
 const showAddScenarioModal = ref(false)
 const testingScenarioKeys = reactive(new Set<string>())
 const scenarioTestResults = reactive<Record<string, { modelName: string; latencyMs: number; at: string }>>({})
@@ -95,6 +102,7 @@ const testTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const newScenarioForm = reactive({
   moduleLabel: '06 公司客户',
   title: '',
+  subtitle: '',
   assignedModelConfigId: '',
   fallbackModelConfigId: '',
   temperature: 0.3,
@@ -110,24 +118,118 @@ onUnmounted(() => {
   testTimers.clear()
 })
 
-const editingScenario = computed<AiScenarioTemplate | null>(() => {
-  if (!editingScenarioKey.value) return null
-  return draftTemplates.value.find((t) => t.key === editingScenarioKey.value) || null
-})
-
 const scenarioModuleOptions = computed(() => {
   const mods = Array.from(new Set(draftTemplates.value.map((t) => t.moduleLabel || '全平台')))
   return ['all', ...mods]
 })
 
 const filteredScenarios = computed(() => {
-  if (scenarioModuleFilter.value === 'all') return draftTemplates.value
-  return draftTemplates.value.filter((t) => (t.moduleLabel || '全平台') === scenarioModuleFilter.value)
+  const q = scenarioKeyword.value.trim().toLowerCase()
+  return draftTemplates.value.filter((t) => {
+    if (scenarioModuleFilter.value !== 'all' && (t.moduleLabel || '全平台') !== scenarioModuleFilter.value) {
+      return false
+    }
+    if (!q) return true
+    return (
+      t.title.toLowerCase().includes(q) ||
+      (t.subtitle || '').toLowerCase().includes(q) ||
+      (t.moduleLabel || '').toLowerCase().includes(q)
+    )
+  })
+})
+
+watch(
+  filteredScenarios,
+  (list) => {
+    if (list.length && !list.some((t) => t.key === selectedScenarioKey.value)) {
+      selectedScenarioKey.value = list[0].key
+    }
+  },
+  { immediate: true }
+)
+
+const activeScenario = computed<AiScenarioTemplate | null>(() => {
+  return (
+    draftTemplates.value.find((t) => t.key === selectedScenarioKey.value) ||
+    filteredScenarios.value[0] ||
+    null
+  )
 })
 
 const enabledScenarioCount = computed(
   () => draftTemplates.value.filter((t) => t.enabled).length
 )
+
+const dirtyScenarioKeys = computed(() => {
+  const dirty = new Set<string>()
+  for (const draft of draftTemplates.value) {
+    const saved = adminState.aiTemplates.find((s) => s.key === draft.key)
+    if (!saved || JSON.stringify(draft) !== JSON.stringify(saved)) {
+      dirty.add(draft.key)
+    }
+  }
+  return dirty
+})
+
+const activePrivacySummary = computed(() => {
+  const b = draftBoundary
+  const blocked: string[] = []
+  if (b.blockRawPhoneAndWhatsapp) blocked.push('手机/WhatsApp')
+  if (b.blockRawPersonalEmail) blocked.push('原始直邮')
+  if (b.blockPiPriceAndBankSlip) blocked.push('PI底价/水单')
+  return blocked.length ? `已自动屏蔽：${blocked.join(' · ')}` : '提示：当前未开启强制脱敏红线'
+})
+
+const outputLangLabels: Record<AiOutputLanguage, string> = {
+  zh: '简体中文',
+  en: '商务英文',
+  bilingual: '中英双语',
+  auto: '跟随客户国家',
+}
+
+function getShortModelName(modelIdOrConfigId?: string): string {
+  if (!modelIdOrConfigId) return '未指定'
+  if (modelIdOrConfigId === 'none') return '不降级'
+  const m = adminState.llmModels.find((x) => x.id === modelIdOrConfigId)
+  if (!m) return '已移除'
+  return m.brandName.split(' ')[0]
+}
+
+function applyBatchPrimaryModel() {
+  if (!requireAdminAction('批量切换 AI 场景主模型')) return
+  if (!batchTargetModelId.value) {
+    notifyToast('请先选择要批量切换的目标大模型', 'warning')
+    return
+  }
+  const targetModel = adminState.llmModels.find((m) => m.id === batchTargetModelId.value)
+  if (!targetModel) return
+  let affected = 0
+  for (const tpl of filteredScenarios.value) {
+    if (tpl.enabled && tpl.assignedModelConfigId !== targetModel.id) {
+      tpl.assignedModelConfigId = targetModel.id
+      if (tpl.fallbackModelConfigId === targetModel.id) {
+        tpl.fallbackModelConfigId = ''
+      }
+      affected += 1
+    }
+  }
+  batchTargetModelId.value = ''
+  if (!affected) {
+    notifyToast('当前列表中已启用的场景均已使用该主模型', 'info')
+    return
+  }
+  notifyToast(`已将当前筛选的 ${affected} 个启用场景主模型批量切换为「${targetModel.brandName}」（请点击保存生效）`)
+}
+
+function revertSingleScenarioDraft(tpl: AiScenarioTemplate) {
+  const saved = adminState.aiTemplates.find((s) => s.key === tpl.key)
+  if (!saved) return
+  const idx = draftTemplates.value.findIndex((t) => t.key === tpl.key)
+  if (idx >= 0) {
+    draftTemplates.value[idx] = cloneJson(saved)
+    notifyToast(`已还原「${tpl.title}」的未保存修改`, 'info')
+  }
+}
 
 function getConfiguredPrimaryModel(tpl: AiScenarioTemplate): LlmModelConfig | undefined {
   return adminState.llmModels.find((m) => m.id === tpl.assignedModelConfigId)
@@ -158,13 +260,25 @@ function isScenarioBlockedNoModel(tpl: AiScenarioTemplate): boolean {
   return tpl.enabled && !getEffectiveModelForScenario(tpl)
 }
 
+function estimateTestCostUsd(provider: LlmProviderType, promptTokens: number, completionTokens: number): number {
+  const rates: Record<LlmProviderType, { inPer1k: number; outPer1k: number }> = {
+    deepseek: { inPer1k: 0.00027, outPer1k: 0.0011 },
+    gemini: { inPer1k: 0.00125, outPer1k: 0.01 },
+    openai: { inPer1k: 0.0025, outPer1k: 0.01 },
+    custom: { inPer1k: 0.001, outPer1k: 0.004 },
+  }
+  const r = rates[provider] || rates.custom
+  return Number(((promptTokens / 1000) * r.inPer1k + (completionTokens / 1000) * r.outPer1k).toFixed(4))
+}
+
 function testScenarioRoute(tpl: AiScenarioTemplate) {
   if (!requireAdminAction('测试 AI 场景模型连通性') || testingScenarioKeys.has(tpl.key)) return
   const model = getEffectiveModelForScenario(tpl)
   if (!model) {
-    notifyToast(`「${tpl.title}」主模型已停用且设为不降级，无法调用`, 'warning')
+    notifyToast(`「${tpl.title}」主模型与授权备用均不可用，按安全策略已阻断调用`, 'warning')
     return
   }
+  const usedFallback = isScenarioUsingFallback(tpl)
   testingScenarioKeys.add(tpl.key)
   const timerKey = `sc-${tpl.key}`
   const existing = testTimers.get(timerKey)
@@ -177,14 +291,44 @@ function testScenarioRoute(tpl: AiScenarioTemplate) {
         : model.provider === 'gemini'
           ? Math.floor(330 + Math.random() * 150)
           : Math.floor(390 + Math.random() * 170)
+    const now = formatNowTimestamp()
+    const promptTokens = Math.floor(680 + Math.random() * 520)
+    const completionTokens = Math.floor(320 + Math.random() * 440)
+    const user = store.currentUser.value
+    const acc = adminState.accounts.find((a) => a.id === user.id)
+
     scenarioTestResults[tpl.key] = {
       modelName: `${model.brandName.split(' ')[0]} · ${model.modelId}`,
       latencyMs: ms,
-      at: formatNowTimestamp().slice(11),
+      at: now.slice(11),
     }
+
+    // 同步记入 AI 用量流水，可在「AI用量与费用查询」页实时追溯
+    adminState.aiUsageLogs.unshift({
+      id: `aiu-test-${Date.now()}`,
+      calledAt: now,
+      actorId: user.id,
+      actorName: user.name,
+      actorDept: acc?.department || user.department,
+      scenarioKey: tpl.key,
+      scenarioTitle: tpl.title,
+      moduleLabel: tpl.moduleLabel || '全平台',
+      modelConfigId: model.id,
+      modelBrand: model.brandName,
+      modelId: model.modelId,
+      provider: model.provider,
+      promptTokens,
+      completionTokens,
+      totalTokens: promptTokens + completionTokens,
+      estimatedCostUsd: estimateTestCostUsd(model.provider, promptTokens, completionTokens),
+      latencyMs: ms,
+      status: usedFallback ? 'fallback_success' : 'success',
+      note: usedFallback ? '场景连通测试（触发授权备用降级）' : '场景连通测试（模拟探针）',
+    })
+
     testingScenarioKeys.delete(tpl.key)
     testTimers.delete(timerKey)
-    notifyToast(`「${tpl.title}」→ ${model.brandName} 测试通过（${ms} ms）`)
+    notifyToast(`「${tpl.title}」→ ${model.brandName} 测试通过（${ms} ms，已记入 AI 用量流水）`)
   }, 300)
   testTimers.set(timerKey, timer)
 }
@@ -194,6 +338,7 @@ function openAddScenarioModal() {
   const firstEnabled = adminState.llmModels.find((m) => m.enabled) || adminState.llmModels[0]
   newScenarioForm.moduleLabel = '06 公司客户'
   newScenarioForm.title = ''
+  newScenarioForm.subtitle = ''
   newScenarioForm.assignedModelConfigId = firstEnabled?.id || ''
   newScenarioForm.fallbackModelConfigId = ''
   newScenarioForm.temperature = 0.3
@@ -216,7 +361,7 @@ function submitNewScenario() {
     key,
     moduleLabel: newScenarioForm.moduleLabel,
     title: newScenarioForm.title.trim(),
-    subtitle: '',
+    subtitle: newScenarioForm.subtitle.trim() || '自定义扩展 AI 业务场景',
     enabled: true,
     assignedModelConfigId: newScenarioForm.assignedModelConfigId || adminState.llmModels[0]?.id || '',
     fallbackModelConfigId: newScenarioForm.fallbackModelConfigId,
@@ -233,6 +378,7 @@ function submitNewScenario() {
   }
   adminState.aiTemplates.push(cloneJson(created))
   draftTemplates.value.push(cloneJson(created))
+  selectedScenarioKey.value = created.key
   lastSyncedSnapshot = JSON.stringify({
     boundary: adminState.aiBoundary,
     templates: adminState.aiTemplates,
@@ -251,6 +397,9 @@ function removeCustomScenario(tpl: AiScenarioTemplate) {
   if (!requireAdminAction('删除自定义 AI 场景') || !tpl.isCustom) return
   adminState.aiTemplates = adminState.aiTemplates.filter((t) => t.key !== tpl.key)
   draftTemplates.value = draftTemplates.value.filter((t) => t.key !== tpl.key)
+  if (selectedScenarioKey.value === tpl.key) {
+    selectedScenarioKey.value = draftTemplates.value[0]?.key || 'backcheck'
+  }
   lastSyncedSnapshot = JSON.stringify({
     boundary: adminState.aiBoundary,
     templates: adminState.aiTemplates,
@@ -286,39 +435,10 @@ function toggleRoleForScenario(tpl: AiScenarioTemplate, role: UserRole) {
   }
 }
 
-function openPromptModal(tpl: AiScenarioTemplate) {
-  editingScenarioKey.value = tpl.key
-  promptDraft.value = tpl.systemPrompt
-}
-
-function insertVariableToPrompt(variable: string) {
-  if (!requireAdminAction('编辑 AI 提示词模板')) return
-  promptDraft.value = `${promptDraft.value} ${variable}`
-}
-
-function savePromptModal() {
-  if (!requireAdminAction('保存 AI 提示词模板') || !editingScenario.value) return
-  const now = formatNowTimestamp()
-  const nextPrompt = promptDraft.value.trim()
-  editingScenario.value.systemPrompt = nextPrompt
-  editingScenario.value.updatedAt = now
-  const persistedTarget = adminState.aiTemplates.find((t) => t.key === editingScenario.value?.key)
-  if (persistedTarget) {
-    persistedTarget.systemPrompt = nextPrompt
-    persistedTarget.updatedAt = now
-    lastSyncedSnapshot = JSON.stringify({
-      boundary: adminState.aiBoundary,
-      templates: adminState.aiTemplates,
-    })
-  }
-  appendAuditLog({
-    moduleCode: '07 平台管理',
-    actionCategory: 'AI模型与脱敏配置',
-    targetLabel: editingScenario.value.title,
-    summary: `更新「${editingScenario.value.title}」系统提示词模板`,
-  })
-  editingScenarioKey.value = null
-  notifyToast('提示词已保存！')
+function insertVariableToActivePrompt(variable: string) {
+  if (!requireAdminAction('编辑 AI 提示词模板') || !activeScenario.value) return
+  const base = activeScenario.value.systemPrompt || ''
+  activeScenario.value.systemPrompt = base.endsWith(' ') || !base ? `${base}${variable}` : `${base} ${variable}`
 }
 
 function onToggleModelEnabled(model: LlmModelConfig, event: Event) {
@@ -587,10 +707,6 @@ useModalEsc([
       showAddScenarioModal.value = false
       return true
     }
-    if (editingScenarioKey.value) {
-      editingScenarioKey.value = null
-      return true
-    }
     if (showAddModelModal.value) {
       showAddModelModal.value = false
       return true
@@ -769,9 +885,10 @@ useModalEsc([
       </div>
     </section>
 
-    <!-- 区块 3：AI 服务场景设置（按每个功能独立进行模型与推理参数配置） -->
-    <section v-if="!props.mode || props.mode === 'prompts'" class="crm-card ai-card">
-      <div class="sec-head" style="margin-bottom: 14px">
+    <!-- 区块 3：AI 服务场景设置（左右分栏 Master-Detail 工作台） -->
+    <section v-if="!props.mode || props.mode === 'prompts'" class="crm-card ai-card sc-workbench-card">
+      <!-- 顶部精简操作栏：概览 + 批量切模型 + 新增 + 统一保存 -->
+      <div class="sc-top-toolbar">
         <div class="sc-head-title-group">
           <h3>
             <Sparkles :size="17" />
@@ -781,238 +898,396 @@ useModalEsc([
             已启用 {{ enabledScenarioCount }} / {{ draftTemplates.length }}
           </span>
         </div>
+
         <div class="head-actions">
-          <button type="button" class="crm-btn crm-btn-outline" @click="openAddScenarioModal">
-            <Plus :size="15" />
-            新增功能场景
+          <div class="batch-model-ctl">
+            <select
+              v-model="batchTargetModelId"
+              :disabled="!isCurrentUserAdmin()"
+              class="crm-select batch-sel"
+              aria-label="批量切换主模型"
+            >
+              <option value="">批量切换主模型...</option>
+              <option v-for="m in adminState.llmModels.filter((x) => x.enabled)" :key="m.id" :value="m.id">
+                全部启用场景 → {{ m.brandName.split(' ')[0] }}
+              </option>
+            </select>
+            <button
+              v-if="batchTargetModelId"
+              type="button"
+              class="crm-btn crm-btn-soft crm-btn-sm"
+              @click="applyBatchPrimaryModel"
+            >
+              应用
+            </button>
+          </div>
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="openAddScenarioModal">
+            <Plus :size="14" />
+            新增场景
           </button>
-          <button type="button" class="crm-btn crm-btn-primary" @click="saveAiServiceAll">
-            <Save :size="15" />
-            {{ hasUnsavedAiChanges ? '保存修改 *' : '保存全部配置' }}
+          <button type="button" class="crm-btn crm-btn-primary crm-btn-sm" @click="saveAiServiceAll">
+            <Save :size="14" />
+            {{ hasUnsavedAiChanges ? `保存修改 (${dirtyScenarioKeys.size})` : '保存配置' }}
           </button>
         </div>
       </div>
 
-      <!-- 模块筛选栏 -->
-      <div class="sc-filter-bar">
-        <button
-          v-for="mod in scenarioModuleOptions"
-          :key="mod"
-          type="button"
-          class="sc-filter-pill"
-          :class="{ active: scenarioModuleFilter === mod }"
-          @click="scenarioModuleFilter = mod"
-        >
-          {{ mod === 'all' ? `全部功能 (${draftTemplates.length})` : mod }}
-        </button>
-      </div>
-
-      <!-- 按功能独立配置卡片网格 -->
-      <div class="scenario-cards-grid">
-        <article
-          v-for="tpl in filteredScenarios"
-          :key="tpl.key"
-          class="sc-config-card"
-          :class="{ 'is-off': !tpl.enabled }"
-        >
-          <!-- 卡片顶栏：模块 + 功能名 + 开关 -->
-          <div class="sc-card-head">
-            <div class="sc-card-title-wrap">
-              <span class="mod-pill">{{ tpl.moduleLabel || '全平台' }}</span>
-              <strong class="sc-card-title">{{ tpl.title }}</strong>
-              <span v-if="tpl.requireHumanConfirm" class="crm-badge crm-badge-teal">人工复核</span>
+      <!-- 主工作区：左列场景目录 + 右列当前场景详情配置 -->
+      <div class="sc-master-detail">
+        <!-- 左栏：场景目录列表 -->
+        <aside class="sc-list-pane" aria-label="AI 场景列表">
+          <div class="sc-list-filters">
+            <div class="sc-list-search">
+              <Search :size="13" class="sc-s-icon" />
+              <input
+                v-model="scenarioKeyword"
+                class="crm-input sc-s-input"
+                placeholder="搜索场景或模块..."
+              />
             </div>
-            <div class="sc-card-head-right">
+            <select v-model="scenarioModuleFilter" class="crm-select sc-mod-sel" aria-label="按模块筛选">
+              <option v-for="mod in scenarioModuleOptions" :key="mod" :value="mod">
+                {{ mod === 'all' ? `全部模块 (${draftTemplates.length})` : mod }}
+              </option>
+            </select>
+          </div>
+
+          <div class="sc-list-items">
+            <button
+              v-for="tpl in filteredScenarios"
+              :key="tpl.key"
+              type="button"
+              class="sc-nav-item"
+              :class="{
+                active: activeScenario?.key === tpl.key,
+                'is-off': !tpl.enabled,
+              }"
+              @click="selectedScenarioKey = tpl.key"
+            >
+              <div class="sc-nav-row-top">
+                <span
+                  class="sc-status-dot"
+                  :class="
+                    !tpl.enabled
+                      ? 'off'
+                      : isScenarioBlockedNoModel(tpl)
+                        ? 'blocked'
+                        : isScenarioUsingFallback(tpl)
+                          ? 'fallback'
+                          : 'on'
+                  "
+                ></span>
+                <strong class="sc-nav-title">{{ tpl.title }}</strong>
+                <span v-if="dirtyScenarioKeys.has(tpl.key)" class="sc-dirty-dot" title="有未保存修改">未保存</span>
+              </div>
+
+              <div class="sc-nav-row-meta tabular-nums">
+                <span class="mod-pill-mini">{{ tpl.moduleLabel || '全平台' }}</span>
+                <span
+                  class="model-chip-mini"
+                  :class="getConfiguredPrimaryModel(tpl)?.provider || 'custom'"
+                >
+                  {{ getShortModelName(tpl.assignedModelConfigId) }}
+                </span>
+                <span class="quota-mini">
+                  {{ tpl.dailyQuotaPerUser ? `${tpl.dailyQuotaPerUser}次/日` : '不限次' }}
+                </span>
+              </div>
+            </button>
+
+            <div v-if="!filteredScenarios.length" class="sc-list-empty">
+              未匹配到相关 AI 场景
+            </div>
+          </div>
+        </aside>
+
+        <!-- 右栏：当前选中场景的专属配置工作台 -->
+        <div v-if="activeScenario" class="sc-detail-pane">
+          <!-- 头部：场景信息 + 开关 + 连通测试 -->
+          <div class="sc-detail-head">
+            <div class="sc-detail-title-col">
+              <div class="sc-detail-badges">
+                <span class="mod-pill">{{ activeScenario.moduleLabel || '全平台' }}</span>
+                <span v-if="activeScenario.requireHumanConfirm" class="crm-badge crm-badge-teal">强制人工复核</span>
+                <span v-if="scenarioTestResults[activeScenario.key]" class="crm-badge crm-badge-success tabular-nums">
+                  <CheckCircle2 :size="11" />
+                  最近测试 {{ scenarioTestResults[activeScenario.key]?.latencyMs }} ms
+                </span>
+              </div>
+              <h4>{{ activeScenario.title }}</h4>
+              <p v-if="activeScenario.subtitle" class="sc-detail-sub">{{ activeScenario.subtitle }}</p>
+            </div>
+
+            <div class="sc-detail-actions">
               <button
-                v-if="tpl.isCustom"
                 type="button"
-                class="icon-del-btn"
-                title="删除自定义场景"
-                aria-label="删除自定义场景"
-                @click="removeCustomScenario(tpl)"
+                class="crm-btn crm-btn-outline crm-btn-sm"
+                :disabled="!activeScenario.enabled || testingScenarioKeys.has(activeScenario.key)"
+                @click="testScenarioRoute(activeScenario)"
               >
-                <Trash2 :size="13" />
+                <Activity :size="13" />
+                {{ testingScenarioKeys.has(activeScenario.key) ? '测试中...' : '连通测试' }}
               </button>
-              <label class="pill-switch" :title="tpl.enabled ? '点击停用' : '点击启用'">
+              <label class="pill-switch" :title="activeScenario.enabled ? '点击停用' : '点击启用'">
                 <input
-                  v-model="tpl.enabled"
+                  v-model="activeScenario.enabled"
                   type="checkbox"
                   :disabled="!isCurrentUserAdmin()"
                 />
                 <span class="pill-track"></span>
-                <span class="pill-label">{{ tpl.enabled ? '开启' : '停用' }}</span>
+                <span class="pill-label">{{ activeScenario.enabled ? '已启用' : '已停用' }}</span>
+              </label>
+              <button
+                v-if="activeScenario.isCustom"
+                type="button"
+                class="icon-del-btn"
+                title="删除此自定义场景"
+                aria-label="删除自定义场景"
+                @click="removeCustomScenario(activeScenario)"
+              >
+                <Trash2 :size="13" />
+              </button>
+            </div>
+          </div>
+
+          <!-- 1. 模型路由与容灾策略 -->
+          <div class="sc-section-block">
+            <div class="sc-sec-hd">
+              <strong>1. 模型路由与容灾策略</strong>
+              <span class="route-chain-pill">
+                主：{{ getShortModelName(activeScenario.assignedModelConfigId) }}
+                <ArrowRight :size="12" />
+                备：{{ activeScenario.fallbackModelConfigId === '' ? '跟随全局备用' : getShortModelName(activeScenario.fallbackModelConfigId) }}
+              </span>
+            </div>
+
+            <div class="sc-routing-box">
+              <label class="sc-field">
+                <div class="sc-field-head">
+                  <span>主调用模型</span>
+                  <span
+                    v-if="getConfiguredPrimaryModel(activeScenario)"
+                    class="provider-mini"
+                    :class="getConfiguredPrimaryModel(activeScenario)?.provider"
+                  >
+                    {{ getConfiguredPrimaryModel(activeScenario)?.provider.toUpperCase() }}
+                  </span>
+                </div>
+                <select
+                  v-model="activeScenario.assignedModelConfigId"
+                  :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+                  class="crm-select sc-select"
+                >
+                  <option v-for="m in adminState.llmModels" :key="m.id" :value="m.id">
+                    {{ m.brandName }} · {{ m.modelId }}{{ !m.enabled ? ' (已停用)' : '' }}
+                  </option>
+                </select>
+              </label>
+
+              <label class="sc-field">
+                <div class="sc-field-head">
+                  <span>容灾备用模型（仅允许授权备用）</span>
+                </div>
+                <select
+                  v-model="activeScenario.fallbackModelConfigId"
+                  :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+                  class="crm-select sc-select"
+                >
+                  <option value="">跟随全局备用模型</option>
+                  <option value="none">不降级（主模型停用时直接报错）</option>
+                  <option
+                    v-for="m in adminState.llmModels.filter((x) => x.id !== activeScenario?.assignedModelConfigId)"
+                    :key="m.id"
+                    :value="m.id"
+                  >
+                    {{ m.brandName }} · {{ m.modelId }}{{ !m.enabled ? ' (已停用)' : '' }}
+                  </option>
+                </select>
+              </label>
+            </div>
+
+            <div v-if="isScenarioUsingFallback(activeScenario)" class="sc-fallback-strip">
+              主模型已停用，当前自动路由至授权备用模型：<strong>{{ getEffectiveModelForScenario(activeScenario)?.brandName }}</strong>
+            </div>
+            <div v-else-if="isScenarioBlockedNoModel(activeScenario)" class="sc-fallback-strip sc-blocked-strip">
+              主模型与授权备用模型均不可用（按严格安全策略已暂停调用，不会越权切换至未授权模型）
+            </div>
+          </div>
+
+          <!-- 2. 访问权限、单人配额与复核红线 -->
+          <div class="sc-section-block">
+            <div class="sc-sec-hd">
+              <strong>2. 适用岗位、配额与复核要求</strong>
+            </div>
+
+            <div class="sc-access-grid">
+              <div class="sc-access-roles">
+                <span class="sc-sub-label">允许调用的岗位</span>
+                <div class="role-pills-inline">
+                  <button
+                    v-for="r in roleLabels"
+                    :key="r.role"
+                    type="button"
+                    class="role-toggle-pill"
+                    :class="{ active: activeScenario.allowedRoles.includes(r.role) }"
+                    :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+                    @click="toggleRoleForScenario(activeScenario, r.role)"
+                  >
+                    {{ r.label }}
+                  </button>
+                </div>
+              </div>
+
+              <label class="sc-param-cell">
+                <span>单人每日调用上限</span>
+                <select
+                  v-model.number="activeScenario.dailyQuotaPerUser"
+                  :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+                  class="crm-select sc-param-select tabular-nums"
+                >
+                  <option :value="30">30 次 / 人·日</option>
+                  <option :value="50">50 次 / 人·日</option>
+                  <option :value="100">100 次 / 人·日</option>
+                  <option :value="200">200 次 / 人·日</option>
+                  <option :value="0">不限次数</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="sc-human-check">
+              <input
+                v-model="activeScenario.requireHumanConfirm"
+                type="checkbox"
+                :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+              />
+              <span>要求 AI 输出结果必须经人工复核确认后才能写入正式客户档案（信用评级等高敏场景建议开启）</span>
+            </label>
+          </div>
+
+          <!-- 3. 系统提示词（内置所见即所得，告别割裂弹窗） -->
+          <div class="sc-section-block">
+            <div class="sc-sec-hd">
+              <strong>3. 系统提示词模板 (System Prompt)</strong>
+              <span class="privacy-mini-pill">
+                <Shield :size="12" />
+                {{ activePrivacySummary }}
+              </span>
+            </div>
+
+            <div class="var-bar" style="margin: 0">
+              <span>点击插入业务变量：</span>
+              <button
+                v-for="v in activeScenario.variables"
+                :key="v"
+                type="button"
+                class="var-chip"
+                :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+                @click="insertVariableToActivePrompt(v)"
+              >
+                {{ v }}
+              </button>
+            </div>
+
+            <textarea
+              v-model="activeScenario.systemPrompt"
+              :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+              rows="5"
+              class="crm-textarea mono-area"
+              placeholder="请输入该场景的系统提示词指令..."
+            />
+          </div>
+
+          <!-- 4. 进阶推理参数（折叠式，不喧宾夺主） -->
+          <div class="sc-adv-box">
+            <button
+              type="button"
+              class="sc-adv-toggle"
+              @click="showAdvancedParams = !showAdvancedParams"
+            >
+              <span class="sc-adv-left">
+                <SlidersHorizontal :size="14" />
+                <strong>进阶推理参数</strong>
+                <small class="tabular-nums">
+                  {{ outputLangLabels[activeScenario.outputLanguage || 'zh'] }} · Temp {{ activeScenario.temperature ?? 0.3 }} · 上限 {{ (activeScenario.maxTokens || 2048).toLocaleString() }} Tokens
+                </small>
+              </span>
+              <ChevronDown v-if="showAdvancedParams" :size="15" />
+              <ChevronRight v-else :size="15" />
+            </button>
+
+            <div v-if="showAdvancedParams" class="sc-adv-grid">
+              <label class="sc-param-cell">
+                <span>输出语言</span>
+                <select
+                  v-model="activeScenario.outputLanguage"
+                  :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+                  class="crm-select sc-param-select"
+                >
+                  <option value="zh">简体中文</option>
+                  <option value="en">商务英文</option>
+                  <option value="bilingual">中英双语</option>
+                  <option value="auto">跟随客户国家</option>
+                </select>
+              </label>
+
+              <label class="sc-param-cell">
+                <span>生成温度 (Temperature)</span>
+                <select
+                  v-model.number="activeScenario.temperature"
+                  :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+                  class="crm-select sc-param-select tabular-nums"
+                >
+                  <option :value="0.1">0.1 · 极严谨（核验/评级）</option>
+                  <option :value="0.2">0.2 · 精准（背调报告）</option>
+                  <option :value="0.4">0.4 · 均衡</option>
+                  <option :value="0.6">0.6 · 灵活（邮件/话术）</option>
+                  <option :value="0.8">0.8 · 创意</option>
+                </select>
+              </label>
+
+              <label class="sc-param-cell">
+                <span>最大输出 Token 上限</span>
+                <select
+                  v-model.number="activeScenario.maxTokens"
+                  :disabled="!isCurrentUserAdmin() || !activeScenario.enabled"
+                  class="crm-select sc-param-select tabular-nums"
+                >
+                  <option :value="1024">1,024 Tokens</option>
+                  <option :value="2048">2,048 Tokens</option>
+                  <option :value="4096">4,096 Tokens</option>
+                  <option :value="8192">8,192 Tokens</option>
+                </select>
               </label>
             </div>
           </div>
 
-          <!-- 独立主备模型路由区 -->
-          <div class="sc-routing-box">
-            <label class="sc-field">
-              <div class="sc-field-head">
-                <span>主调用模型</span>
-                <span
-                  v-if="getConfiguredPrimaryModel(tpl)"
-                  class="provider-mini"
-                  :class="getConfiguredPrimaryModel(tpl)?.provider"
-                >
-                  {{ getConfiguredPrimaryModel(tpl)?.provider.toUpperCase() }}
-                </span>
-              </div>
-              <select
-                v-model="tpl.assignedModelConfigId"
-                :disabled="!isCurrentUserAdmin() || !tpl.enabled"
-                class="crm-select sc-select"
-              >
-                <option
-                  v-for="m in adminState.llmModels"
-                  :key="m.id"
-                  :value="m.id"
-                >
-                  {{ m.brandName }} · {{ m.modelId }}{{ !m.enabled ? ' (已停用)' : '' }}
-                </option>
-              </select>
-            </label>
-
-            <label class="sc-field">
-              <div class="sc-field-head">
-                <span>容灾备用模型</span>
-              </div>
-              <select
-                v-model="tpl.fallbackModelConfigId"
-                :disabled="!isCurrentUserAdmin() || !tpl.enabled"
-                class="crm-select sc-select"
-              >
-                <option value="">跟随全局备用</option>
-                <option value="none">不降级（停用时报错）</option>
-                <option
-                  v-for="m in adminState.llmModels.filter((x) => x.id !== tpl.assignedModelConfigId)"
-                  :key="m.id"
-                  :value="m.id"
-                >
-                  {{ m.brandName }} · {{ m.modelId }}{{ !m.enabled ? ' (已停用)' : '' }}
-                </option>
-              </select>
-            </label>
-          </div>
-
-          <div v-if="isScenarioUsingFallback(tpl)" class="sc-fallback-strip">
-            主模型已停用，当前自动路由至已授权备用模型：<strong>{{ getEffectiveModelForScenario(tpl)?.brandName }}</strong>
-          </div>
-          <div v-else-if="isScenarioBlockedNoModel(tpl)" class="sc-fallback-strip sc-blocked-strip">
-            主模型与授权备用模型均不可用（按严格安全策略已暂停调用，不会越权切换至未授权模型）
-          </div>
-
-          <!-- 独立推理参数区（温度 / Token / 语言 / 配额） -->
-          <div class="sc-params-grid">
-            <label class="sc-param-cell">
-              <span>生成温度</span>
-              <select
-                v-model.number="tpl.temperature"
-                :disabled="!isCurrentUserAdmin() || !tpl.enabled"
-                class="crm-select sc-param-select tabular-nums"
-              >
-                <option :value="0.1">0.1 · 极严谨</option>
-                <option :value="0.2">0.2 · 精准</option>
-                <option :value="0.4">0.4 · 均衡</option>
-                <option :value="0.6">0.6 · 灵活</option>
-                <option :value="0.8">0.8 · 创意</option>
-              </select>
-            </label>
-
-            <label class="sc-param-cell">
-              <span>输出上限</span>
-              <select
-                v-model.number="tpl.maxTokens"
-                :disabled="!isCurrentUserAdmin() || !tpl.enabled"
-                class="crm-select sc-param-select tabular-nums"
-              >
-                <option :value="1024">1,024 Tokens</option>
-                <option :value="2048">2,048 Tokens</option>
-                <option :value="4096">4,096 Tokens</option>
-                <option :value="8192">8,192 Tokens</option>
-              </select>
-            </label>
-
-            <label class="sc-param-cell">
-              <span>输出语言</span>
-              <select
-                v-model="tpl.outputLanguage"
-                :disabled="!isCurrentUserAdmin() || !tpl.enabled"
-                class="crm-select sc-param-select"
-              >
-                <option value="zh">简体中文</option>
-                <option value="en">商务英文</option>
-                <option value="bilingual">中英双语</option>
-                <option value="auto">跟随客户国家</option>
-              </select>
-            </label>
-
-            <label class="sc-param-cell">
-              <span>单人日配额</span>
-              <select
-                v-model.number="tpl.dailyQuotaPerUser"
-                :disabled="!isCurrentUserAdmin() || !tpl.enabled"
-                class="crm-select sc-param-select tabular-nums"
-              >
-                <option :value="30">30 次/日</option>
-                <option :value="50">50 次/日</option>
-                <option :value="100">100 次/日</option>
-                <option :value="200">200 次/日</option>
-                <option :value="0">不限次</option>
-              </select>
-            </label>
-          </div>
-
-          <!-- 适用岗位授权 -->
-          <div class="sc-roles-row">
-            <span class="sc-roles-label">适用岗位</span>
-            <div class="role-pills-inline">
+          <!-- 右栏底部：单场景还原与全局保存提示 -->
+          <div class="sc-detail-foot">
+            <span class="sc-foot-meta tabular-nums">
+              最近保存：{{ activeScenario.updatedAt }}
+            </span>
+            <div class="head-actions">
               <button
-                v-for="r in roleLabels"
-                :key="r.role"
-                type="button"
-                class="role-toggle-pill"
-                :class="{ active: tpl.allowedRoles.includes(r.role) }"
-                :disabled="!isCurrentUserAdmin() || !tpl.enabled"
-                @click="toggleRoleForScenario(tpl, r.role)"
-              >
-                {{ r.label }}
-              </button>
-            </div>
-          </div>
-
-          <!-- 卡片底栏：测速结果 + 动作按钮 -->
-          <div class="sc-card-foot">
-            <div class="sc-foot-status tabular-nums">
-              <span v-if="scenarioTestResults[tpl.key]" class="crm-badge crm-badge-success">
-                <CheckCircle2 :size="11" />
-                {{ scenarioTestResults[tpl.key]?.latencyMs }} ms
-              </span>
-              <span v-else class="sc-prompt-meta">
-                提示词 · {{ tpl.variables.length }} 变量
-              </span>
-            </div>
-            <div class="sc-foot-actions">
-              <button
+                v-if="dirtyScenarioKeys.has(activeScenario.key)"
                 type="button"
                 class="crm-btn crm-btn-outline crm-btn-sm"
-                :disabled="!tpl.enabled || testingScenarioKeys.has(tpl.key)"
-                @click="testScenarioRoute(tpl)"
+                @click="revertSingleScenarioDraft(activeScenario)"
               >
-                <Activity :size="13" />
-                {{ testingScenarioKeys.has(tpl.key) ? '测试中...' : '连通测试' }}
+                <RotateCcw :size="13" />
+                还原此场景修改
               </button>
               <button
                 type="button"
-                class="crm-btn crm-btn-soft crm-btn-sm"
-                @click="openPromptModal(tpl)"
+                class="crm-btn crm-btn-primary crm-btn-sm"
+                :disabled="!hasUnsavedAiChanges"
+                @click="saveAiServiceAll"
               >
-                <SlidersHorizontal :size="13" />
-                配置提示词
+                <Save :size="13" />
+                保存全部配置生效
               </button>
             </div>
           </div>
-        </article>
+        </div>
       </div>
     </section>
 
@@ -1045,6 +1320,10 @@ useModalEsc([
           <label class="field-item">
             <span>AI 功能名称 *</span>
             <input v-model="newScenarioForm.title" class="crm-input" placeholder="如：外商报价邮件意向评分" />
+          </label>
+          <label class="field-item full-span">
+            <span>业务用途说明</span>
+            <input v-model="newScenarioForm.subtitle" class="crm-input" placeholder="一句话说明该 AI 场景用于什么业务动作" />
           </label>
           <label class="field-item">
             <span>主调用模型</span>
@@ -1110,59 +1389,6 @@ useModalEsc([
         <div class="modal-foot">
           <button type="button" class="crm-btn crm-btn-outline" @click="showAddScenarioModal = false">取消</button>
           <button type="button" class="crm-btn crm-btn-primary" @click="submitNewScenario">确认新增</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 弹窗：单个 AI 功能的系统提示词编辑 -->
-    <div v-if="editingScenario" class="modal-backdrop" @click.self="editingScenarioKey = null">
-      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="编辑 AI 提示词">
-        <button
-          type="button"
-          class="crm-btn crm-btn-outline crm-btn-sm close-modal"
-          aria-label="关闭弹窗"
-          @click="editingScenarioKey = null"
-        >
-          <X :size="14" />
-        </button>
-        <div class="modal-head">
-          <div class="prompt-modal-title-row">
-            <h3>{{ editingScenario.title }}</h3>
-            <span class="crm-badge crm-badge-brand">
-              {{ getEffectiveModelForScenario(editingScenario)?.brandName }}
-            </span>
-          </div>
-        </div>
-        <div class="modal-body">
-          <div class="var-bar" style="margin-top: 0">
-            <span>可用变量：</span>
-            <button
-              v-for="v in editingScenario.variables"
-              :key="v"
-              type="button"
-              class="var-chip"
-              @click="insertVariableToPrompt(v)"
-            >
-              {{ v }}
-            </button>
-          </div>
-          <label class="field-item">
-            <span>系统提示词 (System Prompt)</span>
-            <textarea
-              v-model="promptDraft"
-              :disabled="!isCurrentUserAdmin()"
-              rows="7"
-              class="crm-textarea mono-area"
-            />
-          </label>
-        </div>
-        <div class="modal-foot">
-          <button type="button" class="crm-btn crm-btn-outline" @click="editingScenarioKey = null">
-            取消
-          </button>
-          <button type="button" class="crm-btn crm-btn-primary" @click="savePromptModal">
-            保存提示词
-          </button>
         </div>
       </div>
     </div>
@@ -1929,5 +2155,430 @@ useModalEsc([
 .llm-grid .llm-status-bar { border:0; margin:0; padding:0 }
 .scenario-tabs { flex-wrap:wrap }
 .prompt-workbench > * { min-width:0 }
-@media(max-width:900px) { .llm-grid .llm-item {grid-template-columns:minmax(0,1fr)} }
+@media (max-width: 900px) {
+  .llm-grid .llm-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ==================== 重新设计：AI服务场景设置 左右分栏工作台 ==================== */
+.sc-workbench-card {
+  padding: 18px 20px;
+}
+
+.sc-top-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--crm-divider);
+}
+
+.sc-top-toolbar h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 16px;
+  color: var(--crm-ink);
+}
+
+.batch-model-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.batch-sel {
+  height: 30px;
+  font-size: 12px;
+  padding-block: 0;
+  min-width: 165px;
+}
+
+.sc-master-detail {
+  display: grid;
+  grid-template-columns: 296px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.sc-list-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #faf9f6;
+  border: 1px solid #ece7df;
+}
+
+.sc-list-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sc-list-search {
+  position: relative;
+}
+
+.sc-s-icon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--crm-text-subtle);
+}
+
+.sc-s-input {
+  width: 100%;
+  height: 32px;
+  padding-left: 28px;
+  font-size: 12.5px;
+  background: #ffffff;
+}
+
+.sc-mod-sel {
+  height: 30px;
+  font-size: 12px;
+  padding-block: 0;
+  background: #ffffff;
+}
+
+.sc-list-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 620px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sc-nav-item {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
+}
+
+.sc-nav-item:hover {
+  border-color: #dfd8cc;
+}
+
+.sc-nav-item.active {
+  border-color: var(--crm-brand);
+  background: #fff9f4;
+  box-shadow: 0 2px 8px rgba(217, 92, 18, 0.08);
+}
+
+.sc-nav-item.is-off {
+  opacity: 0.62;
+}
+
+.sc-nav-row-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.sc-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.sc-status-dot.on {
+  background: #10b981;
+}
+
+.sc-status-dot.fallback {
+  background: #f59e0b;
+}
+
+.sc-status-dot.blocked {
+  background: #ef4444;
+}
+
+.sc-status-dot.off {
+  background: #a8a29e;
+}
+
+.sc-nav-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--crm-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-dirty-dot {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.sc-nav-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
+.mod-pill-mini {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f3efe8;
+  color: var(--crm-text-secondary);
+}
+
+.model-chip-mini {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.model-chip-mini.deepseek {
+  background: #eef4ff;
+  color: #2656c9;
+}
+
+.model-chip-mini.openai {
+  background: #edf7f4;
+  color: #0f766e;
+}
+
+.model-chip-mini.gemini {
+  background: #fff5ec;
+  color: #b94a0c;
+}
+
+.quota-mini {
+  margin-left: auto;
+  color: var(--crm-text-muted);
+}
+
+.sc-list-empty {
+  padding: 20px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--crm-text-muted);
+}
+
+.sc-detail-pane {
+  min-width: 0;
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid #e7e2d9;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sc-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--crm-divider);
+}
+
+.sc-detail-title-col {
+  flex: 1;
+  min-width: 220px;
+}
+
+.sc-detail-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.sc-detail-title-col h4 {
+  margin: 0;
+  font-size: 16.5px;
+  color: var(--crm-ink);
+}
+
+.sc-detail-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--crm-text-muted);
+  line-height: 1.55;
+}
+
+.sc-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sc-section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sc-sec-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sc-sec-hd strong {
+  font-size: 13.5px;
+  color: var(--crm-ink);
+}
+
+.route-chain-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #faf9f6;
+  border: 1px solid #e6e0d6;
+  font-size: 11.5px;
+  color: var(--crm-text-secondary);
+}
+
+.sc-access-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: end;
+}
+
+.sc-access-roles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-sub-label {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.sc-human-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #faf9f6;
+  border: 1px solid #ece7df;
+  font-size: 12.5px;
+  color: var(--crm-text-secondary);
+  cursor: pointer;
+}
+
+.privacy-mini-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--crm-teal-soft);
+  color: var(--crm-teal);
+}
+
+.sc-adv-box {
+  border-radius: 10px;
+  border: 1px solid #ece7df;
+  background: #faf9f6;
+  overflow: hidden;
+}
+
+.sc-adv-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 11px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--crm-ink);
+  cursor: pointer;
+}
+
+.sc-adv-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.sc-adv-left small {
+  color: var(--crm-text-muted);
+  font-size: 12px;
+}
+
+.sc-adv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0 14px 14px;
+  border-top: 1px solid #ece7df;
+  padding-top: 12px;
+}
+
+.sc-detail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--crm-divider);
+}
+
+.sc-foot-meta {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+@media (max-width: 1060px) {
+  .sc-master-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sc-list-items {
+    max-height: 260px;
+  }
+  .sc-access-grid,
+  .sc-adv-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 </style>

@@ -279,6 +279,32 @@ export interface AiDataBoundaryConfig {
   blockPiPriceAndBankSlip: boolean
 }
 
+export type AiUsageStatus = 'success' | 'fallback_success' | 'failed' | 'quota_blocked'
+
+export interface AiUsageRecord {
+  id: string
+  calledAt: string
+  actorId: string
+  actorName: string
+  actorDept: string
+  scenarioKey: AiFunctionKey
+  scenarioTitle: string
+  moduleLabel: string
+  modelConfigId: string
+  modelBrand: string
+  modelId: string
+  provider: LlmProviderType
+  companyId?: string
+  companyName?: string
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  estimatedCostUsd: number
+  latencyMs: number
+  status: AiUsageStatus
+  note?: string
+}
+
 export type FieldTargetEntity = 'lead' | 'company'
 
 export type FieldInputType =

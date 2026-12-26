@@ -1240,16 +1240,16 @@ useModalEsc([
                 </dd>
               </div>
               <div>
+                <dt>最近同步时间</dt>
+                <dd class="tabular-nums">{{ viewingOrder.lastSyncedAt }}</dd>
+              </div>
+              <div>
                 <dt>购买年限</dt>
                 <dd class="tabular-nums"><strong>{{ viewingOrder.durationYears }}</strong></dd>
               </div>
               <div class="span-2-dl">
                 <dt>生效周期（生效 ~ 失效）</dt>
                 <dd class="tabular-nums"><strong>{{ viewingOrder.periodStart }}</strong> 至 <strong>{{ viewingOrder.periodEnd }}</strong></dd>
-              </div>
-              <div>
-                <dt>最近同步时间</dt>
-                <dd class="tabular-nums">{{ viewingOrder.lastSyncedAt }}</dd>
               </div>
             </dl>
             <div class="entitlement-box">
