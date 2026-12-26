@@ -793,7 +793,7 @@ useModalEsc([
         </div>
       </div>
 
-      <!-- 顶部摘要卡：订单身份 + 放大状态与金额 -->
+      <!-- 顶部摘要卡：订单身份、会员等级与年限 + 放大状态与金额 -->
       <section class="crm-card detail-hero-card">
         <div class="dh-left">
           <div class="dh-no-line">
@@ -816,35 +816,16 @@ useModalEsc([
 
           <div class="dh-base-grid">
             <div class="dh-base-item">
-              <span class="dh-item-label">签约客户</span>
-              <button
-                type="button"
-                class="entity-jump-link"
-                :class="{ locked: !getCustomerViewPermission(viewingOrder).allowed }"
-                :title="getCustomerViewPermission(viewingOrder).allowed ? '点击查看客户 360 详情' : getCustomerViewPermission(viewingOrder).reason"
-                @click="openOrderCustomerDetail(viewingOrder)"
-              >
-                <Building2 :size="14" />
-                <span>{{ viewingOrder.companyName }}</span>
-                <ChevronRight v-if="getCustomerViewPermission(viewingOrder).allowed" :size="14" />
-                <Lock v-else :size="12" />
-              </button>
-            </div>
-            <div class="dh-base-item">
-              <span class="dh-item-label">国家 / 地区</span>
-              <strong class="dh-item-val">{{ viewingOrder.country }}</strong>
-            </div>
-            <div class="dh-base-item">
-              <span class="dh-item-label">客户归属</span>
-              <div class="dh-owner-val">
-                <span
-                  class="crm-badge"
-                  :class="getOrderCustomerOwner(viewingOrder).hasOwner ? 'crm-badge-teal' : 'crm-badge-neutral'"
-                >
-                  {{ getOrderCustomerOwner(viewingOrder).hasOwner ? '有归属' : '无归属' }}
+              <span class="dh-item-label">会员等级</span>
+              <div>
+                <span class="tier-pill" :class="getTierBadgeInfo(viewingOrder.membershipTier).cls">
+                  {{ getTierBadgeInfo(viewingOrder.membershipTier).label }}
                 </span>
-                <strong class="dh-item-val">{{ getOrderCustomerOwner(viewingOrder).ownerName }}</strong>
               </div>
+            </div>
+            <div class="dh-base-item">
+              <span class="dh-item-label">年限</span>
+              <strong class="dh-item-val tabular-nums">{{ viewingOrder.durationYears }}</strong>
             </div>
             <div class="dh-base-item">
               <span class="dh-item-label">订单创建时间</span>
@@ -861,7 +842,7 @@ useModalEsc([
             </span>
           </div>
           <div class="dh-amount-box tabular-nums">
-            <span class="dh-hl-label">实付金额 ({{ viewingOrder.currency }})</span>
+            <span class="dh-hl-label">支付金额 ({{ viewingOrder.currency }})</span>
             <strong class="dh-amount-lg">{{ formatAmount(viewingOrder.currency, viewingOrder.paidAmount) }}</strong>
             <small v-if="viewingOrder.discountAmount > 0">
               原价 {{ formatAmount(viewingOrder.currency, viewingOrder.listAmount) }} · 减免 {{ formatAmount(viewingOrder.currency, viewingOrder.discountAmount) }}
@@ -1123,9 +1104,14 @@ useModalEsc([
                 <dd class="tabular-nums mono-inline">{{ viewingOrder.companyCode }}</dd>
               </div>
               <div>
+                <dt>国家 / 地区</dt>
+                <dd>{{ viewingOrder.country }}</dd>
+              </div>
+              <div class="full-dl">
                 <dt>客户归属人</dt>
                 <dd>
                   <template v-if="getOrderCustomerOwner(viewingOrder).hasOwner">
+                    <span class="crm-badge crm-badge-teal" style="margin-right: 6px">有归属</span>
                     <strong>{{ getOrderCustomerOwner(viewingOrder).ownerName }}</strong>
                     <span v-if="getOrderCustomerOwner(viewingOrder).dept" class="owner-dept-sub">
                       （{{ getOrderCustomerOwner(viewingOrder).dept }}）
