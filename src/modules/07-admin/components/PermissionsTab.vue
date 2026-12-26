@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import {
   CheckSquare,
   Crown,
+  Edit3,
   Eye,
   EyeOff,
   Lock,
@@ -24,7 +25,7 @@ import type {
   Level3CategoryPerm,
   RolePermissionPreset,
 } from '../adminTypes'
-import { useAdminState } from '../useAdminState'
+import { MODULE_LIST, useAdminState } from '../useAdminState'
 import { useModalEsc } from '../useModalEsc'
 
 const store = useCrmStore()
@@ -32,6 +33,7 @@ const {
   adminState,
   appendAuditLog,
   buildPermissionProfileForAccount,
+  buildRoleDefaultLevel3Perms,
   syncModulesFromLevel3Perms,
   isCurrentUserAdmin,
   requireAdminAction,
@@ -53,7 +55,7 @@ const selectedAccount = computed(
   () => adminState.accounts.find((a) => a.id === selectedAccountId.value) || adminState.accounts[0]
 )
 
-// 仅唯一主管理员（刘刚 staff-liu）锁定最高权限，其余所有账号均支持单个模块独立微调
+// 仅唯一主管理员（刘刚 staff-liu）锁定最高权限，其余所有账号均支持直接使用角色权限或逐模块微调
 const isPrimaryAdminLocked = computed(() => selectedAccount.value?.id === 'staff-liu')
 
 function ensureStoredProfile(accountId: string): AccountPermissionProfile | null {
@@ -177,7 +179,6 @@ const liveMaskDemo = computed(() => {
   }
 })
 
-// 全部细粒度权限（导入、导出、删除、编辑、指派等全部融入各一级分类下的不同模块）
 const columns = [
   ['canView', '查看'],
   ['canCreate', '新建'],
@@ -193,12 +194,13 @@ type ColKey = (typeof columns)[number][0]
 const moduleFilter = ref<string>('06-customers')
 const search = ref('')
 
-const visibleRows = computed(() =>
-  draftProfile.value?.level3Perms.filter(
-    (row) =>
-      (!moduleFilter.value || row.moduleId === moduleFilter.value) &&
-      (row.code + row.level2Name + row.level3Name).toLowerCase().includes(search.value.trim().toLowerCase())
-  ) || []
+const visibleRows = computed(
+  () =>
+    draftProfile.value?.level3Perms.filter(
+      (row) =>
+        (!moduleFilter.value || row.moduleId === moduleFilter.value) &&
+        (row.code + row.level2Name + row.level3Name).toLowerCase().includes(search.value.trim().toLowerCase())
+    ) || []
 )
 
 function onCellChange(row: Level3CategoryPerm, key: ColKey) {
@@ -227,13 +229,127 @@ function batchToggleVisibleModule(grantAll: boolean) {
   })
 }
 
-// ==================== 常用角色预设管理与快速套用 ====================
+// ==================== 角色创建、编辑、删除与一键使用（仅管理员） ====================
+const showRoleModal = ref(false)
+const editingRoleId = ref<string | null>(null)
+const roleModalModuleTab = ref<string>('06-customers')
+const roleForm = reactive({
+  name: '',
+  desc: '',
+  visibilityScope: 'self_and_pool' as DataVisibilityScope,
+  maskUnclaimedPool: true,
+  level3Perms: [] as Level3CategoryPerm[],
+})
+
+const roleModalVisibleRows = computed(() =>
+  roleForm.level3Perms.filter((r) => !roleModalModuleTab.value || r.moduleId === roleModalModuleTab.value)
+)
+
+function openCreateRoleModal() {
+  if (!requireAdminAction('创建角色')) return
+  editingRoleId.value = null
+  roleForm.name = ''
+  roleForm.desc = ''
+  roleForm.visibilityScope = 'self_and_pool'
+  roleForm.maskUnclaimedPool = true
+  roleForm.level3Perms = normalizeLevel3(buildRoleDefaultLevel3Perms('sales', false))
+  roleModalModuleTab.value = '06-customers'
+  showRoleModal.value = true
+}
+
+function openEditRoleModal(preset: RolePermissionPreset) {
+  if (!requireAdminAction('编辑角色')) return
+  if (preset.isBuiltIn) return
+  editingRoleId.value = preset.id
+  roleForm.name = preset.name
+  roleForm.desc = preset.desc
+  roleForm.visibilityScope = preset.visibilityScope
+  roleForm.maskUnclaimedPool = preset.maskUnclaimedPool
+  roleForm.level3Perms = normalizeLevel3(JSON.parse(JSON.stringify(preset.level3Perms)))
+  roleModalModuleTab.value = '06-customers'
+  showRoleModal.value = true
+}
+
+function batchToggleRoleModalRows(grantAll: boolean) {
+  roleModalVisibleRows.value.forEach((row) => {
+    row.canView = grantAll
+    row.canCreate = grantAll
+    row.canEdit = grantAll
+    row.canDelete = grantAll
+    row.canImport = grantAll
+    row.canExport = grantAll
+    row.canAssign = grantAll
+    row.canImportExport = grantAll
+  })
+}
+
+function confirmSaveRole() {
+  if (!requireAdminAction('保存角色')) return
+  const name = roleForm.name.trim()
+  if (!name) {
+    notifyToast('请填写角色名称', 'warning')
+    return
+  }
+  if (
+    adminState.rolePresets.some(
+      (p) => p.id !== editingRoleId.value && p.name.toLowerCase() === name.toLowerCase()
+    )
+  ) {
+    notifyToast('已存在同名角色，请使用其他角色名称', 'warning')
+    return
+  }
+
+  roleForm.level3Perms.forEach((r) => {
+    r.canImportExport = Boolean(r.canImport || r.canExport)
+  })
+  const clonedPerms = normalizeLevel3(JSON.parse(JSON.stringify(roleForm.level3Perms)))
+
+  if (editingRoleId.value) {
+    const target = adminState.rolePresets.find((p) => p.id === editingRoleId.value)
+    if (!target) return
+    target.name = name
+    target.desc = roleForm.desc.trim() || `自定义角色「${name}」`
+    target.visibilityScope = roleForm.visibilityScope
+    target.maskUnclaimedPool = roleForm.maskUnclaimedPool
+    target.level3Perms = clonedPerms
+    appendAuditLog({
+      actionCategory: '账号权限变更',
+      actionType: '修改权限',
+      targetEntity: '权限策略',
+      targetLabel: `角色：${name}`,
+      summary: `修改角色「${name}」的数据范围与模块权限配置`,
+    })
+    notifyToast(`已更新角色「${name}」！`)
+  } else {
+    const created: RolePermissionPreset = {
+      id: `preset-role-${Date.now()}`,
+      name,
+      desc: roleForm.desc.trim() || `自定义角色「${name}」，可一键分配给任意成员使用`,
+      isBuiltIn: false,
+      baseRole: 'sales',
+      visibilityScope: roleForm.visibilityScope,
+      maskUnclaimedPool: roleForm.maskUnclaimedPool,
+      level3Perms: clonedPerms,
+    }
+    adminState.rolePresets.push(created)
+    appendAuditLog({
+      actionCategory: '账号权限变更',
+      actionType: '修改权限',
+      targetEntity: '权限策略',
+      targetLabel: `角色：${name}`,
+      summary: `创建新角色「${name}」（启用 ${clonedPerms.filter((r) => r.canView).length} 个功能模块）`,
+    })
+    notifyToast(`已创建角色「${name}」！选中成员后点击「使用此角色权限」即可生效。`)
+  }
+  showRoleModal.value = false
+}
+
 function applyRolePreset(preset: RolePermissionPreset) {
-  if (!requireAdminAction('套用角色权限预设')) return
+  if (!requireAdminAction('为成员使用角色权限')) return
   const prof = draftProfile.value
   if (!prof) return
   if (isPrimaryAdminLocked.value) {
-    notifyToast('主管理员账号（刘刚）默认锁定全平台最高权限，无需套用模板！', 'warning')
+    notifyToast('主管理员账号（刘刚）默认锁定全平台最高权限！', 'warning')
     return
   }
 
@@ -242,59 +358,20 @@ function applyRolePreset(preset: RolePermissionPreset) {
   prof.level3Perms = normalizeLevel3(JSON.parse(JSON.stringify(preset.level3Perms)))
   prof.modules = syncModulesFromLevel3Perms(prof.modules, prof.level3Perms)
 
-  notifyToast(`已快速套用角色预设「${preset.name}」至草稿，可继续针对单个模块微调后点击【保存权限生效】！`, 'info')
-}
-
-const showSavePresetModal = ref(false)
-const presetForm = reactive({
-  name: '',
-  desc: '',
-})
-
-function openSavePresetModal() {
-  if (!requireAdminAction('新建常用角色预设')) return
-  presetForm.name = ''
-  presetForm.desc = ''
-  showSavePresetModal.value = true
-}
-
-function confirmSaveAsPreset() {
-  if (!requireAdminAction('保存常用角色预设')) return
-  const draft = draftProfile.value
-  if (!draft) return
-  const name = presetForm.name.trim()
-  if (!name) {
-    notifyToast('请填写常用角色预设名称', 'warning')
-    return
-  }
-  const newPreset: RolePermissionPreset = {
-    id: `preset-custom-${Date.now()}`,
-    name,
-    desc: presetForm.desc.trim() || `基于「${selectedAccount.value?.name}」当前模块权限保存的常用角色模板`,
-    isBuiltIn: false,
-    baseRole: selectedAccount.value?.role || 'sales',
-    visibilityScope: draft.visibilityScope,
-    maskUnclaimedPool: draft.maskUnclaimedPool,
-    level3Perms: normalizeLevel3(JSON.parse(JSON.stringify(draft.level3Perms))),
-  }
-  adminState.rolePresets.push(newPreset)
-  appendAuditLog({
-    actionCategory: '账号权限变更',
-    actionType: '修改权限',
-    targetEntity: '权限策略',
-    riskLevel: 'normal',
-    targetLabel: `角色预设：${name}`,
-    summary: `新增常用角色权限预设「${name}」`,
-  })
-  showSavePresetModal.value = false
-  notifyToast(`已保存新常用角色预设「${name}」，后续可一键套用到任意成员账号！`)
+  notifyToast(`已为「${selectedAccount.value?.name}」载入角色「${preset.name}」的权限，点击【保存权限生效】即可落库！`, 'info')
 }
 
 function removeCustomPreset(preset: RolePermissionPreset) {
-  if (!requireAdminAction('删除自定义角色预设')) return
+  if (!requireAdminAction('删除角色')) return
   if (preset.isBuiltIn) return
   adminState.rolePresets = adminState.rolePresets.filter((p) => p.id !== preset.id)
-  notifyToast(`已删除自定义角色预设「${preset.name}」`, 'info')
+  appendAuditLog({
+    actionCategory: '账号权限变更',
+    actionType: '删除记录',
+    targetLabel: `角色：${preset.name}`,
+    summary: `删除自定义角色「${preset.name}」`,
+  })
+  notifyToast(`已删除角色「${preset.name}」`, 'info')
 }
 
 function deriveCompatibilityFlags(p: AccountPermissionProfile) {
@@ -379,8 +456,8 @@ function saveAccountPermissions() {
 
 useModalEsc([
   () => {
-    if (showSavePresetModal.value) {
-      showSavePresetModal.value = false
+    if (showRoleModal.value) {
+      showRoleModal.value = false
       return true
     }
     return false
@@ -393,7 +470,7 @@ useModalEsc([
     <div v-if="!isCurrentUserAdmin()" class="readonly-guard-bar">
       <Lock :size="15" />
       <span>
-        当前视角为 <strong>{{ store.currentUser.value.name }}（{{ store.currentUser.value.roleLabel }}）</strong>，处于只读查阅模式；调整成员权限须切换至系统最高管理员（刘刚）视角。
+        当前视角为 <strong>{{ store.currentUser.value.name }}（{{ store.currentUser.value.roleLabel }}）</strong>，处于只读查阅模式；创建角色与调整成员权限仅限管理员操作。
       </span>
     </div>
 
@@ -402,7 +479,7 @@ useModalEsc([
       <aside class="crm-card account-list-panel">
         <div class="alp-head">
           <h3>选择成员账号</h3>
-          <p>除主管理员外，所有成员均可快速套用预设角色或逐模块单独微调</p>
+          <p>选中任意成员后，可直接点击使用某个角色的权限，也可逐模块独立微调</p>
         </div>
 
         <div class="account-items">
@@ -452,16 +529,6 @@ useModalEsc([
 
           <div class="dh-actions">
             <button
-              v-if="isCurrentUserAdmin()"
-              type="button"
-              class="crm-btn crm-btn-outline crm-btn-sm"
-              @click="openSavePresetModal"
-            >
-              <Plus :size="14" />
-              存为常用角色预设
-            </button>
-
-            <button
               v-if="isDirty"
               type="button"
               class="crm-btn crm-btn-outline crm-btn-sm"
@@ -482,14 +549,23 @@ useModalEsc([
           </div>
         </section>
 
-        <!-- 区块 1：常用角色预设（仅保留系统管理员内置预设，其余由管理员自主创建管理） -->
+        <!-- 区块 1：角色预设管理（管理员独立创建角色，选中某人后一键使用该角色权限） -->
         <section class="crm-card perm-block">
           <div class="pb-head">
             <h4>
               <ShieldCheck :size="16" />
-              1. 角色预设（仅管理员可创建、删除与快速套用）
+              1. 角色预设（管理员创建角色，选中成员可直接点击使用）
             </h4>
-            <span v-if="!isCurrentUserAdmin()" class="crm-badge crm-badge-neutral">仅管理员可管理角色预设</span>
+            <button
+              v-if="isCurrentUserAdmin()"
+              type="button"
+              class="crm-btn crm-btn-primary crm-btn-sm"
+              @click="openCreateRoleModal"
+            >
+              <Plus :size="14" />
+              创建角色
+            </button>
+            <span v-else class="crm-badge crm-badge-neutral">仅管理员可管理角色</span>
           </div>
 
           <div class="preset-cards-grid">
@@ -499,7 +575,10 @@ useModalEsc([
               class="preset-card"
             >
               <div class="pc-top">
-                <strong>{{ preset.name }}</strong>
+                <div class="pc-name-wrap">
+                  <strong>{{ preset.name }}</strong>
+                  <span v-if="preset.isBuiltIn" class="pc-builtin">内置</span>
+                </div>
                 <div v-if="isCurrentUserAdmin()" class="pc-acts">
                   <button
                     type="button"
@@ -507,13 +586,22 @@ useModalEsc([
                     :disabled="!canEditPerm"
                     @click="applyRolePreset(preset)"
                   >
-                    套用此角色
+                    使用此角色权限
+                  </button>
+                  <button
+                    v-if="!preset.isBuiltIn"
+                    type="button"
+                    class="icon-act-btn"
+                    title="编辑角色权限"
+                    @click="openEditRoleModal(preset)"
+                  >
+                    <Edit3 :size="13" />
                   </button>
                   <button
                     v-if="!preset.isBuiltIn"
                     type="button"
                     class="icon-del-btn"
-                    title="删除自定义角色预设"
+                    title="删除角色"
                     @click="removeCustomPreset(preset)"
                   >
                     <Trash2 :size="13" />
@@ -592,7 +680,7 @@ useModalEsc([
           </div>
         </section>
 
-        <!-- 区块 3：按一级分类向下的不同模块细粒度权限（已整合原全部敏感动作权限） -->
+        <!-- 区块 3：按一级分类向下的不同模块细粒度权限 -->
         <section class="crm-card perm-block">
           <div class="category-tools">
             <h4>
@@ -620,7 +708,6 @@ useModalEsc([
             </div>
           </div>
 
-          <!-- 一级分类快速切换胶囊栏 -->
           <div class="l1-tabs-bar">
             <button
               type="button"
@@ -683,29 +770,95 @@ useModalEsc([
       </div>
     </div>
 
-    <!-- 保存为常用角色预设弹窗 -->
-    <div v-if="showSavePresetModal" class="modal-backdrop" @click.self="showSavePresetModal = false">
-      <div class="crm-card modal-card" role="dialog" aria-modal="true" aria-label="保存常用角色预设">
-        <button type="button" class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showSavePresetModal = false">
+    <!-- 弹窗：管理员独立创建 / 编辑角色及配置该角色全部模块权限 -->
+    <div v-if="showRoleModal" class="modal-backdrop" @click.self="showRoleModal = false">
+      <div class="crm-card modal-card modal-role-wide" role="dialog" aria-modal="true" aria-label="创建角色权限">
+        <button type="button" class="crm-btn crm-btn-outline crm-btn-sm close-modal" @click="showRoleModal = false">
           <X :size="14" />
         </button>
         <div class="modal-head">
-          <h3>保存为常用角色预设</h3>
-          <p>将当前页面已勾选的可见范围与 01~07 全模块权限保存为常用角色，方便后续快速分配给其他成员。</p>
+          <h3>{{ editingRoleId ? '编辑角色权限' : '创建新角色' }}</h3>
+          <p>为该角色独立配置数据可见范围与 01~07 各模块权限；创建完成后，选中任意成员即可一键使用此角色权限。</p>
         </div>
-        <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px; margin: 14px 0">
-          <label class="field-item">
-            <span>角色预设名称 *</span>
-            <input v-model="presetForm.name" class="crm-input" placeholder="如：资深外贸业务员 / 财务订单专员" />
-          </label>
-          <label class="field-item">
-            <span>适用岗位与权限说明</span>
-            <textarea v-model="presetForm.desc" rows="2" class="crm-textarea" placeholder="简要说明该角色覆盖的核心权限范围..." />
-          </label>
+
+        <div class="role-modal-body">
+          <div class="rm-top-grid">
+            <label class="field-item">
+              <span>角色名称 *</span>
+              <input v-model="roleForm.name" class="crm-input" placeholder="如：国际业务主管 / 外贸业务员 / 财务专员" />
+            </label>
+            <label class="field-item">
+              <span>数据可见范围 *</span>
+              <select v-model="roleForm.visibilityScope" class="crm-select">
+                <option v-for="sc in scopeOptions" :key="sc.key" :value="sc.key">{{ sc.title }}</option>
+              </select>
+            </label>
+            <label class="field-item span-2">
+              <span>角色说明</span>
+              <input v-model="roleForm.desc" class="crm-input" placeholder="简述该角色的业务职责与权限范围..." />
+            </label>
+            <label class="mask-toggle span-2">
+              <input v-model="roleForm.maskUnclaimedPool" type="checkbox" :disabled="roleForm.visibilityScope === 'all_platform'" />
+              <span>该角色查看未认领公海 / 非本人客户联系方式时自动脱敏</span>
+            </label>
+          </div>
+
+          <div class="rm-mod-bar">
+            <div class="l1-tabs-bar" style="margin-bottom: 0">
+              <button
+                v-for="m in MODULE_LIST"
+                :key="m.id"
+                type="button"
+                class="l1-tab-btn"
+                :class="{ active: roleModalModuleTab === m.id }"
+                @click="roleModalModuleTab = m.id"
+              >
+                {{ m.name }}
+                <span class="l1-cnt tabular-nums">
+                  {{ roleForm.level3Perms.filter((r) => r.moduleId === m.id && r.canView).length }}/{{ roleForm.level3Perms.filter((r) => r.moduleId === m.id).length }}
+                </span>
+              </button>
+            </div>
+            <div style="display: flex; gap: 6px; flex-shrink: 0">
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="batchToggleRoleModalRows(true)">本模块全开</button>
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="batchToggleRoleModalRows(false)">本模块全关</button>
+            </div>
+          </div>
+
+          <div class="crm-table-wrap rm-table-box">
+            <table class="crm-table categories">
+              <thead>
+                <tr>
+                  <th>二级分类 / 模块功能</th>
+                  <th v-for="[key, label] in columns" :key="key">{{ label }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in roleModalVisibleRows" :key="row.code">
+                  <td>
+                    <small>{{ row.code }} · {{ row.level2Name }}</small>
+                    <strong>{{ row.level3Name }}</strong>
+                  </td>
+                  <td v-for="[key, label] in columns" :key="key">
+                    <input
+                      type="checkbox"
+                      :aria-label="row.level3Name + ' ' + label"
+                      v-model="row[key]"
+                      :disabled="key !== 'canView' && !row.canView"
+                      @change="onCellChange(row, key)"
+                    />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
+
         <div class="modal-foot">
-          <button type="button" class="crm-btn crm-btn-outline" @click="showSavePresetModal = false">取消</button>
-          <button type="button" class="crm-btn crm-btn-primary" @click="confirmSaveAsPreset">确认保存预设</button>
+          <button type="button" class="crm-btn crm-btn-outline" @click="showRoleModal = false">取消</button>
+          <button type="button" class="crm-btn crm-btn-primary" @click="confirmSaveRole">
+            {{ editingRoleId ? '保存角色修改' : '确认创建角色' }}
+          </button>
         </div>
       </div>
     </div>
@@ -748,16 +901,19 @@ useModalEsc([
 .pb-head h4, .category-tools h4 { display: flex; align-items: center; gap: 7px; font-size: 14.5px; color: #1C1917; }
 .mask-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #57534E; cursor: pointer; }
 
-.preset-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.preset-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .preset-card {
   padding: 12px 14px; border-radius: 9px; border: 1px solid #EAE6DF; background: #FAF9F6;
   display: flex; flex-direction: column; gap: 6px;
 }
 .pc-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.pc-top strong { font-size: 13.5px; color: #1C1917; }
+.pc-name-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.pc-name-wrap strong { font-size: 13.5px; color: #1C1917; }
+.pc-builtin { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: #F2EFEA; color: #78716C; }
 .pc-acts { display: flex; align-items: center; gap: 4px; }
 .preset-card p { font-size: 12px; color: #78716C; line-height: 1.5; }
-.icon-del-btn { border: 0; background: none; color: #A8A29E; cursor: pointer; padding: 4px; border-radius: 5px; }
+.icon-act-btn, .icon-del-btn { border: 0; background: none; color: #78716C; cursor: pointer; padding: 4px; border-radius: 5px; }
+.icon-act-btn:hover { background: #F3EDE6; color: #1C1917; }
 .icon-del-btn:hover { background: var(--crm-danger-soft); color: var(--crm-danger); }
 
 .scope-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
@@ -784,8 +940,8 @@ useModalEsc([
 
 .l1-tabs-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .l1-tab-btn {
-  display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 8px;
-  border: 1px solid #E5E0D8; background: #FAF9F6; color: #57534E; font-size: 12.5px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 8px;
+  border: 1px solid #E5E0D8; background: #FAF9F6; color: #57534E; font-size: 12px; cursor: pointer;
 }
 .l1-tab-btn:hover { background: #F3EDE6; color: #1C1917; }
 .l1-tab-btn.active { background: #FFF5EC; border-color: var(--crm-brand); color: #C25311; font-weight: 600; }
@@ -794,19 +950,26 @@ useModalEsc([
 .cat-hint { font-size: 12px; color: #78716C; margin-bottom: 12px; }
 .categories td small { display: block; font-size: 11px; color: #78716C; }
 .categories td strong { font-size: 13px; color: #1C1917; font-weight: 500; }
-.categories th:not(:first-child), .categories td:not(:first-child) { text-align: center; width: 64px; }
+.categories th:not(:first-child), .categories td:not(:first-child) { text-align: center; width: 62px; }
 .categories input[type='checkbox'] { width: 15px; height: 15px; accent-color: var(--crm-brand); cursor: pointer; }
 
 .modal-backdrop { position: fixed; inset: 0; z-index: 95; background: var(--crm-overlay); display: flex; align-items: center; justify-content: center; padding: 20px; }
-.modal-card { position: relative; width: min(480px, 100%); padding: 22px 24px; }
+.modal-card { position: relative; width: min(500px, 100%); padding: 22px 24px; }
+.modal-role-wide { width: min(860px, 100%); max-height: 90vh; display: flex; flex-direction: column; }
 .close-modal { position: absolute; right: 16px; top: 16px; }
 .modal-head h3 { font-size: 16px; color: #1C1917; }
 .modal-head p { margin-top: 4px; font-size: 12.5px; color: #78716C; }
+.role-modal-body { margin: 14px 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; flex: 1; padding-right: 4px; }
+.rm-top-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.rm-top-grid .span-2 { grid-column: 1 / -1; }
+.rm-mod-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rm-table-box { max-height: 290px; overflow-y: auto; }
 .field-item { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #57534E; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; border-top: 1px solid #EFECE6; }
 
 @media (max-width: 960px) {
   .perm-layout { grid-template-columns: minmax(0, 1fr); }
   .account-list-panel { position: static; }
+  .rm-top-grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

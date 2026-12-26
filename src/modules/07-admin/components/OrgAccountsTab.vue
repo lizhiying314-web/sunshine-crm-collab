@@ -84,11 +84,26 @@ function getNextDeptCode(): string {
 
 const showDeptModal = ref(false)
 const editingDeptId = ref<string | null>(null)
+const leaderDropdownOpen = ref(false)
+const leaderSearch = ref('')
 const deptForm = reactive({
   deptCode: '',
   deptName: '',
   leaderNames: [] as string[],
   status: 'active' as 'active' | 'disabled',
+})
+
+const filteredLeaderCandidates = computed(() => {
+  const q = leaderSearch.value.trim().toLowerCase()
+  if (!q) return adminState.accounts
+  return adminState.accounts.filter(
+    (a) =>
+      a.name.toLowerCase().includes(q) ||
+      a.englishName.toLowerCase().includes(q) ||
+      a.department.toLowerCase().includes(q) ||
+      a.roleLabel.toLowerCase().includes(q) ||
+      a.staffCode.toLowerCase().includes(q)
+  )
 })
 
 function toggleDeptLeader(staffName: string) {
@@ -107,6 +122,8 @@ function openCreateDeptModal() {
   deptForm.deptName = ''
   deptForm.leaderNames = []
   deptForm.status = 'active'
+  leaderSearch.value = ''
+  leaderDropdownOpen.value = false
   showDeptModal.value = true
 }
 
@@ -117,6 +134,8 @@ function openEditDeptModal(dept: DepartmentGroup) {
   deptForm.deptName = dept.deptName
   deptForm.leaderNames = [...dept.leaderNames]
   deptForm.status = dept.status || 'active'
+  leaderSearch.value = ''
+  leaderDropdownOpen.value = false
   showDeptModal.value = true
 }
 
@@ -405,7 +424,8 @@ const handingOver = ref<AdminAccountItem | null>(null)
 const recipientId = ref('')
 const recipientDropdownOpen = ref(false)
 const recipientSearch = ref('')
-const handoverMode = ref<'transfer' | 'leave'>('transfer')
+const handoverMode = ref<'all' | 'partial'>('all')
+const disableAfterHandover = ref(false)
 const handoverAssets = computed(() => handingOver.value && collectHandover(handingOver.value.name))
 const selectedCompanyIds = ref<string[]>([])
 const selectedLeadIds = ref<string[]>([])
@@ -577,12 +597,22 @@ const handoverTotalCount = computed(() => {
   return a.companies.length + a.leads.length + a.deals.length + a.tasks.length + a.segments.length
 })
 
+function onHandoverModeChange() {
+  if (handoverMode.value === 'all') {
+    selectAllHandover(true)
+  } else {
+    selectAllHandover(false)
+    disableAfterHandover.value = false
+  }
+}
+
 function openHandover(acc: AdminAccountItem, leaving = false) {
   if (!requireAdminAction('办理业务交接')) return
   recipientId.value = ''
   recipientDropdownOpen.value = false
   recipientSearch.value = ''
-  handoverMode.value = leaving ? 'leave' : 'transfer'
+  handoverMode.value = 'all'
+  disableAfterHandover.value = Boolean(leaving && !acc.isSuperAdmin)
   handingOver.value = acc
   resetHoFilters()
   const assets = collectHandover(acc.name)
@@ -598,24 +628,35 @@ function confirmHandover() {
   const from = handingOver.value
   const to = recipients.value.find(a => a.id === recipientId.value)
   const assets = handoverAssets.value
-  const leaving = handoverMode.value === 'leave'
-  if (!assets || !from || !to || !adminState.accounts.includes(from) || (leaving && from.isSuperAdmin)) return
+  const leaving = Boolean(disableAfterHandover.value && handoverMode.value === 'all' && !from?.isSuperAdmin)
+  if (!assets || !from || !to || !adminState.accounts.includes(from)) return
 
-  const companies = assets.companies.filter(c => selectedCompanyIds.value.includes(c.id))
-  const leads = assets.leads.filter(l => selectedLeadIds.value.includes(l.id))
-  const deals = assets.deals.filter(d => selectedDealIds.value.includes(d.id))
-  const tasks = assets.tasks.filter(t => selectedTaskIds.value.includes(t.id))
-  const segments = assets.segments.filter(s => selectedSegmentIds.value.includes(s.id))
-  const retainedCount = handoverTotalCount.value - handoverPickedCount.value
+  const companies = handoverMode.value === 'all'
+    ? assets.companies
+    : assets.companies.filter(c => selectedCompanyIds.value.includes(c.id))
+  const leads = handoverMode.value === 'all'
+    ? assets.leads
+    : assets.leads.filter(l => selectedLeadIds.value.includes(l.id))
+  const deals = handoverMode.value === 'all'
+    ? assets.deals
+    : assets.deals.filter(d => selectedDealIds.value.includes(d.id))
+  const tasks = handoverMode.value === 'all'
+    ? assets.tasks
+    : assets.tasks.filter(t => selectedTaskIds.value.includes(t.id))
+  const segments = handoverMode.value === 'all'
+    ? assets.segments
+    : assets.segments.filter(s => selectedSegmentIds.value.includes(s.id))
+  const pickedTotal = companies.length + leads.length + deals.length + tasks.length + segments.length
+  const retainedCount = handoverTotalCount.value - pickedTotal
 
-  if (handoverPickedCount.value === 0 && !leaving) {
-    notifyToast('请至少勾选 1 项要交接的业务资产', 'warning')
+  if (pickedTotal === 0 && !leaving) {
+    notifyToast('请至少勾选 1 项要移交的业务资产', 'warning')
     return
   }
 
   const now = formatNowTimestamp()
   const actor = store.currentUser.value.name
-  const action = leaving ? '交接后停用' : '部分移交'
+  const action = handoverMode.value === 'all' ? (leaving ? '全部移交并停用' : '全部移交') : '部分移交'
   const title = `${action}：${from.name} → ${to.name}`
   const summary = `交接 ${companies.length} 家客户、${leads.length} 条线索、${deals.length} 个商机、${tasks.length} 条未结日程、${segments.length} 个客群；保留原负责人名下 ${retainedCount} 项。`
   for (const c of companies) {
@@ -1075,7 +1116,7 @@ useModalEsc([
           </label>
           <div class="field-item full-span">
             <div class="leader-picker-head">
-              <span>管理人员（可设置多个，已选 {{ deptForm.leaderNames.length }} 人）</span>
+              <span>管理人员（可多选，已选 {{ deptForm.leaderNames.length }} 人）</span>
               <button
                 v-if="deptForm.leaderNames.length"
                 type="button"
@@ -1085,40 +1126,62 @@ useModalEsc([
                 清空已选
               </button>
             </div>
-            <div v-if="deptForm.leaderNames.length" class="selected-leaders-bar">
-              <span
-                v-for="name in deptForm.leaderNames"
-                :key="name"
-                class="selected-leader-pill"
+            <div class="leader-multi-combo">
+              <div
+                class="lmc-input-shell"
+                :class="{ open: leaderDropdownOpen }"
+                @click="leaderDropdownOpen = true"
               >
-                {{ name }}
+                <span
+                  v-for="name in deptForm.leaderNames"
+                  :key="name"
+                  class="selected-leader-pill"
+                >
+                  {{ name }}
+                  <button
+                    type="button"
+                    class="remove-leader-x"
+                    :aria-label="`移除管理人员 ${name}`"
+                    @click.stop="toggleDeptLeader(name)"
+                  >
+                    <X :size="12" />
+                  </button>
+                </span>
+                <input
+                  v-model="leaderSearch"
+                  type="text"
+                  class="lmc-search-input"
+                  :placeholder="deptForm.leaderNames.length ? '继续搜索添加管理人员...' : '搜索姓名、部门或工号，可选择多人...'"
+                  @focus="leaderDropdownOpen = true"
+                />
                 <button
                   type="button"
-                  class="remove-leader-x"
-                  :aria-label="`移除负责人 ${name}`"
-                  @click="toggleDeptLeader(name)"
+                  class="lmc-toggle-btn"
+                  aria-label="展开或收起管理人员下拉列表"
+                  @click.stop="leaderDropdownOpen = !leaderDropdownOpen"
                 >
-                  <X :size="12" />
+                  {{ leaderDropdownOpen ? '▴' : '▾' }}
                 </button>
-              </span>
-            </div>
-            <div class="leader-checkbox-grid">
-              <button
-                v-for="a in adminState.accounts"
-                :key="a.id"
-                type="button"
-                class="leader-option-btn"
-                :class="{ selected: deptForm.leaderNames.includes(a.name) }"
-                @click="toggleDeptLeader(a.name)"
-              >
-                <span class="leader-check-indicator">
-                  <CheckCircle2 v-if="deptForm.leaderNames.includes(a.name)" :size="14" />
-                </span>
-                <span class="leader-opt-main">
+              </div>
+              <div v-if="leaderDropdownOpen" class="lmc-dropdown crm-card">
+                <button
+                  v-for="a in filteredLeaderCandidates"
+                  :key="a.id"
+                  type="button"
+                  class="lmc-opt"
+                  :class="{ selected: deptForm.leaderNames.includes(a.name) }"
+                  @click="toggleDeptLeader(a.name)"
+                >
+                  <span class="lmc-check">{{ deptForm.leaderNames.includes(a.name) ? '✓' : '' }}</span>
                   <strong>{{ a.name }}</strong>
-                  <small>{{ a.roleLabel }} · {{ a.department }}</small>
-                </span>
-              </button>
+                  <span class="rd-dept-tag">{{ a.department }}</span>
+                  <small>{{ a.roleLabel }} · {{ a.staffCode }}</small>
+                </button>
+                <div v-if="!filteredLeaderCandidates.length" class="rd-empty">未匹配到对应成员</div>
+                <div class="lmc-foot">
+                  <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="leaderDropdownOpen = false">完成选择</button>
+                </div>
+              </div>
             </div>
           </div>
           <label class="field-item full-span">
@@ -1250,10 +1313,10 @@ useModalEsc([
         <div class="modal-body" style="display: flex; flex-direction: column; gap: 14px; max-height: 62vh; overflow-y: auto">
           <div class="form-grid-2">
             <label class="field-item">
-              <span>交接方式</span>
-              <select v-model="handoverMode" class="crm-select">
-                <option value="transfer">部分移交</option>
-                <option v-if="!handingOver.isSuperAdmin" value="leave">交接后停用</option>
+              <span>交接方式 *</span>
+              <select v-model="handoverMode" class="crm-select" @change="onHandoverModeChange">
+                <option value="all">全部移交（自动全选名下全部资产）</option>
+                <option value="partial">部分移交（按资产/客户分类手动选择）</option>
               </select>
             </label>
             <div class="field-item">
@@ -1301,7 +1364,12 @@ useModalEsc([
             </div>
           </div>
 
-          <!-- 业务交接资产筛选工具栏 -->
+          <label v-if="handoverMode === 'all' && !handingOver.isSuperAdmin" class="disable-after-check">
+            <input v-model="disableAfterHandover" type="checkbox" />
+            <span>全部移交完成后同时停用「{{ handingOver.name }}」的登录账号</span>
+          </label>
+
+          <!-- 业务交接资产筛选工具栏（部分移交时支持按资产类别/客户分类手动筛选勾选；全部移交自动全选） -->
           <div class="ho-filter-bar">
             <input v-model="hoKeyword" class="crm-input ho-kw" placeholder="搜索客户名、线索名、商机或日程..." />
             <select v-model="hoTypeFilter" class="crm-select ho-sel" aria-label="资产类型">
@@ -1325,87 +1393,89 @@ useModalEsc([
               <option value="Basic">Basic</option>
               <option value="None">非付费</option>
             </select>
-            <select v-model="hoPickView" class="crm-select ho-sel" aria-label="勾选状态">
+            <select v-if="handoverMode === 'partial'" v-model="hoPickView" class="crm-select ho-sel" aria-label="勾选状态">
               <option value="all">全部状态</option>
-              <option value="picked">仅看已选交接</option>
+              <option value="picked">仅看已选移交</option>
               <option value="retained">仅看保留项</option>
             </select>
             <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="resetHoFilters">重置</button>
           </div>
 
           <div class="handover-toolbar">
-            <span class="tabular-nums">
-              已选交接 <strong>{{ handoverPickedCount }}</strong> 项 · 保留原名下 <strong>{{ handoverTotalCount - handoverPickedCount }}</strong> 项（共 {{ handoverTotalCount }} 项）
+            <span v-if="handoverMode === 'all'" class="tabular-nums">
+              当前为<strong>全部移交</strong>：已自动全选名下全部 <strong>{{ handoverTotalCount }}</strong> 项资产（如需指定挑选，请切换为「部分移交」）。
             </span>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap">
+            <span v-else class="tabular-nums">
+              部分移交：已手动勾选 <strong>{{ handoverPickedCount }}</strong> 项 · 保留原名下 <strong>{{ handoverTotalCount - handoverPickedCount }}</strong> 项（共 {{ handoverTotalCount }} 项）
+            </span>
+            <div v-if="handoverMode === 'partial'" style="display: flex; gap: 6px; flex-wrap: wrap">
               <button type="button" class="crm-btn crm-btn-soft crm-btn-sm" @click="selectFilteredHandover(true)">全选当前筛选</button>
               <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="selectFilteredHandover(false)">取消当前筛选</button>
-              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="selectAllHandover(true)">全部交接</button>
-              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="selectAllHandover(false)">全部保留</button>
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="selectAllHandover(false)">清空已选</button>
             </div>
           </div>
 
           <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'companies') && filteredHoCompanies.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>公司客户（显示 {{ filteredHoCompanies.length }} / 已选 {{ selectedCompanyIds.length }} 家）</strong>
+              <strong>公司客户（显示 {{ filteredHoCompanies.length }} / 已选 {{ handoverMode === 'all' ? handoverAssets.companies.length : selectedCompanyIds.length }} 家）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="c in filteredHoCompanies" :key="c.id" class="ho-check-item" :class="{ picked: selectedCompanyIds.includes(c.id) }">
-                <input type="checkbox" :checked="selectedCompanyIds.includes(c.id)" @change="toggleIdInList(selectedCompanyIds, c.id)" />
+              <label v-for="c in filteredHoCompanies" :key="c.id" class="ho-check-item" :class="{ picked: handoverMode === 'all' || selectedCompanyIds.includes(c.id) }">
+                <input type="checkbox" :disabled="handoverMode === 'all'" :checked="handoverMode === 'all' || selectedCompanyIds.includes(c.id)" @change="toggleIdInList(selectedCompanyIds, c.id)" />
                 <span><strong>{{ c.name }}</strong><small>{{ c.country }} · {{ c.currentTier }} · {{ c.companyCode }}</small></span>
-                <em class="ho-state-tag">{{ selectedCompanyIds.includes(c.id) ? '交接' : '保留' }}</em>
+                <em class="ho-state-tag">{{ handoverMode === 'all' || selectedCompanyIds.includes(c.id) ? '移交' : '保留' }}</em>
               </label>
             </div>
           </div>
 
           <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'leads') && filteredHoLeads.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>个人线索（显示 {{ filteredHoLeads.length }} / 已选 {{ selectedLeadIds.length }} 条）</strong>
+              <strong>个人线索（显示 {{ filteredHoLeads.length }} / 已选 {{ handoverMode === 'all' ? handoverAssets.leads.length : selectedLeadIds.length }} 条）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="l in filteredHoLeads" :key="l.id" class="ho-check-item" :class="{ picked: selectedLeadIds.includes(l.id) }">
-                <input type="checkbox" :checked="selectedLeadIds.includes(l.id)" @change="toggleIdInList(selectedLeadIds, l.id)" />
+              <label v-for="l in filteredHoLeads" :key="l.id" class="ho-check-item" :class="{ picked: handoverMode === 'all' || selectedLeadIds.includes(l.id) }">
+                <input type="checkbox" :disabled="handoverMode === 'all'" :checked="handoverMode === 'all' || selectedLeadIds.includes(l.id)" @change="toggleIdInList(selectedLeadIds, l.id)" />
                 <span><strong>{{ l.name }}</strong><small>{{ l.companyName }} · {{ l.country }}</small></span>
-                <em class="ho-state-tag">{{ selectedLeadIds.includes(l.id) ? '交接' : '保留' }}</em>
+                <em class="ho-state-tag">{{ handoverMode === 'all' || selectedLeadIds.includes(l.id) ? '移交' : '保留' }}</em>
               </label>
             </div>
           </div>
 
           <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'deals') && filteredHoDeals.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>在跟商机（显示 {{ filteredHoDeals.length }} / 已选 {{ selectedDealIds.length }} 个）</strong>
+              <strong>在跟商机（显示 {{ filteredHoDeals.length }} / 已选 {{ handoverMode === 'all' ? handoverAssets.deals.length : selectedDealIds.length }} 个）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="d in filteredHoDeals" :key="d.id" class="ho-check-item" :class="{ picked: selectedDealIds.includes(d.id) }">
-                <input type="checkbox" :checked="selectedDealIds.includes(d.id)" @change="toggleIdInList(selectedDealIds, d.id)" />
+              <label v-for="d in filteredHoDeals" :key="d.id" class="ho-check-item" :class="{ picked: handoverMode === 'all' || selectedDealIds.includes(d.id) }">
+                <input type="checkbox" :disabled="handoverMode === 'all'" :checked="handoverMode === 'all' || selectedDealIds.includes(d.id)" @change="toggleIdInList(selectedDealIds, d.id)" />
                 <span><strong>{{ d.title }}</strong><small>{{ d.stage }} · ${{ d.estimatedUsd }}</small></span>
-                <em class="ho-state-tag">{{ selectedDealIds.includes(d.id) ? '交接' : '保留' }}</em>
+                <em class="ho-state-tag">{{ handoverMode === 'all' || selectedDealIds.includes(d.id) ? '移交' : '保留' }}</em>
               </label>
             </div>
           </div>
 
           <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'tasks') && filteredHoTasks.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>未结日程（显示 {{ filteredHoTasks.length }} / 已选 {{ selectedTaskIds.length }} 条）</strong>
+              <strong>未结日程（显示 {{ filteredHoTasks.length }} / 已选 {{ handoverMode === 'all' ? handoverAssets.tasks.length : selectedTaskIds.length }} 条）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="t in filteredHoTasks" :key="t.id" class="ho-check-item" :class="{ picked: selectedTaskIds.includes(t.id) }">
-                <input type="checkbox" :checked="selectedTaskIds.includes(t.id)" @change="toggleIdInList(selectedTaskIds, t.id)" />
+              <label v-for="t in filteredHoTasks" :key="t.id" class="ho-check-item" :class="{ picked: handoverMode === 'all' || selectedTaskIds.includes(t.id) }">
+                <input type="checkbox" :disabled="handoverMode === 'all'" :checked="handoverMode === 'all' || selectedTaskIds.includes(t.id)" @change="toggleIdInList(selectedTaskIds, t.id)" />
                 <span><strong>{{ t.title }}</strong><small>承诺日：{{ t.dueDate }}</small></span>
-                <em class="ho-state-tag">{{ selectedTaskIds.includes(t.id) ? '交接' : '保留' }}</em>
+                <em class="ho-state-tag">{{ handoverMode === 'all' || selectedTaskIds.includes(t.id) ? '移交' : '保留' }}</em>
               </label>
             </div>
           </div>
 
           <div v-if="(hoTypeFilter === 'all' || hoTypeFilter === 'segments') && filteredHoSegments.length" class="ho-group">
             <div class="ho-group-hd">
-              <strong>客户客群（显示 {{ filteredHoSegments.length }} / 已选 {{ selectedSegmentIds.length }} 个）</strong>
+              <strong>客户客群（显示 {{ filteredHoSegments.length }} / 已选 {{ handoverMode === 'all' ? handoverAssets.segments.length : selectedSegmentIds.length }} 个）</strong>
             </div>
             <div class="ho-check-grid">
-              <label v-for="s in filteredHoSegments" :key="s.id" class="ho-check-item" :class="{ picked: selectedSegmentIds.includes(s.id) }">
-                <input type="checkbox" :checked="selectedSegmentIds.includes(s.id)" @change="toggleIdInList(selectedSegmentIds, s.id)" />
+              <label v-for="s in filteredHoSegments" :key="s.id" class="ho-check-item" :class="{ picked: handoverMode === 'all' || selectedSegmentIds.includes(s.id) }">
+                <input type="checkbox" :disabled="handoverMode === 'all'" :checked="handoverMode === 'all' || selectedSegmentIds.includes(s.id)" @change="toggleIdInList(selectedSegmentIds, s.id)" />
                 <span><strong>{{ s.name }}</strong><small>{{ s.segmentType === 'dynamic' ? '动态客群' : '固定客群' }} · {{ s.batches.length }} 个批次</small></span>
-                <em class="ho-state-tag">{{ selectedSegmentIds.includes(s.id) ? '交接' : '保留' }}</em>
+                <em class="ho-state-tag">{{ handoverMode === 'all' || selectedSegmentIds.includes(s.id) ? '移交' : '保留' }}</em>
               </label>
             </div>
           </div>
@@ -1417,7 +1487,7 @@ useModalEsc([
         <div class="modal-foot">
           <button type="button" class="crm-btn crm-btn-outline" @click="handingOver = null">取消</button>
           <button class="crm-btn crm-btn-primary" :disabled="!recipientId">
-            {{ handoverMode === 'leave' ? `确认交接(${handoverPickedCount}项)并停用` : `确认交接(${handoverPickedCount}项)` }}
+            {{ handoverMode === 'all' ? (disableAfterHandover ? `确认全部移交(${handoverTotalCount}项)并停用` : `确认全部移交(${handoverTotalCount}项)`) : `确认部分移交(${handoverPickedCount}项)` }}
           </button>
         </div>
       </form>
@@ -1546,6 +1616,36 @@ useModalEsc([
 .rd-opt strong { color:#1C1917 }
 .rd-opt small { color:#78716C; font-size:11.5px; margin-left:auto }
 .rd-empty { padding:12px; text-align:center; font-size:12px; color:#78716C }
+.leader-multi-combo { position:relative }
+.lmc-input-shell {
+  min-height:38px; padding:4px 8px; border-radius:8px; border:1px solid var(--crm-border-strong);
+  background:#fff; display:flex; align-items:center; flex-wrap:wrap; gap:6px; cursor:text;
+}
+.lmc-input-shell.open { border-color:var(--crm-brand); box-shadow:var(--crm-focus-ring) }
+.lmc-search-input {
+  flex:1 1 120px; min-width:100px; height:26px; border:0; outline:0; background:transparent; font-size:12.5px; color:#1C1917;
+}
+.lmc-toggle-btn { border:0; background:none; color:#78716C; cursor:pointer; padding:2px 4px; font-size:12px }
+.lmc-dropdown {
+  position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:45; background:#fff;
+  border:1px solid #E5E0D8; border-radius:9px; box-shadow:0 10px 26px rgba(41,37,36,0.14);
+  padding:6px; max-height:230px; overflow-y:auto; display:flex; flex-direction:column; gap:3px;
+}
+.lmc-opt {
+  border:0; background:transparent; width:100%; text-align:left; padding:7px 9px; border-radius:7px;
+  display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px;
+}
+.lmc-opt:hover { background:#F5F2EC }
+.lmc-opt.selected { background:#FFF5EC }
+.lmc-check {
+  width:16px; height:16px; border-radius:4px; border:1px solid #D6D3CD; background:#fff;
+  display:grid; place-items:center; font-size:11px; font-weight:700; color:#fff; flex-shrink:0;
+}
+.lmc-opt.selected .lmc-check { background:var(--crm-brand); border-color:var(--crm-brand) }
+.lmc-opt strong { color:#1C1917 }
+.lmc-opt small { color:#78716C; font-size:11.5px; margin-left:auto }
+.lmc-foot { display:flex; justify-content:flex-end; padding-top:6px; margin-top:4px; border-top:1px solid #EFECE6 }
+.disable-after-check { display:inline-flex; align-items:center; gap:7px; font-size:12.5px; color:#57534E; cursor:pointer }
 .handover-toolbar strong { color:#1C1917 }
 .ho-group { display:flex; flex-direction:column; gap:8px }
 .ho-group-hd { font-size:12.5px; color:#1C1917 }
