@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import {
+  AlertTriangle,
   Archive,
   CalendarPlus,
   CheckCircle2,
@@ -12,7 +13,6 @@ import {
   Plus,
   RefreshCw,
   Save,
-  Sparkles,
   Trash2,
   UserMinus,
   UserPlus,
@@ -21,7 +21,7 @@ import {
 import type { SharedLeadSummary } from '../../../shared/types'
 import { maskSensitiveText, useCrmStore } from '../../../shared/crmSharedStore'
 import { CrmEmptyState } from '../../../shared/ui'
-import { useLeadsModuleStore } from '../leadLocalStore'
+import { getDynamicDateOffset, useLeadsModuleStore } from '../leadLocalStore'
 import type { LeadFilterField, LeadSegment, LeadSegmentCondition } from '../leadTypes'
 
 const props = defineProps<{
@@ -37,16 +37,14 @@ const crm = useCrmStore()
 const leadsStore = useLeadsModuleStore()
 
 const segForm = reactive({
-  name: '美国废铜 · 未注册联系人（注册邀约）',
+  name: '',
   segmentType: 'dynamic' as 'dynamic' | 'static',
   matchLogic: 'all' as 'all' | 'any',
   visibility: '授权团队' as '本人可见' | '授权团队',
 })
 
 const conditions = ref<LeadSegmentCondition[]>([
-  { id: 'c1', field: 'country', operator: 'equals', value: '美国' },
-  { id: 'c2', field: 'interestedMaterial', operator: 'contains', value: '废铜' },
-  { id: 'c3', field: 'registerStatus', operator: 'equals', value: '未注册' },
+  { id: 'c1', field: 'registerStatus', operator: 'equals', value: '未注册' },
 ])
 
 const fieldOptions: { value: LeadFilterField; label: string }[] = [
@@ -71,11 +69,25 @@ const opLabelMap: Record<LeadSegmentCondition['operator'], string> = {
   is_empty: '为空/未知',
 }
 
+function getDefaultValueForField(field: LeadFilterField): string {
+  if (field === 'registerStatus') return '未注册'
+  if (field === 'source') return '展会'
+  if (field === 'newsSubscribed') return '已订阅'
+  if (field === 'mailStatus') return '可发送'
+  if (field === 'ownerScope') return 'unconverted'
+  return ''
+}
+
+function onConditionFieldChange(cond: LeadSegmentCondition) {
+  cond.value = getDefaultValueForField(cond.field)
+  if (cond.operator === 'is_empty') cond.operator = 'equals'
+}
+
 function addCondition() {
   conditions.value.push({
     id: `c-${Date.now()}`,
-    field: 'title',
-    operator: 'contains',
+    field: 'country',
+    operator: 'equals',
     value: '',
   })
 }
@@ -84,35 +96,12 @@ function removeCondition(id: string) {
   conditions.value = conditions.value.filter((c) => c.id !== id)
 }
 
-function applyPreset(preset: 'us_copper' | 'expo_unconverted' | 'pool_unreg') {
-  if (preset === 'us_copper') {
-    segForm.name = '美国废铜 · 未注册联系人（注册邀约）'
-    segForm.segmentType = 'dynamic'
-    conditions.value = [
-      { id: 'p1', field: 'country', operator: 'equals', value: '美国' },
-      { id: 'p2', field: 'interestedMaterial', operator: 'contains', value: '废铜' },
-      { id: 'p3', field: 'registerStatus', operator: 'equals', value: '未注册' },
-    ]
-  } else if (preset === 'expo_unconverted') {
-    segForm.name = '展会来源 · 未转化待首联联系人'
-    segForm.segmentType = 'static'
-    conditions.value = [
-      { id: 'p4', field: 'source', operator: 'equals', value: '展会' },
-      { id: 'p5', field: 'ownerScope', operator: 'equals', value: 'unconverted' },
-    ]
-  } else {
-    segForm.name = '线索公海 · 可发邮箱未注册人群'
-    segForm.segmentType = 'dynamic'
-    conditions.value = [
-      { id: 'p6', field: 'ownerScope', operator: 'equals', value: 'pool' },
-      { id: 'p7', field: 'registerStatus', operator: 'equals', value: '未注册' },
-      { id: 'p8', field: 'mailStatus', operator: 'equals', value: '可发送' },
-    ]
-  }
-}
+const activeConditions = computed(() =>
+  conditions.value.filter((c) => c.operator === 'is_empty' || c.value.trim() !== '')
+)
 
 const matchedLeads = computed(() =>
-  leadsStore.evaluateLeadSegment(conditions.value, segForm.matchLogic)
+  leadsStore.evaluateLeadSegment(activeConditions.value, segForm.matchLogic)
 )
 
 interface RecipientAuditRow {
@@ -180,22 +169,58 @@ const inviteTemplates = [
   '展会后复联 & 免费发布 SUNSHINE Leads 指南',
 ]
 
+// 批量安排首联配置弹窗（PDF P17：可配置日期/时间/主题，公海未分配对象自动跳过提示）
+const showFirstContactModal = ref(false)
+const firstContactForm = reactive({
+  dueDate: getDynamicDateOffset(1),
+  dueTime: '14:00',
+  taskTitle: '',
+})
+const firstContactAudit = computed(() => {
+  let assignedValid = 0
+  let poolUnassigned = 0
+  let blacklisted = 0
+  matchedLeads.value.forEach((l) => {
+    if (leadsStore.isCompanyBlacklisted(l.companyName)) blacklisted += 1
+    else if (!l.ownerName) poolUnassigned += 1
+    else assignedValid += 1
+  })
+  return { assignedValid, poolUnassigned, blacklisted }
+})
+
 function handleExecute(action: '仅保存' | '注册邀约邮件' | '批量安排首联') {
-  if (!segForm.name.trim()) return
+  const finalName = segForm.name.trim() || `线索客群 (${matchedLeads.value.length}人 · ${getDynamicDateOffset(0)})`
   const saved = leadsStore.saveLeadSegmentAndExecute({
-    name: segForm.name,
+    name: finalName,
     segmentType: segForm.segmentType,
     matchLogic: segForm.matchLogic,
-    conditions: conditions.value,
+    conditions: activeConditions.value,
     targetLeads: matchedLeads.value,
     visibility: segForm.visibility,
     executeAction: action,
     templateName: action === '注册邀约邮件' ? inviteTemplate.value : undefined,
+    firstContactConfig:
+      action === '批量安排首联'
+        ? {
+            dueDate: firstContactForm.dueDate,
+            dueTime: firstContactForm.dueTime,
+            taskTitle: firstContactForm.taskTitle,
+          }
+        : undefined,
   })
   showRecipientPreview.value = false
+  showFirstContactModal.value = false
   if (saved) {
+    segForm.name = ''
     emit('switchMode', 'my_segments')
   }
+}
+
+function handleDeleteSegment(seg: LeadSegment) {
+  if (typeof window !== 'undefined' && !window.confirm(`确认永久删除草稿客群「${seg.name}」吗？（不会影响原线索档案）`)) {
+    return
+  }
+  leadsStore.deleteLeadSegment(seg.id)
 }
 
 // 我的客群视图（含归档过滤、改名、查看建群条件、固定客群增减成员）
@@ -276,48 +301,13 @@ function liveMatchedCount(seg: LeadSegment): number {
     <section class="crm-card lsw-panel">
       <div class="lsw-head">
         <div>
-          <h3>按人建群 · 组合筛选规则</h3>
-          <p>按个人主档去重（同一家公司可保留多位不同联系人），支持动态客群与固定快照</p>
+          <h3>第 1 步：组合筛选条件（按人去重）</h3>
+          <p>按个人主档去重（同一家公司可保留多位不同联系人），右侧实时预览命中名单</p>
         </div>
-        <div class="lsw-presets">
-          <button class="crm-btn crm-btn-soft crm-btn-sm" @click="applyPreset('us_copper')">
-            <Sparkles :size="13" />
-            美国废铜·未注册
-          </button>
-          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="applyPreset('expo_unconverted')">
-            展会未转化
-          </button>
-          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="applyPreset('pool_unreg')">
-            公海可发邀约
-          </button>
-        </div>
-      </div>
-
-      <div class="lsw-form-grid">
-        <div class="lsw-col-2">
-          <label class="lsw-label">客群名称 *</label>
-          <input v-model="segForm.name" class="crm-input lsw-full" placeholder="如：美国废铜 · 未注册联系人" />
-        </div>
-        <div>
-          <label class="lsw-label">客群类型</label>
-          <select v-model="segForm.segmentType" class="crm-select lsw-full">
-            <option value="dynamic">动态客群（已注册成员下次刷新自动移出，不自动发信）</option>
-            <option value="static">固定客群（锁定当前名单快照，便于批次复盘）</option>
-          </select>
-        </div>
-        <div>
-          <label class="lsw-label">可见范围 & 匹配逻辑</label>
-          <div class="lsw-inline-2">
-            <select v-model="segForm.visibility" class="crm-select">
-              <option value="授权团队">授权团队可见</option>
-              <option value="本人可见">仅本人可见</option>
-            </select>
-            <select v-model="segForm.matchLogic" class="crm-select">
-              <option value="all">满足全部条件 (AND)</option>
-              <option value="any">满足任一条件 (OR)</option>
-            </select>
-          </div>
-        </div>
+        <select v-model="segForm.matchLogic" class="crm-select">
+          <option value="all">满足全部条件 (AND)</option>
+          <option value="any">满足任一条件 (OR)</option>
+        </select>
       </div>
 
       <div class="lsw-cond-box">
@@ -329,7 +319,7 @@ function liveMatchedCount(seg: LeadSegment): number {
           </button>
         </div>
         <div v-for="cond in conditions" :key="cond.id" class="lsw-cond-row">
-          <select v-model="cond.field" class="crm-select">
+          <select v-model="cond.field" class="crm-select" @change="onConditionFieldChange(cond)">
             <option v-for="opt in fieldOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
           <select v-model="cond.operator" class="crm-select">
@@ -364,10 +354,32 @@ function liveMatchedCount(seg: LeadSegment): number {
             <option value="mine">仅我的线索</option>
             <option value="pool">仅线索公海</option>
           </select>
-          <input v-else v-model="cond.value" class="crm-input" placeholder="输入筛选值（如：美国 / Buyer / ISRI / 废铜）..." />
+          <input v-else v-model="cond.value" class="crm-input" placeholder="输入筛选值（留空则不生效）..." />
           <button class="crm-btn crm-btn-outline crm-btn-sm" @click="removeCondition(cond.id)">
             <Trash2 :size="13" />
           </button>
+        </div>
+      </div>
+
+      <!-- 第 2 步：命名与保存配置 -->
+      <div class="lsw-form-grid">
+        <div class="lsw-col-2">
+          <label class="lsw-label">第 2 步：客群名称（留空将自动按日期与人数命名）</label>
+          <input v-model="segForm.name" class="crm-input lsw-full" placeholder="如：美国废铜 · 未注册联系人" />
+        </div>
+        <div>
+          <label class="lsw-label">客群类型</label>
+          <select v-model="segForm.segmentType" class="crm-select lsw-full">
+            <option value="dynamic">动态客群（已注册成员下次刷新自动移出，不自动发信）</option>
+            <option value="static">固定客群（锁定当前名单快照，便于批次复盘）</option>
+          </select>
+        </div>
+        <div>
+          <label class="lsw-label">可见范围</label>
+          <select v-model="segForm.visibility" class="crm-select lsw-full">
+            <option value="授权团队">授权团队可见</option>
+            <option value="本人可见">仅本人可见</option>
+          </select>
         </div>
       </div>
 
@@ -388,14 +400,14 @@ function liveMatchedCount(seg: LeadSegment): number {
       </div>
 
       <div class="lsw-actions">
-        <button class="crm-btn crm-btn-outline" :disabled="!segForm.name.trim()" @click="handleExecute('仅保存')">
+        <button class="crm-btn crm-btn-outline" :disabled="matchedLeads.length === 0" @click="handleExecute('仅保存')">
           <Save :size="14" />
           仅保存客群
         </button>
         <button
           class="crm-btn crm-btn-soft"
           :disabled="crm.currentUser.value.role === 'auditor' || matchedLeads.length === 0"
-          @click="handleExecute('批量安排首联')"
+          @click="showFirstContactModal = true"
         >
           <CalendarPlus :size="14" />
           保存并批量安排首联
@@ -519,9 +531,70 @@ function liveMatchedCount(seg: LeadSegment): number {
         </footer>
       </div>
     </div>
+
+    <!-- 批量安排首联配置弹窗（PDF P17） -->
+    <div v-if="showFirstContactModal" class="lsw-modal-backdrop" @click.self="showFirstContactModal = false">
+      <div class="lsw-modal crm-card">
+        <header class="lsw-modal-head">
+          <div>
+            <h3>配置批量首联日程（同步至各负责人 My工作台）</h3>
+            <p>同一对象同一事项自动沿用已有未结任务，不重复建单</p>
+          </div>
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="showFirstContactModal = false">关闭</button>
+        </header>
+        <div class="lsw-modal-body">
+          <div class="lsw-form-grid">
+            <div>
+              <label class="lsw-label">计划首联日期 *</label>
+              <input v-model="firstContactForm.dueDate" type="date" class="crm-input lsw-full" />
+            </div>
+            <div>
+              <label class="lsw-label">计划时间 *</label>
+              <input v-model="firstContactForm.dueTime" type="time" class="crm-input lsw-full" />
+            </div>
+            <div class="lsw-col-2">
+              <label class="lsw-label">任务标题前缀（可选）</label>
+              <input
+                v-model="firstContactForm.taskTitle"
+                class="crm-input lsw-full"
+                placeholder="如：节后废铜需求首联回访"
+              />
+            </div>
+          </div>
+
+          <div class="lsw-tpl-box">
+            <strong>本次派单校验摘要：</strong>
+            <p class="lsw-pr-sub">
+              可派发给原负责人：<strong>{{ firstContactAudit.assignedValid }} 人</strong>
+              <template v-if="firstContactAudit.poolUnassigned > 0">
+                · 公海未分配跳过：<strong>{{ firstContactAudit.poolUnassigned }} 人</strong>
+              </template>
+              <template v-if="firstContactAudit.blacklisted > 0">
+                · 黑名单拦截：<strong>{{ firstContactAudit.blacklisted }} 人</strong>
+              </template>
+            </p>
+            <p v-if="firstContactAudit.poolUnassigned > 0" class="lsw-pool-warn">
+              <AlertTriangle :size="13" />
+              按规则（PDF P17），公海未分配线索不可直接派发首联任务，将自动跳过（请先认领或交主管指派）。
+            </p>
+          </div>
+        </div>
+        <footer class="lsw-modal-foot">
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="showFirstContactModal = false">取消</button>
+          <button
+            class="crm-btn crm-btn-primary crm-btn-sm"
+            :disabled="firstContactAudit.assignedValid === 0"
+            @click="handleExecute('批量安排首联')"
+          >
+            <CalendarPlus :size="13" />
+            确认保存并派发 {{ firstContactAudit.assignedValid }} 项首联任务
+          </button>
+        </footer>
+      </div>
+    </div>
   </div>
 
-  <!-- 模式 B：我的客群（批次追踪、建群条件、改名/复制/归档、固定成员管理） -->
+  <!-- 模式 B：我的客群（批次追踪、建群条件、改名/复制/归档、分级删除、固定成员管理） -->
   <div v-else class="lsw-my-wrap">
     <div class="lsw-my-bar">
       <div class="lsw-archive-tabs">
@@ -610,6 +683,15 @@ function liveMatchedCount(seg: LeadSegment): number {
             >
               <Archive :size="12" />
               {{ seg.isArchived ? '恢复' : '归档' }}
+            </button>
+            <button
+              v-if="leadsStore.canDeleteLeadSegment(seg, crm.currentUser.value)"
+              class="crm-btn crm-btn-outline crm-btn-sm lsw-del-btn"
+              title="删除未执行过营销/派单的草稿客群"
+              @click="handleDeleteSegment(seg)"
+            >
+              <Trash2 :size="12" />
+              删除
             </button>
           </div>
         </div>
@@ -1179,5 +1261,20 @@ function liveMatchedCount(seg: LeadSegment): number {
   border: 1px solid var(--crm-border);
   border-radius: var(--crm-radius-md);
   font-size: 13px;
+}
+
+.lsw-pool-warn {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--crm-warning);
+}
+
+.lsw-del-btn:hover {
+  color: var(--crm-danger);
+  border-color: #fecaca;
+  background: var(--crm-danger-soft);
 }
 </style>

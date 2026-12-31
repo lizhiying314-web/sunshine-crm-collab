@@ -36,8 +36,20 @@ const matchedCompanies = computed(() => {
 })
 
 const mode = ref<'existing' | 'new'>(matchedCompanies.value.length > 0 ? 'existing' : 'new')
-const selectedCompanyId = ref<string>(matchedCompanies.value[0]?.id || crm.state.companies[0]?.id || '')
+const selectedCompanyId = ref<string>(matchedCompanies.value[0]?.id || '')
+const companySearchQuery = ref('')
 const setAsPrimary = ref(false)
+
+const filteredCompanies = computed(() => {
+  const q = companySearchQuery.value.trim().toLowerCase()
+  if (!q) return crm.state.companies
+  return crm.state.companies.filter(
+    (c) =>
+      c.name.toLowerCase().includes(q) ||
+      c.companyCode.toLowerCase().includes(q) ||
+      c.country.toLowerCase().includes(q)
+  )
+})
 
 const newCompanyForm = reactive({
   name: props.lead.companyName,
@@ -129,10 +141,16 @@ function handleConfirm() {
 
         <!-- 加入已有公司 -->
         <div v-if="mode === 'existing'" class="lcm-panel">
-          <label class="lcm-label">选择目标公司客户</label>
+          <label class="lcm-label">搜索并选择目标公司客户 *</label>
+          <input
+            v-model="companySearchQuery"
+            class="crm-input lcm-full"
+            placeholder="输入公司名称、编号或国家快速筛选..."
+          />
           <select v-model="selectedCompanyId" class="crm-select lcm-full">
+            <option value="" disabled>请选择要关联的目标公司...</option>
             <option
-              v-for="c in crm.state.companies"
+              v-for="c in filteredCompanies"
               :key="c.id"
               :value="c.id"
             >

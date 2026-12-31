@@ -1260,6 +1260,11 @@ export function useLeadsModuleStore() {
     visibility: '本人可见' | '授权团队'
     executeAction: '仅保存' | '注册邀约邮件' | '批量安排首联'
     templateName?: string
+    firstContactConfig?: {
+      dueDate: string
+      dueTime: string
+      taskTitle?: string
+    }
   }): LeadSegment | null {
     if (crm.currentUser.value.role === 'auditor') {
       notifyToast('权限拦截：审核岗不可发起客群邀约或批量派单', 'warning')
@@ -1336,18 +1341,28 @@ export function useLeadsModuleStore() {
     } else if (params.executeAction === '批量安排首联') {
       let createdCount = 0
       let reusedCount = 0
+      let skippedPoolCount = 0
+      const dueDate = params.firstContactConfig?.dueDate || getDynamicDateOffset(1)
+      const dueTime = params.firstContactConfig?.dueTime || '14:00'
+      const customPrefix = params.firstContactConfig?.taskTitle?.trim()
+
       matchedLeads.forEach((lead) => {
         if (isCompanyBlacklisted(lead.companyName)) return
+        // PDF P17 规则：未分配公海对象先认领或交主管指派，不直接派发给当前操作人
+        if (!lead.ownerName) {
+          skippedPoolCount += 1
+          return
+        }
         const res = crm.upsertSharedTask({
           targetType: 'lead',
           targetId: lead.id,
           targetName: `${lead.name} (${lead.companyName})`,
           contactName: lead.name,
           taskCategory: '线索首联',
-          title: `客群首联：${newSeg.name} · 联系 ${lead.name}`,
-          dueDate: getDynamicDateOffset(1),
-          dueTime: '14:00',
-          ownerName: lead.ownerName || crm.currentUser.value.name,
+          title: customPrefix ? `${customPrefix} · ${lead.name}` : `客群首联：${newSeg.name} · 联系 ${lead.name}`,
+          dueDate,
+          dueTime,
+          ownerName: lead.ownerName,
           sourceSegmentId: segId,
           sourceSegmentName: newSeg.name,
           note: `来自线索客群「${newSeg.name}」批量安排首联`,
@@ -1369,10 +1384,12 @@ export function useLeadsModuleStore() {
         newTasksCreated: createdCount,
         reusedTasksCount: reusedCount,
         snapshotLeadIds: matchedLeads.map((l) => l.id),
-        nextAdvice: `新建首联日程 ${createdCount} 项、沿用未结待办 ${reusedCount} 项，已同步至「01 My工作台 → 我的日程」。`,
+        nextAdvice: `新建首联日程 ${createdCount} 项、沿用未结待办 ${reusedCount} 项${skippedPoolCount ? `；另有 ${skippedPoolCount} 位公海未分配线索已按规则跳过（需先认领或主管指派）` : ''}。`,
       })
       pushBusEvent('05 线索库', '01 My工作台', crm.currentUser.value.name, `线索客群「${newSeg.name}」批量安排首联：新建 ${createdCount} 项、沿用 ${reusedCount} 项`)
-      notifyToast(`客群「${newSeg.name}」已批量安排首联：新建 ${createdCount} 项，沿用 ${reusedCount} 项！`)
+      notifyToast(
+        `客群「${newSeg.name}」已批量安排首联：新建 ${createdCount} 项，沿用 ${reusedCount} 项${skippedPoolCount ? `（${skippedPoolCount} 位公海未分配线索已跳过）` : ''}！`
+      )
     } else {
       newSeg.batches.push({
         batchId: `LBATCH-${Date.now().toString().slice(-6)}`,
@@ -1456,6 +1473,27 @@ export function useLeadsModuleStore() {
     seg.updatedAt = formatNowTimestamp()
     saveLocalState()
     notifyToast(seg.isArchived ? `已归档客群「${seg.name}」（原线索档案不受影响）` : `已恢复客群「${seg.name}」`, 'info')
+  }
+
+  // 分级删除规则（PDF P17）：有历史执行批次的客群禁止物理删除（仅可归档）；无执行批次的纯草稿/空副本允许创建人或主管删除
+  function canDeleteLeadSegment(seg: LeadSegment, user: StaffMember): boolean {
+    if (user.role === 'auditor') return false
+    const hasExecutedBatch = seg.batches.some((b) => b.actionType !== '仅保存')
+    if (hasExecutedBatch) return false
+    if (user.role === 'admin' || user.role === 'manager') return true
+    return seg.ownerName === user.name
+  }
+
+  function deleteLeadSegment(segId: string) {
+    const seg = localState.segments.find((s) => s.id === segId)
+    if (!seg) return
+    if (!canDeleteLeadSegment(seg, crm.currentUser.value)) {
+      notifyToast('保护拦截：该客群已有历史营销/派单批次或无权删除，请使用「归档」保留历史追溯', 'warning')
+      return
+    }
+    localState.segments = localState.segments.filter((s) => s.id !== segId)
+    saveLocalState()
+    notifyToast(`已删除草稿客群「${seg.name}」`, 'info')
   }
 
   function addMemberToStaticSegment(segId: string, leadId: string) {
@@ -1612,6 +1650,163 @@ export function useLeadsModuleStore() {
     return targetCompanyId
   }
 
+  function batchImportLeads(
+    rows: {
+      name: string
+      gender: '男' | '女' | '未知'
+      companyName: string
+      industry: string
+      title: string
+      country: string
+      city: string
+      interestedMaterial: string
+      email: string
+      phone: string
+      whatsapp: string
+      linkedin: string
+      source: '官网' | '展会' | '公开名录' | '历史合规表格' | '社媒'
+      campaignOrSession: string
+      inviterName: string
+      inviterDept: string
+      invitedAt: string
+      newsSubscribed: boolean
+      tags: string[]
+    }[],
+    options: { assignToMe: boolean; fileName: string }
+  ): number {
+    if (crm.currentUser.value.role === 'auditor') {
+      notifyToast('权限拦截：审核岗不可批量导入线索', 'warning')
+      return 0
+    }
+    const nowStr = formatNowTimestamp()
+    const baseTs = Date.now()
+    const ownerName = options.assignToMe ? crm.currentUser.value.name : null
+    let importedCount = 0
+
+    rows.forEach((row, idx) => {
+      if (!row.name.trim() || !row.companyName.trim()) return
+      if (isCompanyBlacklisted(row.companyName)) return
+
+      const id = `lead-imp-${baseTs}-${idx}`
+      const leadCode = `LD-2026-${Math.floor(500 + ((baseTs + idx * 17) % 450))}`
+      const summarySource: SharedLeadSummary['source'] =
+        row.source === '历史合规表格' ? '公开名录' : row.source
+
+      const newLead: SharedLeadSummary = {
+        id,
+        leadCode,
+        name: row.name.trim(),
+        companyName: row.companyName.trim(),
+        title: row.title.trim() || '采购负责人',
+        country: row.country.trim() || '美国',
+        interestedMaterial: row.interestedMaterial.trim() || '废铜',
+        registerStatus: '未注册',
+        source: summarySource,
+        ownerName,
+        mailStatus: row.email.trim() ? '可发送' : '退信',
+        createdAt: nowStr.slice(0, 10),
+      }
+      crm.state.leads.unshift(newLead)
+
+      const completeness = computeLeadCompleteness({
+        name: newLead.name,
+        companyName: newLead.companyName,
+        title: newLead.title,
+        country: newLead.country,
+        email: row.email,
+        phone: row.phone,
+        whatsapp: row.whatsapp,
+        linkedin: row.linkedin,
+        city: row.city,
+        industry: row.industry,
+        gender: row.gender,
+      })
+
+      localState.profiles[id] = {
+        leadId: id,
+        gender: row.gender || '未知',
+        industry: row.industry.trim() || '再生金属回收',
+        email: row.email.trim(),
+        phone: row.phone.trim(),
+        whatsapp: row.whatsapp.trim() || undefined,
+        linkedin: row.linkedin.trim() || undefined,
+        city: row.city.trim() || '-',
+        profileCompleteness: completeness,
+        tags: row.tags.length ? row.tags : [row.source, 'Excel导入'],
+        newsSubscribed: Boolean(row.newsSubscribed),
+        lastContactAt: null,
+        lastEffectiveCommAt: null,
+        attribution: {
+          firstSource: row.source,
+          campaignOrSession: row.campaignOrSession.trim() || `Excel 批量导入 (${options.fileName})`,
+          inviterName: row.inviterName.trim() || crm.currentUser.value.name,
+          inviterDept: row.inviterDept.trim() || crm.currentUser.value.department,
+          invitedAt: row.invitedAt.trim() || nowStr,
+        },
+        platform: {
+          syncStatus: 'normal',
+          profileCompleteness: completeness,
+          leadsPosts: [],
+          priceViews: [],
+          newsSubscriptions: row.newsSubscribed ? ['每日废料行情与政策新闻'] : [],
+          recentNewsReads: [],
+        },
+        timelines: [
+          {
+            id: `lt-imp-${baseTs}-${idx}`,
+            leadId: id,
+            occurredAt: nowStr,
+            category: 'system',
+            direction: 'system',
+            actor: crm.currentUser.value.name,
+            title: `Excel 批量导入建档（${row.source}）`,
+            summary: `来源文件：${options.fileName} · 场次/渠道：${row.campaignOrSession || row.source}。`,
+          },
+        ],
+        auditLogs: [
+          {
+            id: `la-imp-${baseTs}-${idx}`,
+            occurredAt: nowStr,
+            actor: crm.currentUser.value.name,
+            action: 'Excel 批量导入',
+            detail: `编号 ${leadCode}，文件 ${options.fileName}，${ownerName ? `归属 ${ownerName}` : '进入线索公海'}`,
+          },
+        ],
+      }
+
+      if (ownerName) {
+        crm.upsertSharedTask({
+          targetType: 'lead',
+          targetId: id,
+          targetName: `${newLead.name} (${newLead.companyName})`,
+          contactName: newLead.name,
+          taskCategory: '线索首联',
+          title: `导入线索首联：联系 ${newLead.name}（${newLead.interestedMaterial}）`,
+          dueDate: getDynamicDateOffset(1),
+          dueTime: '10:30',
+          ownerName,
+          note: `来自 Excel 批量导入 (${options.fileName})`,
+        })
+      }
+
+      importedCount += 1
+    })
+
+    if (importedCount > 0) {
+      saveLocalState()
+      pushBusEvent(
+        '05 线索库',
+        ownerName ? '01 My工作台 / 04 客户查重' : '04 客户查重',
+        crm.currentUser.value.name,
+        `通过 Excel (${options.fileName}) 批量导入 ${importedCount} 条线索${ownerName ? '至我的线索' : '至线索公海'}`
+      )
+      notifyToast(
+        `批量导入成功：已入库 ${importedCount} 条线索${ownerName ? '（归入【我的线索】并生成首联待办）' : '（放入【线索公海】）'}！`
+      )
+    }
+    return importedCount
+  }
+
   return {
     localState,
     getLeadProfile,
@@ -1624,6 +1819,7 @@ export function useLeadsModuleStore() {
     assignOrTransferLead,
     autoAssignLeadByRule,
     createNewLead,
+    batchImportLeads,
     updateLeadProfile,
     sendQuickEmailToLead,
     recordLeadFollowUp,
@@ -1634,6 +1830,8 @@ export function useLeadsModuleStore() {
     renameLeadSegment,
     duplicateLeadSegment,
     toggleArchiveLeadSegment,
+    canDeleteLeadSegment,
+    deleteLeadSegment,
     addMemberToStaticSegment,
     removeMemberFromStaticSegment,
     convertLeadToCompany,

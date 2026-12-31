@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
+  AlertTriangle,
   ArrowRightLeft,
   Building2,
   CalendarPlus,
+  FileSpreadsheet,
   Filter,
   FolderPlus,
   Layers,
@@ -17,10 +19,11 @@ import {
 import type { SharedLeadSummary } from '../../shared/types'
 import { maskSensitiveText, notifyToast, useCrmStore } from '../../shared/crmSharedStore'
 import { CrmEmptyState, CrmPageHeader, CrmStatCard } from '../../shared/ui'
-import { useLeadsModuleStore } from './leadLocalStore'
+import { getDynamicDateOffset, useLeadsModuleStore } from './leadLocalStore'
 import LeadDetailDrawer from './components/LeadDetailDrawer.vue'
 import LeadConvertModal from './components/LeadConvertModal.vue'
 import LeadSegmentWorkspace from './components/LeadSegmentWorkspace.vue'
+import LeadExcelImportModal from './components/LeadExcelImportModal.vue'
 
 const crm = useCrmStore()
 const leadsStore = useLeadsModuleStore()
@@ -28,8 +31,9 @@ const leadsStore = useLeadsModuleStore()
 type SubView = 'directory' | 'segment_builder' | 'my_segments'
 const activeSubView = ref<SubView>('directory')
 
-type ScopeTab = 'mine' | 'all' | 'pool'
+type ScopeTab = 'mine' | 'all' | 'pool' | 'converted'
 const scopeTab = ref<ScopeTab>('mine')
+const showImportModal = ref(false)
 
 const filters = reactive({
   keyword: '',
@@ -84,6 +88,8 @@ const filteredLeads = computed(() => {
       if (lead.ownerName !== myName || lead.convertedCompanyId) return false
     } else if (scopeTab.value === 'pool') {
       if (lead.ownerName !== null || lead.convertedCompanyId) return false
+    } else if (scopeTab.value === 'converted') {
+      if (!lead.convertedCompanyId) return false
     }
 
     if (filters.source !== 'all' && profile.attribution.firstSource !== filters.source) return false
@@ -112,8 +118,28 @@ const filteredLeads = computed(() => {
   })
 })
 
-// 多选与另存为固定客群
+// 页头「我的客群」角标：仅统计当前可见且未归档的使用中客群（与「使用中客群」严格对齐）
+const activeVisibleSegmentsCount = computed(() =>
+  leadsStore.localState.segments.filter((s) => {
+    if (s.isArchived) return false
+    return (
+      s.visibility === '授权团队' ||
+      s.ownerName === crm.currentUser.value.name ||
+      crm.currentUser.value.role === 'manager' ||
+      crm.currentUser.value.role === 'admin'
+    )
+  }).length
+)
+
+// 多选与另存为固定客群（切换范围或筛选条件时自动清空选中，防止误操作隐藏行）
 const selectedIds = ref<string[]>([])
+watch(
+  [scopeTab, () => ({ ...filters })],
+  () => {
+    selectedIds.value = []
+  }
+)
+
 const allVisibleSelected = computed(
   () => filteredLeads.value.length > 0 && filteredLeads.value.every((l) => selectedIds.value.includes(l.id))
 )
@@ -141,7 +167,7 @@ const selectedLeads = computed(() =>
 function saveSelectedAsStaticSegment() {
   if (selectedLeads.value.length === 0) return
   leadsStore.saveLeadSegmentAndExecute({
-    name: `手选固定线索客群 (${selectedLeads.value.length}人 · ${new Date().toISOString().slice(5, 10)})`,
+    name: `手选固定线索客群 (${selectedLeads.value.length}人 · ${getDynamicDateOffset(0).slice(5)})`,
     segmentType: 'static',
     matchLogic: 'all',
     conditions: [],
@@ -153,17 +179,43 @@ function saveSelectedAsStaticSegment() {
   activeSubView.value = 'my_segments'
 }
 
-function batchScheduleFirstContact() {
+// 批量安排首联配置弹窗（可自定义日期/时间/标题，公海未分配自动跳过并提示）
+const showBatchFirstContactModal = ref(false)
+const batchFirstContactForm = reactive({
+  dueDate: getDynamicDateOffset(1),
+  dueTime: '14:00',
+  taskTitle: '',
+})
+const batchFirstContactAudit = computed(() => {
+  let assignedValid = 0
+  let poolUnassigned = 0
+  let blacklisted = 0
+  selectedLeads.value.forEach((l) => {
+    if (leadsStore.isCompanyBlacklisted(l.companyName)) blacklisted += 1
+    else if (!l.ownerName) poolUnassigned += 1
+    else assignedValid += 1
+  })
+  return { assignedValid, poolUnassigned, blacklisted }
+})
+
+function confirmBatchScheduleFirstContact() {
   if (selectedLeads.value.length === 0) return
   leadsStore.saveLeadSegmentAndExecute({
-    name: `批量首联任务批次 (${selectedLeads.value.length}人)`,
+    name: `批量首联任务批次 (${selectedLeads.value.length}人 · ${getDynamicDateOffset(0).slice(5)})`,
     segmentType: 'static',
     matchLogic: 'all',
     conditions: [],
     targetLeads: selectedLeads.value,
     visibility: '本人可见',
     executeAction: '批量安排首联',
+    firstContactConfig: {
+      dueDate: batchFirstContactForm.dueDate,
+      dueTime: batchFirstContactForm.dueTime,
+      taskTitle: batchFirstContactForm.taskTitle,
+    },
   })
+  showBatchFirstContactModal.value = false
+  batchFirstContactForm.taskTitle = ''
   selectedIds.value = []
 }
 
@@ -177,19 +229,19 @@ function handleConverted(companyId: string) {
   crm.openCompanyDrawer(companyId)
 }
 
-// 新建个人线索弹窗
+// 新建个人线索弹窗（不预填硬编码国家/品类/展会，避免污染归因）
 const showCreateModal = ref(false)
 const createForm = reactive({
   name: '',
   gender: '未知' as '男' | '女' | '未知',
   companyName: '',
-  industry: '再生金属回收',
-  title: 'Procurement Manager',
-  country: '美国',
+  industry: '',
+  title: '',
+  country: '',
   city: '',
-  interestedMaterial: '废铜',
+  interestedMaterial: '',
   source: '展会' as '官网' | '展会' | '公开名录' | '历史合规表格' | '社媒',
-  campaignOrSession: '2026 ISRI 金属回收展',
+  campaignOrSession: '',
   inviterName: crm.currentUser.value.name,
   inviterDept: crm.currentUser.value.department,
   invitedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
@@ -199,7 +251,7 @@ const createForm = reactive({
   linkedin: '',
   newsSubscribed: false,
   assignToMe: true,
-  tagsText: '废铜, 重点跟进',
+  tagsText: '',
 })
 
 const duplicateEmailHint = computed(() => {
@@ -223,11 +275,11 @@ function submitCreateLead() {
     name: createForm.name,
     gender: createForm.gender,
     companyName: createForm.companyName,
-    industry: createForm.industry,
-    title: createForm.title,
-    country: createForm.country,
+    industry: createForm.industry || '再生金属回收',
+    title: createForm.title || '采购负责人',
+    country: createForm.country || '未填写',
     city: createForm.city,
-    interestedMaterial: createForm.interestedMaterial,
+    interestedMaterial: createForm.interestedMaterial || '待核实',
     source: createForm.source,
     campaignOrSession: createForm.campaignOrSession,
     inviterName: createForm.inviterName,
@@ -245,11 +297,17 @@ function submitCreateLead() {
   createForm.name = ''
   createForm.gender = '未知'
   createForm.companyName = ''
+  createForm.industry = ''
+  createForm.title = ''
+  createForm.country = ''
   createForm.city = ''
+  createForm.interestedMaterial = ''
+  createForm.campaignOrSession = ''
   createForm.email = ''
   createForm.phone = ''
   createForm.whatsapp = ''
   createForm.linkedin = ''
+  createForm.tagsText = ''
   createForm.newsSubscribed = false
   activeLeadForDrawer.value = created
 }
@@ -279,9 +337,17 @@ function submitCreateLead() {
           </button>
           <button :class="{ active: activeSubView === 'my_segments' }" @click="activeSubView = 'my_segments'">
             <Layers :size="14" />
-            我的客群 ({{ leadsStore.localState.segments.length }})
+            我的客群 ({{ activeVisibleSegmentsCount }})
           </button>
         </div>
+        <button
+          v-if="!isAuditor"
+          class="crm-btn crm-btn-outline"
+          @click="showImportModal = true"
+        >
+          <FileSpreadsheet :size="15" />
+          Excel 批量导入
+        </button>
         <button
           v-if="!isAuditor"
           class="crm-btn crm-btn-primary"
@@ -303,7 +369,7 @@ function submitCreateLead() {
 
     <!-- 主台账视图 -->
     <template v-else>
-      <!-- 核心统计卡（双计数原则：按人去重） -->
+      <!-- 核心统计卡（双计数原则：按人去重，同时作为统一范围切换入口） -->
       <section class="lm-stats-grid">
         <CrmStatCard
           label="我的线索（已认领未转化）"
@@ -338,28 +404,17 @@ function submitCreateLead() {
           label="已转为公司客户（溯源）"
           :value="stats.converted"
           unit="人"
-          hint="保留原线索编号与历史传承"
+          hint="点击筛选已转化线索，保留原编号与历史"
           clickable
-          @click="scopeTab = 'all'"
+          :active="scopeTab === 'converted'"
+          @click="scopeTab = 'converted'"
         />
       </section>
 
-      <!-- 范围切换 + 筛选工具条 -->
+      <!-- 批量操作条（勾选后出现）+ 筛选工具条 -->
       <section class="crm-card lm-toolbar-card">
-        <div class="lm-scope-row">
-          <div class="lm-scope-tabs">
-            <button :class="{ active: scopeTab === 'mine' }" @click="scopeTab = 'mine'">
-              我的线索 <span>{{ stats.mine }}</span>
-            </button>
-            <button :class="{ active: scopeTab === 'all' }" @click="scopeTab = 'all'">
-              所有线索 <span>{{ stats.all }}</span>
-            </button>
-            <button :class="{ active: scopeTab === 'pool' }" @click="scopeTab = 'pool'">
-              线索公海（可认领） <span>{{ stats.pool }}</span>
-            </button>
-          </div>
-
-          <div v-if="selectedIds.length > 0" class="lm-batch-bar">
+        <div v-if="selectedIds.length > 0" class="lm-scope-row">
+          <div class="lm-batch-bar">
             <span>已选 <strong>{{ selectedIds.length }}</strong> 人</span>
             <button class="crm-btn crm-btn-soft crm-btn-sm" @click="saveSelectedAsStaticSegment">
               <FolderPlus :size="13" />
@@ -368,7 +423,7 @@ function submitCreateLead() {
             <button
               v-if="!isAuditor"
               class="crm-btn crm-btn-primary crm-btn-sm"
-              @click="batchScheduleFirstContact"
+              @click="showBatchFirstContactModal = true"
             >
               <CalendarPlus :size="13" />
               批量安排首联
@@ -618,11 +673,11 @@ function submitCreateLead() {
             </div>
             <div>
               <label class="lm-label">职位</label>
-              <input v-model="createForm.title" class="crm-input lm-full" />
+              <input v-model="createForm.title" class="crm-input lm-full" placeholder="如：Procurement Manager" />
             </div>
             <div>
               <label class="lm-label">国家 / 地区</label>
-              <input v-model="createForm.country" class="crm-input lm-full" />
+              <input v-model="createForm.country" class="crm-input lm-full" placeholder="如：美国 / 墨西哥 / 德国" />
             </div>
             <div>
               <label class="lm-label">城市</label>
@@ -663,7 +718,7 @@ function submitCreateLead() {
             </div>
             <div>
               <label class="lm-label">具体场次 / 渠道明细</label>
-              <input v-model="createForm.campaignOrSession" class="crm-input lm-full" />
+              <input v-model="createForm.campaignOrSession" class="crm-input lm-full" placeholder="如：2026 ISRI 金属回收展 / 官网自然注册" />
             </div>
             <div>
               <label class="lm-label">邀请人</label>
@@ -679,7 +734,7 @@ function submitCreateLead() {
             </div>
             <div>
               <label class="lm-label">自定义标签（逗号分隔）</label>
-              <input v-model="createForm.tagsText" class="crm-input lm-full" />
+              <input v-model="createForm.tagsText" class="crm-input lm-full" placeholder="如：美国废铜, 重点跟进" />
             </div>
           </div>
           <label class="lm-check">
@@ -713,6 +768,75 @@ function submitCreateLead() {
       @close="activeLeadForConvert = null"
       @converted="handleConverted"
     />
+
+    <!-- Excel 批量导入线索弹窗 -->
+    <LeadExcelImportModal
+      v-if="showImportModal"
+      @close="showImportModal = false"
+      @imported="showImportModal = false"
+    />
+
+    <!-- 列表勾选：批量安排首联配置弹窗（PDF P17） -->
+    <div v-if="showBatchFirstContactModal" class="lm-modal-backdrop" @click.self="showBatchFirstContactModal = false">
+      <div class="lm-modal crm-card" style="max-width: 540px;">
+        <header class="lm-modal-head">
+          <div>
+            <h3>配置批量首联日程（已选 {{ selectedLeads.length }} 人）</h3>
+            <p>按原负责人派发至「01 My工作台 → 我的日程」，同一对象同一事项自动沿用防重</p>
+          </div>
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="showBatchFirstContactModal = false">关闭</button>
+        </header>
+        <div class="lm-modal-body">
+          <div class="lm-form-grid">
+            <div>
+              <label class="lm-label">计划首联日期 *</label>
+              <input v-model="batchFirstContactForm.dueDate" type="date" class="crm-input lm-full" />
+            </div>
+            <div>
+              <label class="lm-label">计划时间 *</label>
+              <input v-model="batchFirstContactForm.dueTime" type="time" class="crm-input lm-full" />
+            </div>
+            <div class="lm-col-2">
+              <label class="lm-label">任务标题前缀（可选）</label>
+              <input
+                v-model="batchFirstContactForm.taskTitle"
+                class="crm-input lm-full"
+                placeholder="如：核实月度采购需求与报价"
+              />
+            </div>
+          </div>
+          <div style="padding: 10px 12px; background: var(--crm-bg-subtle); border: 1px solid var(--crm-border); border-radius: 8px; font-size: 12.5px;">
+            <div>
+              可派发给原负责人：<strong>{{ batchFirstContactAudit.assignedValid }} 人</strong>
+              <template v-if="batchFirstContactAudit.poolUnassigned > 0">
+                · 公海未分配跳过：<strong>{{ batchFirstContactAudit.poolUnassigned }} 人</strong>
+              </template>
+              <template v-if="batchFirstContactAudit.blacklisted > 0">
+                · 黑名单拦截：<strong>{{ batchFirstContactAudit.blacklisted }} 人</strong>
+              </template>
+            </div>
+            <div
+              v-if="batchFirstContactAudit.poolUnassigned > 0"
+              style="margin-top: 6px; display: flex; align-items: center; gap: 6px; color: var(--crm-warning);"
+            >
+              <AlertTriangle :size="13" />
+              <span>公海未分配线索不可直接派发首联任务（请先认领或交主管指派）。</span>
+            </div>
+          </div>
+        </div>
+        <footer class="lm-modal-foot">
+          <button class="crm-btn crm-btn-outline" @click="showBatchFirstContactModal = false">取消</button>
+          <button
+            class="crm-btn crm-btn-primary"
+            :disabled="batchFirstContactAudit.assignedValid === 0"
+            @click="confirmBatchScheduleFirstContact"
+          >
+            <CalendarPlus :size="14" />
+            确认派发 {{ batchFirstContactAudit.assignedValid }} 项首联任务
+          </button>
+        </footer>
+      </div>
+    </div>
   </div>
 </template>
 
