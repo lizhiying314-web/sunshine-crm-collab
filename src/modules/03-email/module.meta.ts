@@ -8,7 +8,7 @@ export const moduleMeta: ModuleMeta = {
   ownerRole: '多邮箱收发与分群营销模块',
   status: 'completed',
   progressPercent: 100,
-  lastUpdated: '2026-12-25',
+  lastUpdated: '2026-12-31',
   summary: '多个工作邮箱 IMAP/SMTP 统一收发，邮件与 WhatsApp/微信即时会话自动归档至公司和联系人，并调用两类客群执行合规分群营销。',
   handwrittenNotes: [
     '遇到公用邮箱（info@/sales@）或同一人代表多家公司时，须先由人工确认本次沟通归属公司，再向获授权团队成员展示',
