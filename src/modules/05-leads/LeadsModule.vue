@@ -35,16 +35,20 @@ const filters = reactive({
   keyword: '',
   source: 'all',
   country: 'all',
+  industry: 'all',
   registerStatus: 'all',
   mailStatus: 'all',
+  newsSubscribed: 'all',
 })
 
 function resetFilters() {
   filters.keyword = ''
   filters.source = 'all'
   filters.country = 'all'
+  filters.industry = 'all'
   filters.registerStatus = 'all'
   filters.mailStatus = 'all'
+  filters.newsSubscribed = 'all'
 }
 
 const isAuditor = computed(() => crm.currentUser.value.role === 'auditor')
@@ -66,28 +70,41 @@ const countryOptions = computed(() => {
   return Array.from(set)
 })
 
+const industryOptions = computed(() => {
+  const set = new Set(crm.state.leads.map((l) => leadsStore.getLeadProfile(l).industry).filter(Boolean))
+  return Array.from(set)
+})
+
 const filteredLeads = computed(() => {
   const myName = crm.currentUser.value.name
   const q = filters.keyword.trim().toLowerCase()
   return crm.state.leads.filter((lead) => {
+    const profile = leadsStore.getLeadProfile(lead)
     if (scopeTab.value === 'mine') {
       if (lead.ownerName !== myName || lead.convertedCompanyId) return false
     } else if (scopeTab.value === 'pool') {
       if (lead.ownerName !== null || lead.convertedCompanyId) return false
     }
 
-    if (filters.source !== 'all' && lead.source !== filters.source) return false
+    if (filters.source !== 'all' && profile.attribution.firstSource !== filters.source) return false
     if (filters.country !== 'all' && lead.country !== filters.country) return false
+    if (filters.industry !== 'all' && profile.industry !== filters.industry) return false
     if (filters.registerStatus !== 'all' && lead.registerStatus !== filters.registerStatus) return false
     if (filters.mailStatus !== 'all' && lead.mailStatus !== filters.mailStatus) return false
+    if (filters.newsSubscribed !== 'all') {
+      const want = filters.newsSubscribed === 'yes'
+      if (profile.newsSubscribed !== want) return false
+    }
 
     if (q) {
-      const profile = leadsStore.getLeadProfile(lead)
       const hit =
         lead.name.toLowerCase().includes(q) ||
         lead.leadCode.toLowerCase().includes(q) ||
         lead.companyName.toLowerCase().includes(q) ||
+        lead.title.toLowerCase().includes(q) ||
         lead.interestedMaterial.toLowerCase().includes(q) ||
+        profile.industry.toLowerCase().includes(q) ||
+        profile.attribution.campaignOrSession.toLowerCase().includes(q) ||
         profile.tags.some((t) => t.toLowerCase().includes(q))
       if (!hit) return false
     }
@@ -164,18 +181,23 @@ function handleConverted(companyId: string) {
 const showCreateModal = ref(false)
 const createForm = reactive({
   name: '',
+  gender: '未知' as '男' | '女' | '未知',
   companyName: '',
+  industry: '再生金属回收',
   title: 'Procurement Manager',
   country: '美国',
   city: '',
   interestedMaterial: '废铜',
-  source: '展会' as SharedLeadSummary['source'],
+  source: '展会' as '官网' | '展会' | '公开名录' | '历史合规表格' | '社媒',
   campaignOrSession: '2026 ISRI 金属回收展',
   inviterName: crm.currentUser.value.name,
   inviterDept: crm.currentUser.value.department,
+  invitedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
   email: '',
   phone: '',
   whatsapp: '',
+  linkedin: '',
+  newsSubscribed: false,
   assignToMe: true,
   tagsText: '废铜, 重点跟进',
 })
@@ -199,7 +221,9 @@ function submitCreateLead() {
     .filter(Boolean)
   const created = leadsStore.createNewLead({
     name: createForm.name,
+    gender: createForm.gender,
     companyName: createForm.companyName,
+    industry: createForm.industry,
     title: createForm.title,
     country: createForm.country,
     city: createForm.city,
@@ -208,18 +232,25 @@ function submitCreateLead() {
     campaignOrSession: createForm.campaignOrSession,
     inviterName: createForm.inviterName,
     inviterDept: createForm.inviterDept,
+    invitedAt: createForm.invitedAt,
     email: createForm.email,
     phone: createForm.phone,
     whatsapp: createForm.whatsapp,
+    linkedin: createForm.linkedin,
+    newsSubscribed: createForm.newsSubscribed,
     assignToMe: createForm.assignToMe,
     tags,
   })
   showCreateModal.value = false
   createForm.name = ''
+  createForm.gender = '未知'
   createForm.companyName = ''
+  createForm.city = ''
   createForm.email = ''
   createForm.phone = ''
   createForm.whatsapp = ''
+  createForm.linkedin = ''
+  createForm.newsSubscribed = false
   activeLeadForDrawer.value = created
 }
 </script>
@@ -351,7 +382,7 @@ function submitCreateLead() {
             <input
               v-model="filters.keyword"
               class="crm-input lm-search-input"
-              placeholder="搜索姓名、线索编号、公司名、关注废料或标签..."
+              placeholder="搜索姓名、编号、职位、公司、行业、展会场次或标签..."
             />
           </div>
           <select v-model="filters.source" class="crm-select">
@@ -359,16 +390,26 @@ function submitCreateLead() {
             <option value="展会">展会</option>
             <option value="官网">官网</option>
             <option value="公开名录">公开名录</option>
+            <option value="历史合规表格">历史合规表格</option>
             <option value="社媒">社媒</option>
           </select>
           <select v-model="filters.country" class="crm-select">
             <option value="all">全部国家/地区</option>
             <option v-for="c in countryOptions" :key="c" :value="c">{{ c }}</option>
           </select>
+          <select v-model="filters.industry" class="crm-select">
+            <option value="all">全部行业</option>
+            <option v-for="ind in industryOptions" :key="ind" :value="ind">{{ ind }}</option>
+          </select>
           <select v-model="filters.registerStatus" class="crm-select">
             <option value="all">全部注册状态</option>
             <option value="未注册">未注册</option>
             <option value="已注册">已注册</option>
+          </select>
+          <select v-model="filters.newsSubscribed" class="crm-select">
+            <option value="all">全部新闻订阅</option>
+            <option value="yes">已订阅新闻</option>
+            <option value="no">未订阅新闻</option>
           </select>
           <select v-model="filters.mailStatus" class="crm-select">
             <option value="all">全部邮箱状态</option>
@@ -403,8 +444,8 @@ function submitCreateLead() {
                 <th style="width: 36px;">
                   <input type="checkbox" :checked="allVisibleSelected" @change="toggleSelectAll" />
                 </th>
-                <th>个人档案（姓名 / 编号 / 完整度）</th>
-                <th>所属公司 & 国家</th>
+                <th>个人档案（姓名 / 性别 / 编号 / 完整度）</th>
+                <th>所属公司 / 行业 & 国家</th>
                 <th>多渠道采集归因</th>
                 <th>关注品类 & 注册状态</th>
                 <th>联系方式（脱敏校验）</th>
@@ -425,6 +466,9 @@ function submitCreateLead() {
                   <div class="lm-person-cell" @click="activeLeadForDrawer = lead">
                     <div class="lm-person-title">
                       <strong>{{ lead.name }}</strong>
+                      <span v-if="leadsStore.getLeadProfile(lead).gender !== '未知'" class="lm-code">
+                        {{ leadsStore.getLeadProfile(lead).gender }}
+                      </span>
                       <span class="lm-code">{{ lead.leadCode }}</span>
                     </div>
                     <div class="lm-person-sub">{{ lead.title }} · 资料完整度 {{ leadsStore.getLeadProfile(lead).profileCompleteness }}%</div>
@@ -442,7 +486,7 @@ function submitCreateLead() {
                 <td>
                   <div class="lm-comp-cell">
                     <strong>{{ lead.companyName }}</strong>
-                    <span class="lm-sub-txt">{{ lead.country }} · {{ leadsStore.getLeadProfile(lead).city }}</span>
+                    <span class="lm-sub-txt">{{ leadsStore.getLeadProfile(lead).industry }} · {{ lead.country }}（{{ leadsStore.getLeadProfile(lead).city }}）</span>
                     <button
                       v-if="lead.convertedCompanyId"
                       class="lm-link-btn"
@@ -457,7 +501,7 @@ function submitCreateLead() {
                   <div class="lm-attr-cell">
                     <span class="crm-badge crm-badge-neutral">{{ leadsStore.getLeadProfile(lead).attribution.firstSource }}</span>
                     <span class="lm-sub-txt">{{ leadsStore.getLeadProfile(lead).attribution.campaignOrSession }}</span>
-                    <span class="lm-sub-txt">邀请人：{{ leadsStore.getLeadProfile(lead).attribution.inviterName }}</span>
+                    <span class="lm-sub-txt">邀请人：{{ leadsStore.getLeadProfile(lead).attribution.inviterName }}（{{ leadsStore.getLeadProfile(lead).attribution.inviterDept }}）</span>
                   </div>
                 </td>
                 <td>
@@ -469,6 +513,12 @@ function submitCreateLead() {
                         :class="lead.registerStatus === '已注册' ? 'crm-badge-teal' : 'crm-badge-warning'"
                       >
                         {{ lead.registerStatus }}
+                      </span>
+                      <span
+                        v-if="leadsStore.getLeadProfile(lead).newsSubscribed"
+                        class="crm-badge crm-badge-neutral"
+                      >
+                        已订阅新闻
                       </span>
                       <span
                         v-if="leadsStore.getLeadProfile(lead).platform.syncStatus === 'anomaly'"
@@ -518,7 +568,7 @@ function submitCreateLead() {
                       认领
                     </button>
                     <button
-                      v-else-if="!lead.convertedCompanyId && !isAuditor"
+                      v-else-if="!lead.convertedCompanyId && leadsStore.canAssignOrConvertLeadForUser(lead, crm.currentUser.value)"
                       class="crm-btn crm-btn-teal crm-btn-sm"
                       @click="activeLeadForConvert = lead"
                     >
@@ -540,7 +590,7 @@ function submitCreateLead() {
         <header class="lm-modal-head">
           <div>
             <h3>新建个人线索（多渠道采集与归因）</h3>
-            <p>按自然人独立建档，自动记录首次来源、展会场次与邀请人</p>
+            <p>按自然人独立建档，完整记录个人信息、行业、首次来源、展会场次与邀请归因</p>
           </div>
           <button class="crm-btn crm-btn-outline crm-btn-sm" @click="showCreateModal = false">关闭</button>
         </header>
@@ -551,8 +601,20 @@ function submitCreateLead() {
               <input v-model="createForm.name" class="crm-input lm-full" placeholder="如：David Wilson" />
             </div>
             <div>
+              <label class="lm-label">性别</label>
+              <select v-model="createForm.gender" class="crm-select lm-full">
+                <option value="未知">未知</option>
+                <option value="男">男</option>
+                <option value="女">女</option>
+              </select>
+            </div>
+            <div>
               <label class="lm-label">所属公司名称 *</label>
               <input v-model="createForm.companyName" class="crm-input lm-full" placeholder="如：Apex Scrap Metals" />
+            </div>
+            <div>
+              <label class="lm-label">所属行业</label>
+              <input v-model="createForm.industry" class="crm-input lm-full" placeholder="如：再生金属回收 / 废金属贸易" />
             </div>
             <div>
               <label class="lm-label">职位</label>
@@ -563,6 +625,14 @@ function submitCreateLead() {
               <input v-model="createForm.country" class="crm-input lm-full" />
             </div>
             <div>
+              <label class="lm-label">城市</label>
+              <input v-model="createForm.city" class="crm-input lm-full" placeholder="如：Houston, TX" />
+            </div>
+            <div>
+              <label class="lm-label">关注品类</label>
+              <input v-model="createForm.interestedMaterial" class="crm-input lm-full" placeholder="如：废铜 / HDPE" />
+            </div>
+            <div>
               <label class="lm-label">工作邮箱</label>
               <input v-model="createForm.email" class="crm-input lm-full" placeholder="name@company.com" />
               <span v-if="duplicateEmailHint" class="lm-dup-warn">
@@ -570,12 +640,16 @@ function submitCreateLead() {
               </span>
             </div>
             <div>
-              <label class="lm-label">联系电话 / WhatsApp</label>
+              <label class="lm-label">联系电话</label>
               <input v-model="createForm.phone" class="crm-input lm-full" placeholder="+1-..." />
             </div>
             <div>
-              <label class="lm-label">关注品类</label>
-              <input v-model="createForm.interestedMaterial" class="crm-input lm-full" placeholder="如：废铜 / HDPE" />
+              <label class="lm-label">WhatsApp</label>
+              <input v-model="createForm.whatsapp" class="crm-input lm-full" placeholder="+1-..." />
+            </div>
+            <div>
+              <label class="lm-label">LinkedIn / 社媒账号</label>
+              <input v-model="createForm.linkedin" class="crm-input lm-full" placeholder="linkedin.com/in/..." />
             </div>
             <div>
               <label class="lm-label">首次来源</label>
@@ -583,10 +657,11 @@ function submitCreateLead() {
                 <option value="展会">展会</option>
                 <option value="官网">官网</option>
                 <option value="公开名录">公开名录</option>
+                <option value="历史合规表格">历史合规表格</option>
                 <option value="社媒">社媒</option>
               </select>
             </div>
-            <div class="lm-col-2">
+            <div>
               <label class="lm-label">具体场次 / 渠道明细</label>
               <input v-model="createForm.campaignOrSession" class="crm-input lm-full" />
             </div>
@@ -595,10 +670,22 @@ function submitCreateLead() {
               <input v-model="createForm.inviterName" class="crm-input lm-full" />
             </div>
             <div>
+              <label class="lm-label">邀请人部门</label>
+              <input v-model="createForm.inviterDept" class="crm-input lm-full" placeholder="如：国际业务一部" />
+            </div>
+            <div>
+              <label class="lm-label">邀请 / 采集时间</label>
+              <input v-model="createForm.invitedAt" class="crm-input lm-full" placeholder="YYYY-MM-DD HH:mm" />
+            </div>
+            <div>
               <label class="lm-label">自定义标签（逗号分隔）</label>
               <input v-model="createForm.tagsText" class="crm-input lm-full" />
             </div>
           </div>
+          <label class="lm-check">
+            <input v-model="createForm.newsSubscribed" type="checkbox" />
+            <span>已订阅 SUNSHINE 每日废料价格与政策新闻</span>
+          </label>
           <label class="lm-check">
             <input v-model="createForm.assignToMe" type="checkbox" />
             <span>直接归入「我的线索」并自动生成首联日程（取消勾选则放入「线索公海」）</span>

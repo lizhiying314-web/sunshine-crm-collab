@@ -15,6 +15,8 @@ export interface LeadTimelineItem {
   actor: string
   title: string
   summary: string
+  demand?: string
+  obstacle?: string
   nextPlan?: string
 }
 
@@ -54,6 +56,8 @@ export interface LeadAuditItem {
 
 export interface LeadEnrichedProfile {
   leadId: string
+  gender: '男' | '女' | '未知'
+  industry: string
   email: string
   phone: string
   whatsapp?: string
@@ -78,11 +82,16 @@ export type LeadFilterField =
   | 'source'
   | 'ownerScope'
   | 'mailStatus'
+  | 'title'
+  | 'campaignOrSession'
+  | 'industry'
+  | 'newsSubscribed'
+  | 'tag'
 
 export interface LeadSegmentCondition {
   id: string
   field: LeadFilterField
-  operator: 'equals' | 'contains'
+  operator: 'equals' | 'contains' | 'not_equals' | 'is_empty'
   value: string
 }
 
@@ -90,6 +99,7 @@ export interface LeadSegmentBatch {
   batchId: string
   executedAt: string
   actionType: '仅保存' | '注册邀约邮件' | '批量安排首联'
+  templateName?: string
   matchedCount: number
   dedupedDeliverableCount: number
   sentCount: number
@@ -114,5 +124,12 @@ export interface LeadSegment {
   ownerName: string
   createdAt: string
   updatedAt: string
+  isArchived?: boolean
+  lastMatchedIds?: string[]
+  lastRefreshDiff?: {
+    added: number
+    removed: number
+    refreshedAt: string
+  }
   batches: LeadSegmentBatch[]
 }

@@ -1,15 +1,21 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import {
+  Archive,
   CalendarPlus,
   CheckCircle2,
+  Copy,
+  Eye,
   Filter,
   Mail,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
   Sparkles,
   Trash2,
+  UserMinus,
+  UserPlus,
   Users,
 } from 'lucide-vue-next'
 import type { SharedLeadSummary } from '../../../shared/types'
@@ -45,19 +51,32 @@ const conditions = ref<LeadSegmentCondition[]>([
 
 const fieldOptions: { value: LeadFilterField; label: string }[] = [
   { value: 'country', label: '国家 / 地区' },
+  { value: 'title', label: '职位' },
+  { value: 'industry', label: '所属行业' },
   { value: 'interestedMaterial', label: '关注品类' },
   { value: 'registerStatus', label: '注册状态' },
   { value: 'source', label: '首次来源' },
+  { value: 'campaignOrSession', label: '展会 / 渠道场次' },
+  { value: 'newsSubscribed', label: '新闻订阅' },
+  { value: 'tag', label: '自定义标签' },
   { value: 'mailStatus', label: '邮箱状态' },
   { value: 'ownerScope', label: '归属范围' },
 ]
 
+const fieldLabelMap = Object.fromEntries(fieldOptions.map((o) => [o.value, o.label])) as Record<LeadFilterField, string>
+const opLabelMap: Record<LeadSegmentCondition['operator'], string> = {
+  equals: '等于',
+  contains: '包含',
+  not_equals: '不等于(排除)',
+  is_empty: '为空/未知',
+}
+
 function addCondition() {
   conditions.value.push({
     id: `c-${Date.now()}`,
-    field: 'country',
-    operator: 'equals',
-    value: '美国',
+    field: 'title',
+    operator: 'contains',
+    value: '',
   })
 }
 
@@ -96,44 +115,70 @@ const matchedLeads = computed(() =>
   leadsStore.evaluateLeadSegment(conditions.value, segForm.matchLogic)
 )
 
-const dedupPreview = computed(() => {
+interface RecipientAuditRow {
+  lead: SharedLeadSummary
+  email: string
+  status: 'deliverable' | 'blacklisted' | 'unsubscribed_or_bounced' | 'duplicate' | 'missing'
+  reason: string
+}
+
+const recipientAudit = computed(() => {
   const seenEmails = new Set<string>()
+  const rows: RecipientAuditRow[] = []
   let deliverable = 0
   let unsubscribedOrBounced = 0
   let blacklisted = 0
   let duplicateEmails = 0
+  let missingEmail = 0
 
   matchedLeads.value.forEach((lead) => {
+    const email = leadsStore.getLeadProfile(lead).email.trim()
+    const lower = email.toLowerCase()
     if (leadsStore.isCompanyBlacklisted(lead.companyName)) {
       blacklisted += 1
+      rows.push({ lead, email, status: 'blacklisted', reason: '所属企业整企禁联' })
+      return
+    }
+    if (!email) {
+      missingEmail += 1
+      rows.push({ lead, email: '-', status: 'missing', reason: '缺失邮箱地址' })
       return
     }
     if (lead.mailStatus !== '可发送') {
       unsubscribedOrBounced += 1
+      rows.push({ lead, email, status: 'unsubscribed_or_bounced', reason: `邮箱状态：${lead.mailStatus}` })
       return
     }
-    const email = leadsStore.getLeadProfile(lead).email.trim().toLowerCase()
-    if (!email) {
-      unsubscribedOrBounced += 1
-      return
-    }
-    if (seenEmails.has(email)) {
+    if (seenEmails.has(lower)) {
       duplicateEmails += 1
+      rows.push({ lead, email, status: 'duplicate', reason: '批次内重复邮箱（已自动去重）' })
       return
     }
-    seenEmails.add(email)
+    seenEmails.add(lower)
     deliverable += 1
+    rows.push({ lead, email, status: 'deliverable', reason: '可发送' })
   })
 
   return {
+    rows,
     matchedPersons: matchedLeads.value.length,
     deliverable,
-    excludedTotal: unsubscribedOrBounced + blacklisted + duplicateEmails,
+    excludedTotal: unsubscribedOrBounced + blacklisted + duplicateEmails + missingEmail,
     unsubscribedOrBounced,
     blacklisted,
     duplicateEmails,
+    missingEmail,
   }
 })
+
+// 预览收件人与发信确认弹窗（PDF P4 / P17）
+const showRecipientPreview = ref(false)
+const inviteTemplate = ref('SUNSHINE 双语注册邀约函（标准版）')
+const inviteTemplates = [
+  'SUNSHINE 双语注册邀约函（标准版）',
+  '北美废铜买家专属注册邀请 + 每日报价订阅',
+  '展会后复联 & 免费发布 SUNSHINE Leads 指南',
+]
 
 function handleExecute(action: '仅保存' | '注册邀约邮件' | '批量安排首联') {
   if (!segForm.name.trim()) return
@@ -145,22 +190,70 @@ function handleExecute(action: '仅保存' | '注册邀约邮件' | '批量安�
     targetLeads: matchedLeads.value,
     visibility: segForm.visibility,
     executeAction: action,
+    templateName: action === '注册邀约邮件' ? inviteTemplate.value : undefined,
   })
+  showRecipientPreview.value = false
   if (saved) {
     emit('switchMode', 'my_segments')
   }
 }
 
-// 我的客群视图
+// 我的客群视图（含归档过滤、改名、查看建群条件、固定客群增减成员）
+const showArchived = ref(false)
 const visibleSegments = computed(() =>
-  leadsStore.localState.segments.filter(
-    (s) =>
+  leadsStore.localState.segments.filter((s) => {
+    const canSee =
       s.visibility === '授权团队' ||
       s.ownerName === crm.currentUser.value.name ||
       crm.currentUser.value.role === 'manager' ||
       crm.currentUser.value.role === 'admin'
-  )
+    if (!canSee) return false
+    return showArchived.value ? Boolean(s.isArchived) : !s.isArchived
+  })
 )
+
+const expandedCondSegIds = ref<string[]>([])
+function toggleShowConditions(segId: string) {
+  if (expandedCondSegIds.value.includes(segId)) {
+    expandedCondSegIds.value = expandedCondSegIds.value.filter((x) => x !== segId)
+  } else {
+    expandedCondSegIds.value.push(segId)
+  }
+}
+
+const renamingSegId = ref<string | null>(null)
+const renameDraft = ref('')
+function startRename(seg: LeadSegment) {
+  renamingSegId.value = seg.id
+  renameDraft.value = seg.name
+}
+function confirmRename(segId: string) {
+  if (renameDraft.value.trim()) {
+    leadsStore.renameLeadSegment(segId, renameDraft.value)
+  }
+  renamingSegId.value = null
+}
+
+// 固定客群成员管理弹窗
+const managingStaticSeg = ref<LeadSegment | null>(null)
+const addMemberLeadId = ref('')
+const staticSegMembers = computed(() => {
+  if (!managingStaticSeg.value) return []
+  return managingStaticSeg.value.staticLeadIds
+    .map((id) => crm.state.leads.find((l) => l.id === id))
+    .filter((l): l is SharedLeadSummary => Boolean(l))
+})
+const availableLeadsToAdd = computed(() => {
+  if (!managingStaticSeg.value) return []
+  const existing = new Set(managingStaticSeg.value.staticLeadIds)
+  return crm.state.leads.filter((l) => !existing.has(l.id))
+})
+
+function handleAddStaticMember() {
+  if (!managingStaticSeg.value || !addMemberLeadId.value) return
+  leadsStore.addMemberToStaticSegment(managingStaticSeg.value.id, addMemberLeadId.value)
+  addMemberLeadId.value = ''
+}
 
 const activeBatchSnapshot = ref<{ segName: string; batchId: string; leads: SharedLeadSummary[] } | null>(null)
 
@@ -242,8 +335,11 @@ function liveMatchedCount(seg: LeadSegment): number {
           <select v-model="cond.operator" class="crm-select">
             <option value="equals">等于</option>
             <option value="contains">包含</option>
+            <option value="not_equals">不等于(排除)</option>
+            <option value="is_empty">为空 / 未知</option>
           </select>
-          <select v-if="cond.field === 'registerStatus'" v-model="cond.value" class="crm-select">
+          <span v-if="cond.operator === 'is_empty'" class="lsw-empty-op-tip">无需填值（匹配空值或未知）</span>
+          <select v-else-if="cond.field === 'registerStatus'" v-model="cond.value" class="crm-select">
             <option value="未注册">未注册</option>
             <option value="已注册">已注册</option>
           </select>
@@ -252,6 +348,11 @@ function liveMatchedCount(seg: LeadSegment): number {
             <option value="官网">官网</option>
             <option value="社媒">社媒</option>
             <option value="公开名录">公开名录</option>
+            <option value="历史合规表格">历史合规表格</option>
+          </select>
+          <select v-else-if="cond.field === 'newsSubscribed'" v-model="cond.value" class="crm-select">
+            <option value="已订阅">已订阅</option>
+            <option value="未订阅">未订阅</option>
           </select>
           <select v-else-if="cond.field === 'mailStatus'" v-model="cond.value" class="crm-select">
             <option value="可发送">可发送</option>
@@ -263,7 +364,7 @@ function liveMatchedCount(seg: LeadSegment): number {
             <option value="mine">仅我的线索</option>
             <option value="pool">仅线索公海</option>
           </select>
-          <input v-else v-model="cond.value" class="crm-input" placeholder="输入筛选值..." />
+          <input v-else v-model="cond.value" class="crm-input" placeholder="输入筛选值（如：美国 / Buyer / ISRI / 废铜）..." />
           <button class="crm-btn crm-btn-outline crm-btn-sm" @click="removeCondition(cond.id)">
             <Trash2 :size="13" />
           </button>
@@ -274,15 +375,15 @@ function liveMatchedCount(seg: LeadSegment): number {
       <div class="lsw-summary-bar">
         <div class="lsw-metric">
           <span>按人命中</span>
-          <strong class="tabular-nums">{{ dedupPreview.matchedPersons }} 人</strong>
+          <strong class="tabular-nums">{{ recipientAudit.matchedPersons }} 人</strong>
         </div>
         <div class="lsw-metric teal">
           <span>去重可发邮箱</span>
-          <strong class="tabular-nums">{{ dedupPreview.deliverable }} 封</strong>
+          <strong class="tabular-nums">{{ recipientAudit.deliverable }} 封</strong>
         </div>
         <div class="lsw-metric warn">
-          <span>自动剔除（退订/黑名单/重邮）</span>
-          <strong class="tabular-nums">{{ dedupPreview.excludedTotal }} 人</strong>
+          <span>自动剔除（退订/黑名单/重邮/缺邮）</span>
+          <strong class="tabular-nums">{{ recipientAudit.excludedTotal }} 人</strong>
         </div>
       </div>
 
@@ -301,11 +402,11 @@ function liveMatchedCount(seg: LeadSegment): number {
         </button>
         <button
           class="crm-btn crm-btn-primary"
-          :disabled="crm.currentUser.value.role === 'auditor' || dedupPreview.deliverable === 0"
-          @click="handleExecute('注册邀约邮件')"
+          :disabled="crm.currentUser.value.role === 'auditor' || recipientAudit.deliverable === 0"
+          @click="showRecipientPreview = true"
         >
           <Mail :size="14" />
-          保存并发起注册邀约 ({{ dedupPreview.deliverable }})
+          预览收件人并发起注册邀约 ({{ recipientAudit.deliverable }})
         </button>
       </div>
     </section>
@@ -317,6 +418,14 @@ function liveMatchedCount(seg: LeadSegment): number {
           <h3>命中线索实时预览（{{ matchedLeads.length }} 人）</h3>
           <p>同一家公司可保留多位不同联系人；已退订或所属公司禁联将在发信时自动剔除</p>
         </div>
+        <button
+          v-if="matchedLeads.length > 0"
+          class="crm-btn crm-btn-outline crm-btn-sm"
+          @click="showRecipientPreview = true"
+        >
+          <Eye :size="13" />
+          预览收件人明细
+        </button>
       </div>
 
       <CrmEmptyState
@@ -349,22 +458,88 @@ function liveMatchedCount(seg: LeadSegment): number {
             </span>
           </div>
           <p class="lsw-pr-sub">
-            {{ lead.title }} · {{ lead.companyName }} ({{ lead.country }}) · {{ lead.interestedMaterial }} ·
+            {{ lead.title }} · {{ lead.companyName }} ({{ lead.country }}) · {{ leadsStore.getLeadProfile(lead).industry }} · {{ lead.interestedMaterial }} ·
             {{ maskSensitiveText(leadsStore.getLeadProfile(lead).email, leadsStore.shouldMaskLeadForUser(lead, crm.currentUser.value)) }}
           </p>
         </div>
       </div>
     </section>
+
+    <!-- 预览收件人 & 邮件模板确认弹窗（PDF P4 / P17） -->
+    <div v-if="showRecipientPreview" class="lsw-modal-backdrop" @click.self="showRecipientPreview = false">
+      <div class="lsw-modal crm-card">
+        <header class="lsw-modal-head">
+          <div>
+            <h3>预览收件人明细 & 选择注册邀约模板</h3>
+            <p>
+              命中 {{ recipientAudit.matchedPersons }} 人 · 拟发送 <strong>{{ recipientAudit.deliverable }}</strong> 封 ·
+              剔除 {{ recipientAudit.excludedTotal }} 人（退订/退信 {{ recipientAudit.unsubscribedOrBounced }} · 禁联 {{ recipientAudit.blacklisted }} · 重复邮箱 {{ recipientAudit.duplicateEmails }} · 缺失 {{ recipientAudit.missingEmail }}）
+            </p>
+          </div>
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="showRecipientPreview = false">关闭</button>
+        </header>
+        <div class="lsw-modal-body">
+          <div class="lsw-tpl-box">
+            <label class="lsw-label">选择双语邮件模板</label>
+            <select v-model="inviteTemplate" class="crm-select lsw-full">
+              <option v-for="tpl in inviteTemplates" :key="tpl" :value="tpl">{{ tpl }}</option>
+            </select>
+          </div>
+          <div
+            v-for="row in recipientAudit.rows"
+            :key="row.lead.id"
+            class="lsw-preview-row"
+            :class="{ excluded: row.status !== 'deliverable' }"
+          >
+            <div class="lsw-pr-main">
+              <strong>{{ row.lead.name }}</strong>
+              <span class="lsw-pr-code">{{ row.lead.companyName }}</span>
+              <span
+                class="crm-badge"
+                :class="row.status === 'deliverable' ? 'crm-badge-teal' : 'crm-badge-danger'"
+              >
+                {{ row.reason }}
+              </span>
+            </div>
+            <p class="lsw-pr-sub">
+              邮箱：{{ maskSensitiveText(row.email, leadsStore.shouldMaskLeadForUser(row.lead, crm.currentUser.value)) }}
+            </p>
+          </div>
+        </div>
+        <footer class="lsw-modal-foot">
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="showRecipientPreview = false">返回调整</button>
+          <button
+            class="crm-btn crm-btn-primary crm-btn-sm"
+            :disabled="crm.currentUser.value.role === 'auditor' || recipientAudit.deliverable === 0"
+            @click="handleExecute('注册邀约邮件')"
+          >
+            <Mail :size="13" />
+            确认保存并发出 {{ recipientAudit.deliverable }} 封邀约
+          </button>
+        </footer>
+      </div>
+    </div>
   </div>
 
-  <!-- 模式 B：我的客群（批次追踪与四数分离） -->
+  <!-- 模式 B：我的客群（批次追踪、建群条件、改名/复制/归档、固定成员管理） -->
   <div v-else class="lsw-my-wrap">
+    <div class="lsw-my-bar">
+      <div class="lsw-archive-tabs">
+        <button :class="{ active: !showArchived }" @click="showArchived = false">使用中客群</button>
+        <button :class="{ active: showArchived }" @click="showArchived = true">已归档客群</button>
+      </div>
+      <button class="crm-btn crm-btn-primary crm-btn-sm" @click="emit('switchMode', 'builder')">
+        <Plus :size="13" />
+        新建线索客群
+      </button>
+    </div>
+
     <CrmEmptyState
       v-if="visibleSegments.length === 0"
-      title="暂无线索客群"
-      description="前往「线索客群构建」组合条件建群，或在台账中勾选线索另存为固定客群。"
+      :title="showArchived ? '暂无已归档客群' : '暂无线索客群'"
+      :description="showArchived ? '归档的客群会保留在此处，且不会删除原线索档案。' : '前往「线索客群构建」组合条件建群，或在台账中勾选线索另存为固定客群。'"
     >
-      <template #actions>
+      <template v-if="!showArchived" #actions>
         <button class="crm-btn crm-btn-primary" @click="emit('switchMode', 'builder')">
           去创建线索客群
         </button>
@@ -376,26 +551,78 @@ function liveMatchedCount(seg: LeadSegment): number {
         <div class="lsw-seg-top">
           <div>
             <div class="lsw-seg-title-row">
-              <h3>{{ seg.name }}</h3>
-              <span class="crm-badge" :class="seg.segmentType === 'dynamic' ? 'crm-badge-brand' : 'crm-badge-info'">
-                {{ seg.segmentType === 'dynamic' ? '动态客群' : '固定快照' }}
-              </span>
-              <span class="crm-badge crm-badge-neutral">{{ seg.visibility }}</span>
+              <template v-if="renamingSegId === seg.id">
+                <input
+                  v-model="renameDraft"
+                  class="crm-input"
+                  style="min-width: 240px;"
+                  @keyup.enter="confirmRename(seg.id)"
+                />
+                <button class="crm-btn crm-btn-primary crm-btn-sm" @click="confirmRename(seg.id)">保存</button>
+                <button class="crm-btn crm-btn-outline crm-btn-sm" @click="renamingSegId = null">取消</button>
+              </template>
+              <template v-else>
+                <h3>{{ seg.name }}</h3>
+                <span class="crm-badge" :class="seg.segmentType === 'dynamic' ? 'crm-badge-brand' : 'crm-badge-info'">
+                  {{ seg.segmentType === 'dynamic' ? '动态客群' : '固定快照' }}
+                </span>
+                <span class="crm-badge crm-badge-neutral">{{ seg.visibility }}</span>
+                <span v-if="seg.lastRefreshDiff" class="crm-badge crm-badge-teal">
+                  上次重算：+{{ seg.lastRefreshDiff.added }} / -{{ seg.lastRefreshDiff.removed }}
+                </span>
+              </template>
             </div>
             <p class="lsw-seg-meta">
-              创建人：{{ seg.ownerName }} · 最近重算：{{ seg.updatedAt }} · 当前口径人数：<strong>{{ liveMatchedCount(seg) }} 人</strong>
+              创建人：{{ seg.ownerName }} · 最近更新：{{ seg.updatedAt }} · 当前口径人数：<strong>{{ liveMatchedCount(seg) }} 人</strong>
             </p>
           </div>
           <div class="lsw-seg-ops">
+            <button class="crm-btn crm-btn-outline crm-btn-sm" @click="toggleShowConditions(seg.id)">
+              <Filter :size="12" />
+              {{ expandedCondSegIds.includes(seg.id) ? '收起条件' : '建群条件' }}
+            </button>
             <button
-              v-if="seg.segmentType === 'dynamic'"
+              v-if="seg.segmentType === 'dynamic' && !seg.isArchived"
               class="crm-btn crm-btn-outline crm-btn-sm"
               @click="leadsStore.refreshDynamicLeadSegment(seg.id)"
             >
-              <RefreshCw :size="13" />
-              刷新重算（已注册自动移出）
+              <RefreshCw :size="12" />
+              刷新重算
+            </button>
+            <button
+              v-if="seg.segmentType === 'static' && !seg.isArchived"
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="managingStaticSeg = seg"
+            >
+              <Users :size="12" />
+              增减成员
+            </button>
+            <button class="crm-btn crm-btn-outline crm-btn-sm" title="改名" @click="startRename(seg)">
+              <Pencil :size="12" />
+            </button>
+            <button class="crm-btn crm-btn-outline crm-btn-sm" title="复制客群" @click="leadsStore.duplicateLeadSegment(seg.id)">
+              <Copy :size="12" />
+            </button>
+            <button
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              :title="seg.isArchived ? '恢复客群' : '归档客群（不删除原档案）'"
+              @click="leadsStore.toggleArchiveLeadSegment(seg.id)"
+            >
+              <Archive :size="12" />
+              {{ seg.isArchived ? '恢复' : '归档' }}
             </button>
           </div>
+        </div>
+
+        <!-- 建群条件展开区 -->
+        <div v-if="expandedCondSegIds.includes(seg.id)" class="lsw-cond-pill-box">
+          <span class="lsw-cond-logic">
+            {{ seg.matchLogic === 'all' ? '满足全部条件 (AND)' : '满足任一条件 (OR)' }}：
+          </span>
+          <span v-if="!seg.conditions.length" class="lsw-pr-code">手工勾选固定名单（无自动筛选规则）</span>
+          <span v-for="c in seg.conditions" :key="c.id" class="crm-badge crm-badge-neutral">
+            {{ fieldLabelMap[c.field] || c.field }} {{ opLabelMap[c.operator] || c.operator }} {{ c.operator === 'is_empty' ? '' : c.value }}
+          </span>
         </div>
 
         <div class="lsw-batches">
@@ -435,6 +662,51 @@ function liveMatchedCount(seg: LeadSegment): number {
           </div>
         </div>
       </article>
+    </div>
+
+    <!-- 固定客群手动增减成员弹窗 -->
+    <div v-if="managingStaticSeg" class="lsw-modal-backdrop" @click.self="managingStaticSeg = null">
+      <div class="lsw-modal crm-card">
+        <header class="lsw-modal-head">
+          <div>
+            <h3>固定客群成员管理 · {{ managingStaticSeg.name }}</h3>
+            <p>支持手动增减成员；成员变动不影响历史已执行批次的快照统计</p>
+          </div>
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="managingStaticSeg = null">关闭</button>
+        </header>
+        <div class="lsw-modal-body">
+          <div class="lsw-add-member-row">
+            <select v-model="addMemberLeadId" class="crm-select" style="flex: 1;">
+              <option value="">选择要补充进固定客群的线索...</option>
+              <option v-for="l in availableLeadsToAdd" :key="l.id" :value="l.id">
+                {{ l.name }} ({{ l.companyName }} · {{ l.country }})
+              </option>
+            </select>
+            <button
+              class="crm-btn crm-btn-primary crm-btn-sm"
+              :disabled="!addMemberLeadId"
+              @click="handleAddStaticMember"
+            >
+              <UserPlus :size="13" />
+              加入成员
+            </button>
+          </div>
+
+          <div v-for="lead in staticSegMembers" :key="lead.id" class="lsw-static-member-row">
+            <div>
+              <strong>{{ lead.name }}</strong>
+              <span class="lsw-pr-code"> {{ lead.leadCode }} · {{ lead.companyName }}</span>
+            </div>
+            <button
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="leadsStore.removeMemberFromStaticSegment(managingStaticSeg.id, lead.id)"
+            >
+              <UserMinus :size="12" />
+              移出
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- 批次名单快照弹窗 -->
@@ -803,5 +1075,109 @@ function liveMatchedCount(seg: LeadSegment): number {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.lsw-modal-foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--crm-border);
+  background: var(--crm-bg-subtle);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.lsw-empty-op-tip {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+  padding: 0 8px;
+}
+
+.lsw-tpl-box {
+  padding: 10px 12px;
+  background: var(--crm-bg-subtle);
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  margin-bottom: 4px;
+}
+
+.lsw-preview-row.excluded {
+  opacity: 0.72;
+  background: #fafafa;
+}
+
+.lsw-my-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.lsw-archive-tabs {
+  display: inline-flex;
+  background: var(--crm-bg-subtle);
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  padding: 3px;
+  gap: 3px;
+}
+
+.lsw-archive-tabs button {
+  border: none;
+  background: transparent;
+  padding: 5px 12px;
+  border-radius: var(--crm-radius-sm);
+  font-size: 12.5px;
+  color: var(--crm-text-secondary);
+}
+
+.lsw-archive-tabs button.active {
+  background: #fff;
+  color: var(--crm-brand-active);
+  font-weight: 600;
+  box-shadow: var(--crm-shadow-xs);
+}
+
+.lsw-seg-ops {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.lsw-cond-pill-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--crm-bg-subtle);
+  border: 1px dashed var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  font-size: 12px;
+}
+
+.lsw-cond-logic {
+  font-weight: 600;
+  color: var(--crm-text-secondary);
+}
+
+.lsw-add-member-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.lsw-static-member-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  font-size: 13px;
 }
 </style>

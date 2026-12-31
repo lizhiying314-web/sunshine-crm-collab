@@ -73,6 +73,8 @@ const EXTRA_SEED_LEADS: SharedLeadSummary[] = [
 const INITIAL_ENRICHED_PROFILES: Record<string, LeadEnrichedProfile> = {
   'lead-evan': {
     leadId: 'lead-evan',
+    gender: '男',
+    industry: '再生金属回收',
     email: 'evan.lee@cedarmetals.com',
     phone: '+1-404-555-0138',
     whatsapp: '+1-404-555-0138',
@@ -134,6 +136,8 @@ const INITIAL_ENRICHED_PROFILES: Record<string, LeadEnrichedProfile> = {
   },
   'lead-ava': {
     leadId: 'lead-ava',
+    gender: '女',
+    industry: '再生金属回收',
     email: 'ava.kim@cedarmetals.com',
     phone: '+1-404-555-0190',
     whatsapp: '+1-404-555-0190',
@@ -178,6 +182,8 @@ const INITIAL_ENRICHED_PROFILES: Record<string, LeadEnrichedProfile> = {
   },
   'lead-leo': {
     leadId: 'lead-leo',
+    gender: '男',
+    industry: '废金属贸易',
     email: 'leo.cruz@summitcopper.mx',
     phone: '+52-81-5550-2219',
     whatsapp: '+52-81-5550-2219',
@@ -224,6 +230,8 @@ const INITIAL_ENRICHED_PROFILES: Record<string, LeadEnrichedProfile> = {
   },
   'lead-mia': {
     leadId: 'lead-mia',
+    gender: '女',
+    industry: '废铜加工冶炼',
     email: 'mia.chen@pacificwirescrap.com',
     phone: '+1-310-555-0164',
     whatsapp: '+1-310-555-0164',
@@ -273,6 +281,8 @@ const INITIAL_ENRICHED_PROFILES: Record<string, LeadEnrichedProfile> = {
   },
   'lead-pool-1': {
     leadId: 'lead-pool-1',
+    gender: '男',
+    industry: '再生铝冶炼',
     email: 'c.mendez@recicladosmty.mx',
     phone: '+52-81-5550-8831',
     whatsapp: '+52-81-5550-8831',
@@ -305,6 +315,8 @@ const INITIAL_ENRICHED_PROFILES: Record<string, LeadEnrichedProfile> = {
   },
   'lead-xiao-1': {
     leadId: 'lead-xiao-1',
+    gender: '男',
+    industry: '废金属贸易',
     email: 'm.vance@greatlakescopper.com',
     phone: '+1-312-555-0188',
     whatsapp: '+1-312-555-0188',
@@ -354,6 +366,8 @@ const INITIAL_ENRICHED_PROFILES: Record<string, LeadEnrichedProfile> = {
   },
   'lead-xiao-2': {
     leadId: 'lead-xiao-2',
+    gender: '女',
+    industry: '再生金属回收',
     email: 'elena.r@pacificscrapalloy.com',
     phone: '+1-206-555-0142',
     whatsapp: '+1-206-555-0142',
@@ -397,6 +411,8 @@ const INITIAL_ENRICHED_PROFILES: Record<string, LeadEnrichedProfile> = {
   },
   'lead-pool-2': {
     leadId: 'lead-pool-2',
+    gender: '男',
+    industry: '拆解加工厂',
     email: 'dmiller@midwestbrass.com',
     phone: '+1-216-555-0199',
     city: 'Cleveland, OH',
@@ -428,6 +444,8 @@ const INITIAL_ENRICHED_PROFILES: Record<string, LeadEnrichedProfile> = {
   },
   'lead-pool-3': {
     leadId: 'lead-pool-3',
+    gender: '男',
+    industry: '再生塑料与金属贸易',
     email: 'k.sato@osakagreenmetals.jp',
     phone: '+81-6-5550-3321',
     city: 'Osaka',
@@ -575,6 +593,40 @@ function saveLocalState() {
   }
 }
 
+export function getDynamicDateOffset(daysOffset = 0): string {
+  const d = new Date()
+  d.setDate(d.getDate() + daysOffset)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function computeLeadCompleteness(lead: {
+  name: string
+  companyName: string
+  title: string
+  country: string
+  email: string
+  phone: string
+  whatsapp?: string
+  linkedin?: string
+  city?: string
+  industry?: string
+  gender?: string
+}): number {
+  let score = 35
+  if (lead.name.trim()) score += 5
+  if (lead.companyName.trim()) score += 5
+  if (lead.title.trim()) score += 5
+  if (lead.email.trim()) score += 15
+  if (lead.phone.trim()) score += 12
+  if (lead.whatsapp?.trim()) score += 7
+  if (lead.linkedin?.trim()) score += 7
+  if (lead.city && lead.city.trim() && lead.city.trim() !== '-') score += 3
+  if (lead.industry && lead.industry.trim()) score += 3
+  if (lead.gender && lead.gender !== '未知') score += 3
+  return Math.min(100, score)
+}
+
 let initialized = false
 
 export function useLeadsModuleStore() {
@@ -593,6 +645,8 @@ export function useLeadsModuleStore() {
     if (!localState.profiles[lead.id]) {
       localState.profiles[lead.id] = {
         leadId: lead.id,
+        gender: '未知',
+        industry: '再生金属回收',
         email: `${lead.name.toLowerCase().replace(/\s+/g, '.')}@example-scrap.com`,
         phone: '+1-555-0100',
         city: '-',
@@ -628,6 +682,10 @@ export function useLeadsModuleStore() {
         ],
       }
       saveLocalState()
+    } else {
+      const p = localState.profiles[lead.id]
+      if (!p.gender) p.gender = '未知'
+      if (!p.industry) p.industry = '再生金属回收'
     }
     return localState.profiles[lead.id]
   }
@@ -643,31 +701,65 @@ export function useLeadsModuleStore() {
     return lead.ownerName === user.name
   }
 
+  // 严格 RBAC：普通销售仅可转交/转化本人名下线索；主管/管理员可操作全部与公海线索；审核岗只读
+  function canAssignOrConvertLeadForUser(lead: SharedLeadSummary, user: StaffMember): boolean {
+    if (user.role === 'auditor') return false
+    if (user.role === 'admin' || user.role === 'manager') return true
+    return lead.ownerName === user.name
+  }
+
   function isCompanyBlacklisted(companyName: string): boolean {
     const lower = companyName.trim().toLowerCase()
     return crm.state.companies.some((c) => c.isBlacklisted && c.name.toLowerCase() === lower)
   }
 
+  function evalTextOp(raw: string, operator: LeadSegmentCondition['operator'], target: string): boolean {
+    const a = (raw || '').trim().toLowerCase()
+    const b = (target || '').trim().toLowerCase()
+    if (operator === 'is_empty') return !a || a === '-' || a === '未知'
+    if (operator === 'not_equals') return a !== b
+    if (operator === 'contains') return a.includes(b)
+    return a === b
+  }
+
   function matchLeadCondition(lead: SharedLeadSummary, cond: LeadSegmentCondition): boolean {
-    const val = cond.value.trim().toLowerCase()
+    const profile = getLeadProfile(lead)
     switch (cond.field as LeadFilterField) {
       case 'country':
-        return cond.operator === 'contains'
-          ? lead.country.toLowerCase().includes(val)
-          : lead.country.toLowerCase() === val
+        return evalTextOp(lead.country, cond.operator, cond.value)
       case 'interestedMaterial':
-        return lead.interestedMaterial.toLowerCase().includes(val)
+        return evalTextOp(lead.interestedMaterial, cond.operator, cond.value)
       case 'registerStatus':
-        return lead.registerStatus === cond.value
+        return evalTextOp(lead.registerStatus, cond.operator, cond.value)
       case 'source':
-        return lead.source === cond.value
+        return evalTextOp(profile.attribution.firstSource, cond.operator, cond.value)
       case 'mailStatus':
-        return lead.mailStatus === cond.value
-      case 'ownerScope':
-        if (cond.value === 'mine') return lead.ownerName === crm.currentUser.value.name && !lead.convertedCompanyId
-        if (cond.value === 'pool') return lead.ownerName === null && !lead.convertedCompanyId
-        if (cond.value === 'unconverted') return !lead.convertedCompanyId
-        return true
+        return evalTextOp(lead.mailStatus, cond.operator, cond.value)
+      case 'title':
+        return evalTextOp(lead.title, cond.operator, cond.value)
+      case 'campaignOrSession':
+        return evalTextOp(profile.attribution.campaignOrSession, cond.operator, cond.value)
+      case 'industry':
+        return evalTextOp(profile.industry, cond.operator, cond.value)
+      case 'newsSubscribed': {
+        const subText = profile.newsSubscribed ? '已订阅' : '未订阅'
+        return evalTextOp(subText, cond.operator, cond.value)
+      }
+      case 'tag': {
+        if (cond.operator === 'is_empty') return profile.tags.length === 0
+        const q = cond.value.trim().toLowerCase()
+        const hasMatch = profile.tags.some((t) =>
+          cond.operator === 'contains' ? t.toLowerCase().includes(q) : t.toLowerCase() === q
+        )
+        return cond.operator === 'not_equals' ? !hasMatch : hasMatch
+      }
+      case 'ownerScope': {
+        let hit = true
+        if (cond.value === 'mine') hit = lead.ownerName === crm.currentUser.value.name && !lead.convertedCompanyId
+        else if (cond.value === 'pool') hit = lead.ownerName === null && !lead.convertedCompanyId
+        else if (cond.value === 'unconverted') hit = !lead.convertedCompanyId
+        return cond.operator === 'not_equals' ? !hit : hit
+      }
       default:
         return true
     }
@@ -721,7 +813,7 @@ export function useLeadsModuleStore() {
       contactName: lead.name,
       taskCategory: '线索首联',
       title: `线索首联：联系 ${lead.name} 核实${lead.interestedMaterial}需求`,
-      dueDate: '2026-12-28',
+      dueDate: getDynamicDateOffset(1),
       dueTime: '15:00',
       ownerName: crm.currentUser.value.name,
       note: `从 05 线索公海认领自动生成首联待办（线索编号 ${lead.leadCode}）`,
@@ -733,12 +825,12 @@ export function useLeadsModuleStore() {
   }
 
   function assignOrTransferLead(leadId: string, newOwnerName: string, reason: string) {
-    if (crm.currentUser.value.role === 'auditor') {
-      notifyToast('权限拦截：审核岗不可分配或转交线索', 'warning')
-      return
-    }
     const lead = crm.state.leads.find((l) => l.id === leadId)
     if (!lead) return
+    if (!canAssignOrConvertLeadForUser(lead, crm.currentUser.value)) {
+      notifyToast('权限拦截：仅本人名下线索或主管/管理员可执行分配与转交', 'warning')
+      return
+    }
     const oldOwner = lead.ownerName || '线索公海'
     lead.ownerName = newOwnerName
     const nowStr = formatNowTimestamp()
@@ -760,7 +852,7 @@ export function useLeadsModuleStore() {
         contactName: lead.name,
         taskCategory: '线索首联',
         title: `分配首联：跟进 ${lead.name}（${lead.interestedMaterial}）`,
-        dueDate: '2026-12-28',
+        dueDate: getDynamicDateOffset(1),
         dueTime: '16:00',
         ownerName: newOwnerName,
         note: `由 ${crm.currentUser.value.name} 分配给 ${newOwnerName}，保留在线索库中`,
@@ -805,19 +897,23 @@ export function useLeadsModuleStore() {
 
   function createNewLead(payload: {
     name: string
+    gender?: '男' | '女' | '未知'
     companyName: string
+    industry?: string
     title: string
     country: string
     interestedMaterial: string
-    source: SharedLeadSummary['source']
+    source: '官网' | '展会' | '公开名录' | '历史合规表格' | '社媒'
     campaignOrSession: string
     inviterName: string
     inviterDept: string
+    invitedAt?: string
     email: string
     phone: string
     whatsapp?: string
     linkedin?: string
     city: string
+    newsSubscribed?: boolean
     assignToMe: boolean
     tags: string[]
   }): SharedLeadSummary {
@@ -825,6 +921,8 @@ export function useLeadsModuleStore() {
     const id = `lead-${Date.now()}`
     const leadCode = `LD-2026-${Math.floor(450 + Math.random() * 500)}`
     const ownerName = payload.assignToMe && crm.currentUser.value.role !== 'auditor' ? crm.currentUser.value.name : null
+    const summarySource: SharedLeadSummary['source'] =
+      payload.source === '历史合规表格' ? '公开名录' : payload.source
 
     const newLead: SharedLeadSummary = {
       id,
@@ -835,7 +933,7 @@ export function useLeadsModuleStore() {
       country: payload.country,
       interestedMaterial: payload.interestedMaterial.trim() || '废铜',
       registerStatus: '未注册',
-      source: payload.source,
+      source: summarySource,
       ownerName,
       mailStatus: payload.email.trim() ? '可发送' : '退信',
       createdAt: nowStr.slice(0, 10),
@@ -843,22 +941,32 @@ export function useLeadsModuleStore() {
 
     crm.state.leads.unshift(newLead)
 
-    let completeness = 45
-    if (payload.email.trim()) completeness += 18
-    if (payload.phone.trim()) completeness += 15
-    if (payload.whatsapp?.trim()) completeness += 10
-    if (payload.linkedin?.trim()) completeness += 12
+    const completeness = computeLeadCompleteness({
+      name: newLead.name,
+      companyName: newLead.companyName,
+      title: newLead.title,
+      country: newLead.country,
+      email: payload.email,
+      phone: payload.phone,
+      whatsapp: payload.whatsapp,
+      linkedin: payload.linkedin,
+      city: payload.city,
+      industry: payload.industry,
+      gender: payload.gender,
+    })
 
     localState.profiles[id] = {
       leadId: id,
+      gender: payload.gender || '未知',
+      industry: payload.industry?.trim() || '再生金属回收',
       email: payload.email.trim(),
       phone: payload.phone.trim(),
       whatsapp: payload.whatsapp?.trim(),
       linkedin: payload.linkedin?.trim(),
       city: payload.city.trim() || '-',
-      profileCompleteness: Math.min(100, completeness),
+      profileCompleteness: completeness,
       tags: payload.tags.length ? payload.tags : [payload.source, payload.interestedMaterial],
-      newsSubscribed: false,
+      newsSubscribed: Boolean(payload.newsSubscribed),
       lastContactAt: null,
       lastEffectiveCommAt: null,
       attribution: {
@@ -866,14 +974,14 @@ export function useLeadsModuleStore() {
         campaignOrSession: payload.campaignOrSession.trim() || `${payload.source}渠道录入`,
         inviterName: payload.inviterName.trim() || crm.currentUser.value.name,
         inviterDept: payload.inviterDept.trim() || crm.currentUser.value.department,
-        invitedAt: nowStr,
+        invitedAt: payload.invitedAt?.trim() || nowStr,
       },
       platform: {
         syncStatus: 'normal',
-        profileCompleteness: Math.min(100, completeness),
+        profileCompleteness: completeness,
         leadsPosts: [],
         priceViews: [],
-        newsSubscriptions: [],
+        newsSubscriptions: payload.newsSubscribed ? ['每日废料行情与政策新闻'] : [],
         recentNewsReads: [],
       },
       timelines: [
@@ -885,7 +993,7 @@ export function useLeadsModuleStore() {
           direction: 'system',
           actor: crm.currentUser.value.name,
           title: `多渠道采集建档（${payload.source}）`,
-          summary: `场次/渠道：${payload.campaignOrSession || payload.source} · 邀请人：${payload.inviterName || crm.currentUser.value.name}。`,
+          summary: `场次/渠道：${payload.campaignOrSession || payload.source} · 邀请人：${payload.inviterName || crm.currentUser.value.name}（${payload.inviterDept || crm.currentUser.value.department}）。`,
         },
       ],
       auditLogs: [
@@ -907,7 +1015,7 @@ export function useLeadsModuleStore() {
         contactName: newLead.name,
         taskCategory: '线索首联',
         title: `新线索首联：联系 ${newLead.name}（${newLead.interestedMaterial}）`,
-        dueDate: '2026-12-29',
+        dueDate: getDynamicDateOffset(1),
         dueTime: '10:30',
         ownerName,
         note: `新建线索自动生成首联任务（${leadCode}）`,
@@ -920,15 +1028,147 @@ export function useLeadsModuleStore() {
     return newLead
   }
 
+  function updateLeadProfile(
+    leadId: string,
+    patch: {
+      name: string
+      gender: '男' | '女' | '未知'
+      title: string
+      companyName: string
+      industry: string
+      country: string
+      city: string
+      interestedMaterial: string
+      email: string
+      phone: string
+      whatsapp?: string
+      linkedin?: string
+      newsSubscribed: boolean
+    }
+  ) {
+    const lead = crm.state.leads.find((l) => l.id === leadId)
+    if (!lead) return
+    if (!canEditLeadForUser(lead, crm.currentUser.value)) {
+      notifyToast('权限拦截：只读视角或他人私海线索不可编辑个人档案', 'warning')
+      return
+    }
+    const profile = getLeadProfile(lead)
+    const nowStr = formatNowTimestamp()
+    const changedFields: string[] = []
+
+    if (lead.name !== patch.name.trim()) changedFields.push(`姓名→${patch.name.trim()}`)
+    if (profile.gender !== patch.gender) changedFields.push(`性别→${patch.gender}`)
+    if (lead.title !== patch.title.trim()) changedFields.push(`职位→${patch.title.trim()}`)
+    if (lead.companyName !== patch.companyName.trim()) changedFields.push(`公司→${patch.companyName.trim()}`)
+    if (profile.industry !== patch.industry.trim()) changedFields.push(`行业→${patch.industry.trim()}`)
+    if (profile.email !== patch.email.trim()) changedFields.push(`邮箱`)
+    if (profile.phone !== patch.phone.trim()) changedFields.push(`电话`)
+    if (profile.newsSubscribed !== patch.newsSubscribed) {
+      changedFields.push(`新闻订阅→${patch.newsSubscribed ? '已订阅' : '未订阅'}`)
+    }
+
+    lead.name = patch.name.trim() || lead.name
+    lead.title = patch.title.trim() || lead.title
+    lead.companyName = patch.companyName.trim() || lead.companyName
+    lead.country = patch.country.trim() || lead.country
+    lead.interestedMaterial = patch.interestedMaterial.trim() || lead.interestedMaterial
+    if (patch.email.trim() && lead.mailStatus === '退信' && patch.email.trim() !== profile.email) {
+      lead.mailStatus = '可发送'
+    }
+
+    profile.gender = patch.gender
+    profile.industry = patch.industry.trim() || '再生金属回收'
+    profile.city = patch.city.trim() || '-'
+    profile.email = patch.email.trim()
+    profile.phone = patch.phone.trim()
+    profile.whatsapp = patch.whatsapp?.trim()
+    profile.linkedin = patch.linkedin?.trim()
+    profile.newsSubscribed = patch.newsSubscribed
+
+    const completeness = computeLeadCompleteness({
+      name: lead.name,
+      companyName: lead.companyName,
+      title: lead.title,
+      country: lead.country,
+      email: profile.email,
+      phone: profile.phone,
+      whatsapp: profile.whatsapp,
+      linkedin: profile.linkedin,
+      city: profile.city,
+      industry: profile.industry,
+      gender: profile.gender,
+    })
+    profile.profileCompleteness = completeness
+    profile.platform.profileCompleteness = completeness
+
+    profile.auditLogs.unshift({
+      id: `la-edit-${Date.now()}`,
+      occurredAt: nowStr,
+      actor: crm.currentUser.value.name,
+      action: '编辑个人档案',
+      detail: changedFields.length
+        ? `更新字段：${changedFields.join('、')}（资料完整度 ${completeness}%）`
+        : `核对并保存个人档案（资料完整度 ${completeness}%）`,
+    })
+
+    saveLocalState()
+    notifyToast(`已保存「${lead.name}」个人档案修改，资料完整度更新为 ${completeness}%！`)
+  }
+
+  function sendQuickEmailToLead(params: {
+    leadId: string
+    subject: string
+    body: string
+    templateName?: string
+  }) {
+    const lead = crm.state.leads.find((l) => l.id === params.leadId)
+    if (!lead) return
+    if (crm.currentUser.value.role === 'auditor') {
+      notifyToast('权限拦截：审核岗不可对外发送邮件', 'warning')
+      return
+    }
+    if (isCompanyBlacklisted(lead.companyName)) {
+      notifyToast(`黑名单拦截：关联企业「${lead.companyName}」已整企禁联，禁止发信！`, 'warning')
+      return
+    }
+    const profile = getLeadProfile(lead)
+    if (!profile.email.trim()) {
+      notifyToast('该线索尚未登记邮箱，无法发信', 'warning')
+      return
+    }
+    if (lead.mailStatus === '已退订') {
+      notifyToast('该邮箱已退订营销邮件，请确认是否为一对一必要业务沟通', 'info')
+    }
+    const nowStr = formatNowTimestamp()
+    // 规则铁律（PDF P7）：销售发信只更新最近联系时间，不改动最近有效沟通时间
+    profile.lastContactAt = nowStr
+    profile.timelines.unshift({
+      id: `lt-mail-${Date.now()}`,
+      leadId: lead.id,
+      occurredAt: nowStr,
+      category: 'email',
+      direction: 'outbound_only',
+      actor: crm.currentUser.value.name,
+      title: `发送邮件：${params.subject.trim()}`,
+      summary: `${params.templateName ? `[模板：${params.templateName}] ` : ''}收件人：${profile.email} · ${params.body.trim()}`,
+    })
+    saveLocalState()
+    pushBusEvent('05 线索库', '03 邮件', crm.currentUser.value.name, `向线索「${lead.name}」(${profile.email}) 发送邮件：${params.subject.trim()}`)
+    notifyToast(`已向 ${profile.email} 发送邮件并归档至「往来邮件」（仅更新最近联系时间）！`)
+  }
+
   function recordLeadFollowUp(params: {
     leadId: string
     category: LeadTimelineItem['category']
     direction: 'outbound_only' | 'inbound_effective'
     title: string
     summary: string
+    demand?: string
+    obstacle?: string
     nextTaskTitle?: string
     nextTaskDate?: string
     nextTaskTime?: string
+    nextTaskOwner?: string
   }) {
     const lead = crm.state.leads.find((l) => l.id === params.leadId)
     if (!lead) return
@@ -943,6 +1183,8 @@ export function useLeadsModuleStore() {
       profile.lastEffectiveCommAt = nowStr
     }
 
+    const taskOwner = params.nextTaskOwner?.trim() || lead.ownerName || crm.currentUser.value.name
+
     profile.timelines.unshift({
       id: `lt-${Date.now()}`,
       leadId: lead.id,
@@ -952,7 +1194,11 @@ export function useLeadsModuleStore() {
       actor: crm.currentUser.value.name,
       title: params.title,
       summary: params.summary,
-      nextPlan: params.nextTaskDate ? `${params.nextTaskDate} ${params.nextTaskTitle || '跟进回访'}` : undefined,
+      demand: params.demand?.trim() || undefined,
+      obstacle: params.obstacle?.trim() || undefined,
+      nextPlan: params.nextTaskDate
+        ? `${params.nextTaskDate} ${params.nextTaskTime || '10:30'} [${taskOwner}] ${params.nextTaskTitle || '跟进回访'}`
+        : undefined,
     })
 
     if (params.nextTaskTitle && params.nextTaskDate) {
@@ -965,14 +1211,14 @@ export function useLeadsModuleStore() {
         title: params.nextTaskTitle,
         dueDate: params.nextTaskDate,
         dueTime: params.nextTaskTime || '10:30',
-        ownerName: lead.ownerName || crm.currentUser.value.name,
+        ownerName: taskOwner,
         note: `05 线索库登记跟进后同步工作台（${lead.leadCode}）`,
       })
       pushBusEvent(
         '05 线索库',
         '01 My工作台',
         crm.currentUser.value.name,
-        `${res.created ? '新建' : '沿用'}线索「${lead.name}」跟进日程 (${params.nextTaskDate})`
+        `${res.created ? '新建' : '沿用'}线索「${lead.name}」跟进日程 (${params.nextTaskDate} · 负责人：${taskOwner})`
       )
     }
 
@@ -1013,6 +1259,7 @@ export function useLeadsModuleStore() {
     targetLeads: SharedLeadSummary[]
     visibility: '本人可见' | '授权团队'
     executeAction: '仅保存' | '注册邀约邮件' | '批量安排首联'
+    templateName?: string
   }): LeadSegment | null {
     if (crm.currentUser.value.role === 'auditor') {
       notifyToast('权限拦截：审核岗不可发起客群邀约或批量派单', 'warning')
@@ -1042,14 +1289,17 @@ export function useLeadsModuleStore() {
       matchLogic: params.matchLogic,
       conditions: params.conditions.map((c) => ({ ...c })),
       staticLeadIds: params.segmentType === 'static' ? matchedLeads.map((l) => l.id) : [],
+      lastMatchedIds: matchedLeads.map((l) => l.id),
       visibility: params.visibility,
       ownerName: crm.currentUser.value.name,
       createdAt: nowStr,
       updatedAt: nowStr,
+      isArchived: false,
       batches: [],
     }
 
     if (params.executeAction === '注册邀约邮件') {
+      const tplLabel = params.templateName || 'SUNSHINE 双语注册邀请函（标准版）'
       deliverableLeads.forEach((lead) => {
         const profile = getLeadProfile(lead)
         profile.lastContactAt = nowStr
@@ -1061,13 +1311,14 @@ export function useLeadsModuleStore() {
           direction: 'outbound_only',
           actor: crm.currentUser.value.name,
           title: `线索客群批次注册邀约：「${newSeg.name}」`,
-          summary: `系统已向 ${profile.email} 发送 SUNSHINE 官网注册邀请（已通过邮箱去重与退订/禁联拦截）。`,
+          summary: `[模板：${tplLabel}] 系统已向 ${profile.email} 发送 SUNSHINE 官网注册邀请（已通过邮箱去重与退订/禁联拦截）。`,
         })
       })
       newSeg.batches.push({
         batchId: `LBATCH-${Date.now().toString().slice(-6)}`,
         executedAt: nowStr,
         actionType: '注册邀约邮件',
+        templateName: tplLabel,
         matchedCount: matchedLeads.length,
         dedupedDeliverableCount: deliverableLeads.length,
         sentCount: deliverableLeads.length,
@@ -1078,7 +1329,7 @@ export function useLeadsModuleStore() {
         newTasksCreated: 0,
         reusedTasksCount: 0,
         snapshotLeadIds: matchedLeads.map((l) => l.id),
-        nextAdvice: `按人命中 ${matchedLeads.length} 人，邮箱去重并剔除退订/黑名单后实发 ${deliverableLeads.length} 封注册邀约。`,
+        nextAdvice: `已使用「${tplLabel}」按人命中 ${matchedLeads.length} 人，邮箱去重并剔除退订/黑名单后实发 ${deliverableLeads.length} 封注册邀约。`,
       })
       pushBusEvent('05 线索库', '03 邮件', crm.currentUser.value.name, `线索客群「${newSeg.name}」发起注册邀约（命中 ${matchedLeads.length} 人，实发 ${deliverableLeads.length} 封）`)
       notifyToast(`客群「${newSeg.name}」已发起注册邀约：命中 ${matchedLeads.length} 人，去重实发 ${deliverableLeads.length} 封！`)
@@ -1094,7 +1345,7 @@ export function useLeadsModuleStore() {
           contactName: lead.name,
           taskCategory: '线索首联',
           title: `客群首联：${newSeg.name} · 联系 ${lead.name}`,
-          dueDate: '2026-12-29',
+          dueDate: getDynamicDateOffset(1),
           dueTime: '14:00',
           ownerName: lead.ownerName || crm.currentUser.value.name,
           sourceSegmentId: segId,
@@ -1150,10 +1401,81 @@ export function useLeadsModuleStore() {
   function refreshDynamicLeadSegment(segId: string) {
     const seg = localState.segments.find((s) => s.id === segId)
     if (!seg || seg.segmentType !== 'dynamic') return
+    const prevIds = new Set(seg.lastMatchedIds || seg.batches[0]?.snapshotLeadIds || [])
     const nextList = evaluateLeadSegment(seg.conditions, seg.matchLogic)
+    const nextIds = nextList.map((l) => l.id)
+    const nextSet = new Set(nextIds)
+    const added = nextIds.filter((id) => !prevIds.has(id)).length
+    const removed = Array.from(prevIds).filter((id) => !nextSet.has(id)).length
+    const nowStr = formatNowTimestamp()
+
+    seg.lastMatchedIds = nextIds
+    seg.lastRefreshDiff = { added, removed, refreshedAt: nowStr }
+    seg.updatedAt = nowStr
+    saveLocalState()
+    notifyToast(
+      `动态客群「${seg.name}」重算完成：当前命中 ${nextList.length} 人（新入群 +${added} 人，自动移出 -${removed} 人，不会自动发信）`,
+      'info'
+    )
+  }
+
+  function renameLeadSegment(segId: string, newName: string) {
+    const clean = newName.trim()
+    if (!clean) return
+    const seg = localState.segments.find((s) => s.id === segId)
+    if (!seg) return
+    seg.name = clean
     seg.updatedAt = formatNowTimestamp()
     saveLocalState()
-    notifyToast(`动态客群「${seg.name}」已重算：当前命中 ${nextList.length} 人（已注册成员已按规则自动移出，不自动发信）`, 'info')
+    notifyToast(`客群已重命名为「${clean}」`)
+  }
+
+  function duplicateLeadSegment(segId: string) {
+    const seg = localState.segments.find((s) => s.id === segId)
+    if (!seg) return
+    const nowStr = formatNowTimestamp()
+    const copy: LeadSegment = {
+      ...JSON.parse(JSON.stringify(seg)),
+      id: `lseg-${Date.now()}`,
+      name: `${seg.name}（副本）`,
+      ownerName: crm.currentUser.value.name,
+      createdAt: nowStr,
+      updatedAt: nowStr,
+      isArchived: false,
+      batches: [],
+    }
+    localState.segments.unshift(copy)
+    saveLocalState()
+    notifyToast(`已复制客群「${copy.name}」`)
+  }
+
+  function toggleArchiveLeadSegment(segId: string) {
+    const seg = localState.segments.find((s) => s.id === segId)
+    if (!seg) return
+    seg.isArchived = !seg.isArchived
+    seg.updatedAt = formatNowTimestamp()
+    saveLocalState()
+    notifyToast(seg.isArchived ? `已归档客群「${seg.name}」（原线索档案不受影响）` : `已恢复客群「${seg.name}」`, 'info')
+  }
+
+  function addMemberToStaticSegment(segId: string, leadId: string) {
+    const seg = localState.segments.find((s) => s.id === segId)
+    if (!seg || seg.segmentType !== 'static') return
+    if (!seg.staticLeadIds.includes(leadId)) {
+      seg.staticLeadIds.push(leadId)
+      seg.updatedAt = formatNowTimestamp()
+      saveLocalState()
+      notifyToast('已向固定客群补充成员（原批次历史统计不受影响）')
+    }
+  }
+
+  function removeMemberFromStaticSegment(segId: string, leadId: string) {
+    const seg = localState.segments.find((s) => s.id === segId)
+    if (!seg || seg.segmentType !== 'static') return
+    seg.staticLeadIds = seg.staticLeadIds.filter((id) => id !== leadId)
+    seg.updatedAt = formatNowTimestamp()
+    saveLocalState()
+    notifyToast('已从固定客群移出该成员（原线索档案及历史批次统计保留）', 'info')
   }
 
   function convertLeadToCompany(params: {
@@ -1169,12 +1491,12 @@ export function useLeadsModuleStore() {
     }
     setAsPrimary: boolean
   }): string | null {
-    if (crm.currentUser.value.role === 'auditor') {
-      notifyToast('权限拦截：审核岗不可执行线索转化操作', 'warning')
-      return null
-    }
     const lead = crm.state.leads.find((l) => l.id === params.leadId)
     if (!lead) return null
+    if (!canAssignOrConvertLeadForUser(lead, crm.currentUser.value)) {
+      notifyToast('权限拦截：仅本人名下线索或主管/管理员可执行线索转化操作', 'warning')
+      return null
+    }
     const profile = getLeadProfile(lead)
     const nowStr = formatNowTimestamp()
 
@@ -1240,6 +1562,7 @@ export function useLeadsModuleStore() {
         contactName: lead.name,
         title: `[线索 ${lead.leadCode} 继承] ${tl.title}`,
         summary: tl.summary,
+        obstacle: tl.obstacle,
         nextPlan: tl.nextPlan,
       })
     })
@@ -1294,17 +1617,25 @@ export function useLeadsModuleStore() {
     getLeadProfile,
     shouldMaskLeadForUser,
     canEditLeadForUser,
+    canAssignOrConvertLeadForUser,
     isCompanyBlacklisted,
     evaluateLeadSegment,
     claimLeadFromPool,
     assignOrTransferLead,
     autoAssignLeadByRule,
     createNewLead,
+    updateLeadProfile,
+    sendQuickEmailToLead,
     recordLeadFollowUp,
     addLeadTag,
     removeLeadTag,
     saveLeadSegmentAndExecute,
     refreshDynamicLeadSegment,
+    renameLeadSegment,
+    duplicateLeadSegment,
+    toggleArchiveLeadSegment,
+    addMemberToStaticSegment,
+    removeMemberFromStaticSegment,
     convertLeadToCompany,
   }
 }

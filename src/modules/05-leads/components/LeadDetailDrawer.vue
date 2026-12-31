@@ -10,8 +10,10 @@ import {
   Globe,
   Mail,
   MessageSquare,
+  Pencil,
   Phone,
   Plus,
+  Send,
   ShieldAlert,
   Tag,
   UserCheck,
@@ -20,7 +22,7 @@ import {
 } from 'lucide-vue-next'
 import type { SharedLeadSummary } from '../../../shared/types'
 import { maskSensitiveText, useCrmStore } from '../../../shared/crmSharedStore'
-import { useLeadsModuleStore } from '../leadLocalStore'
+import { getDynamicDateOffset, useLeadsModuleStore } from '../leadLocalStore'
 import type { LeadTimelineItem } from '../leadTypes'
 
 const props = defineProps<{
@@ -42,22 +44,131 @@ const showTransferBox = ref(false)
 const transferTarget = ref(crm.staffList.find((s) => s.role === 'sales')?.name || '肖楠')
 const transferReason = ref('')
 
+const profile = computed(() => leadsStore.getLeadProfile(props.lead))
+const isMasked = computed(() => leadsStore.shouldMaskLeadForUser(props.lead, crm.currentUser.value))
+const canEdit = computed(() => leadsStore.canEditLeadForUser(props.lead, crm.currentUser.value))
+const canAssignOrConvert = computed(() =>
+  leadsStore.canAssignOrConvertLeadForUser(props.lead, crm.currentUser.value)
+)
+const isManagerOrAdmin = computed(
+  () => crm.currentUser.value.role === 'manager' || crm.currentUser.value.role === 'admin'
+)
+const isAuditor = computed(() => crm.currentUser.value.role === 'auditor')
+const isBlacklisted = computed(() => leadsStore.isCompanyBlacklisted(props.lead.companyName))
+const canComposeEmail = computed(
+  () => Boolean(profile.value.email.trim()) && !isAuditor.value && !isBlacklisted.value && !isMasked.value
+)
+
+// 在线编辑个人档案
+const editingProfile = ref(false)
+const editForm = reactive({
+  name: '',
+  gender: '未知' as '男' | '女' | '未知',
+  title: '',
+  companyName: '',
+  industry: '',
+  country: '',
+  city: '',
+  interestedMaterial: '',
+  email: '',
+  phone: '',
+  whatsapp: '',
+  linkedin: '',
+  newsSubscribed: false,
+})
+
+function startEditProfile() {
+  editForm.name = props.lead.name
+  editForm.gender = profile.value.gender || '未知'
+  editForm.title = props.lead.title
+  editForm.companyName = props.lead.companyName
+  editForm.industry = profile.value.industry || '再生金属回收'
+  editForm.country = props.lead.country
+  editForm.city = profile.value.city === '-' ? '' : profile.value.city
+  editForm.interestedMaterial = props.lead.interestedMaterial
+  editForm.email = profile.value.email
+  editForm.phone = profile.value.phone
+  editForm.whatsapp = profile.value.whatsapp || ''
+  editForm.linkedin = profile.value.linkedin || ''
+  editForm.newsSubscribed = profile.value.newsSubscribed
+  editingProfile.value = true
+}
+
+function saveEditProfile() {
+  if (!editForm.name.trim() || !editForm.companyName.trim()) return
+  leadsStore.updateLeadProfile(props.lead.id, { ...editForm })
+  editingProfile.value = false
+}
+
+// 有邮箱即可写信（快捷写信弹窗）
+const showEmailModal = ref(false)
+const emailTemplates = [
+  {
+    name: 'SUNSHINE 双语注册邀约函',
+    subject: 'Invitation to SUNSHINE Global Scrap Marketplace / 诚邀免费注册正阳国际再生资源平台',
+    body: 'Hi {name},\n\nWe noticed your interest in {material}. Welcome to register on SUNSHINE Marketplace to access verified global suppliers and daily scrap metal prices.',
+  },
+  {
+    name: '每日废料行情与供货快讯',
+    subject: 'Weekly {material} Market Prices & Verified Leads from SUNSHINE',
+    body: 'Hi {name},\n\nAttached are this week’s updated {material} FOB/CIF reference prices and active supply offers matching {company}. Let us know your target specifications.',
+  },
+  {
+    name: '展会/初次联系跟进函',
+    subject: 'Great connecting with {company} — Follow-up from SUNSHINE CRM',
+    body: 'Hi {name},\n\nThank you for connecting with us. Please share your monthly volume and preferred shipping port so we can match suitable partners for {company}.',
+  },
+]
+const emailForm = reactive({
+  templateName: 'SUNSHINE 双语注册邀约函',
+  subject: '',
+  body: '',
+})
+
+function applyEmailTemplate(tplName: string) {
+  emailForm.templateName = tplName
+  const tpl = emailTemplates.find((t) => t.name === tplName)
+  if (!tpl) return
+  const replaceVars = (str: string) =>
+    str
+      .replace(/\{name\}/g, props.lead.name)
+      .replace(/\{company\}/g, props.lead.companyName)
+      .replace(/\{material\}/g, props.lead.interestedMaterial)
+  emailForm.subject = replaceVars(tpl.subject)
+  emailForm.body = replaceVars(tpl.body)
+}
+
+function openQuickEmail() {
+  applyEmailTemplate(emailTemplates[0].name)
+  showEmailModal.value = true
+}
+
+function handleSendQuickEmail() {
+  if (!emailForm.subject.trim() || !emailForm.body.trim()) return
+  leadsStore.sendQuickEmailToLead({
+    leadId: props.lead.id,
+    subject: emailForm.subject,
+    body: emailForm.body,
+    templateName: emailForm.templateName,
+  })
+  showEmailModal.value = false
+  activeTab.value = 'timeline'
+  timelineFilter.value = 'email'
+}
+
 const followForm = reactive({
   category: 'follow_up' as LeadTimelineItem['category'],
   direction: 'inbound_effective' as 'outbound_only' | 'inbound_effective',
   title: '',
   summary: '',
+  demand: '',
+  obstacle: '',
   createNextTask: true,
   nextTaskTitle: '',
-  nextTaskDate: '2026-12-29',
+  nextTaskDate: getDynamicDateOffset(1),
   nextTaskTime: '10:30',
+  nextTaskOwner: props.lead.ownerName || crm.currentUser.value.name,
 })
-
-const profile = computed(() => leadsStore.getLeadProfile(props.lead))
-const isMasked = computed(() => leadsStore.shouldMaskLeadForUser(props.lead, crm.currentUser.value))
-const canEdit = computed(() => leadsStore.canEditLeadForUser(props.lead, crm.currentUser.value))
-const isAuditor = computed(() => crm.currentUser.value.role === 'auditor')
-const isBlacklisted = computed(() => leadsStore.isCompanyBlacklisted(props.lead.companyName))
 
 const linkedCompany = computed(() =>
   props.lead.convertedCompanyId
@@ -94,12 +205,17 @@ function handleSubmitFollowUp() {
     direction: followForm.direction,
     title: followForm.title.trim(),
     summary: followForm.summary.trim(),
+    demand: followForm.demand.trim() || undefined,
+    obstacle: followForm.obstacle.trim() || undefined,
     nextTaskTitle: followForm.createNextTask ? followForm.nextTaskTitle.trim() || `跟进 ${props.lead.name}` : undefined,
     nextTaskDate: followForm.createNextTask ? followForm.nextTaskDate : undefined,
     nextTaskTime: followForm.createNextTask ? followForm.nextTaskTime : undefined,
+    nextTaskOwner: followForm.createNextTask ? followForm.nextTaskOwner : undefined,
   })
   followForm.title = ''
   followForm.summary = ''
+  followForm.demand = ''
+  followForm.obstacle = ''
   followForm.nextTaskTitle = ''
 }
 </script>
@@ -142,7 +258,8 @@ function handleSubmitFollowUp() {
             </span>
           </div>
           <p class="ldd-sub">
-            {{ lead.title }} · {{ lead.companyName }} · {{ lead.country }}（{{ profile.city }}）· 关注：{{ lead.interestedMaterial }}
+            <template v-if="profile.gender !== '未知'">{{ profile.gender }} · </template>
+            {{ lead.title }} · {{ lead.companyName }}（{{ profile.industry }}）· {{ lead.country }}（{{ profile.city }}）· 关注：{{ lead.interestedMaterial }}
           </p>
           <div class="ldd-head-actions">
             <button
@@ -154,7 +271,15 @@ function handleSubmitFollowUp() {
               认领到「我的线索」
             </button>
             <button
-              v-if="!isAuditor && !lead.convertedCompanyId"
+              v-if="canComposeEmail"
+              class="crm-btn crm-btn-soft crm-btn-sm"
+              @click="openQuickEmail"
+            >
+              <Send :size="14" />
+              写信
+            </button>
+            <button
+              v-if="canAssignOrConvert && !lead.convertedCompanyId"
               class="crm-btn crm-btn-outline crm-btn-sm"
               @click="showTransferBox = !showTransferBox"
             >
@@ -162,14 +287,14 @@ function handleSubmitFollowUp() {
               分配 / 转交
             </button>
             <button
-              v-if="lead.ownerName === null && !isAuditor && !lead.convertedCompanyId"
+              v-if="lead.ownerName === null && isManagerOrAdmin && !lead.convertedCompanyId"
               class="crm-btn crm-btn-soft crm-btn-sm"
               @click="leadsStore.autoAssignLeadByRule(lead.id)"
             >
               按区域规则分配
             </button>
             <button
-              v-if="!lead.convertedCompanyId && !isAuditor"
+              v-if="!lead.convertedCompanyId && canAssignOrConvert"
               class="crm-btn crm-btn-teal crm-btn-sm"
               @click="emit('openConvert', lead)"
             >
@@ -187,7 +312,7 @@ function handleSubmitFollowUp() {
           </div>
 
           <!-- 分配 / 转交面板 -->
-          <div v-if="showTransferBox" class="ldd-transfer-box">
+          <div v-if="showTransferBox && canAssignOrConvert" class="ldd-transfer-box">
             <select v-model="transferTarget" class="crm-select">
               <option
                 v-for="s in crm.staffList.filter((m) => m.role !== 'auditor')"
@@ -241,13 +366,97 @@ function handleSubmitFollowUp() {
         <div v-if="activeTab === 'profile'" class="ldd-section-stack">
           <div class="ldd-card">
             <div class="ldd-card-head">
-              <h4>联系方式与资料完整度</h4>
-              <span class="ldd-completeness">完整度 {{ profile.profileCompleteness }}%</span>
+              <h4>个人资料、联系方式与完整度</h4>
+              <div class="ldd-card-head-right">
+                <span class="ldd-completeness">完整度 {{ profile.profileCompleteness }}%</span>
+                <button
+                  v-if="canEdit && !editingProfile"
+                  class="crm-btn crm-btn-outline crm-btn-sm"
+                  @click="startEditProfile"
+                >
+                  <Pencil :size="12" />
+                  编辑档案
+                </button>
+              </div>
             </div>
             <div class="ldd-progress-bar">
               <div class="ldd-progress-fill" :style="{ width: profile.profileCompleteness + '%' }" />
             </div>
-            <div class="ldd-kv-grid">
+
+            <!-- 编辑模式 -->
+            <div v-if="editingProfile" class="ldd-edit-grid">
+              <div>
+                <label class="ldd-k">姓名 *</label>
+                <input v-model="editForm.name" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">性别</label>
+                <select v-model="editForm.gender" class="crm-select ldd-full">
+                  <option value="未知">未知</option>
+                  <option value="男">男</option>
+                  <option value="女">女</option>
+                </select>
+              </div>
+              <div>
+                <label class="ldd-k">职位</label>
+                <input v-model="editForm.title" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">所属公司 *</label>
+                <input v-model="editForm.companyName" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">所属行业</label>
+                <input v-model="editForm.industry" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">关注品类</label>
+                <input v-model="editForm.interestedMaterial" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">国家 / 地区</label>
+                <input v-model="editForm.country" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">城市</label>
+                <input v-model="editForm.city" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">工作邮箱</label>
+                <input v-model="editForm.email" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">联系电话</label>
+                <input v-model="editForm.phone" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">WhatsApp</label>
+                <input v-model="editForm.whatsapp" class="crm-input ldd-full" />
+              </div>
+              <div>
+                <label class="ldd-k">LinkedIn / 社媒</label>
+                <input v-model="editForm.linkedin" class="crm-input ldd-full" />
+              </div>
+              <label class="ldd-check ldd-span-2">
+                <input v-model="editForm.newsSubscribed" type="checkbox" />
+                <span>订阅行业行情与政策新闻</span>
+              </label>
+              <div class="ldd-edit-actions ldd-span-2">
+                <button class="crm-btn crm-btn-outline crm-btn-sm" @click="editingProfile = false">取消</button>
+                <button class="crm-btn crm-btn-primary crm-btn-sm" @click="saveEditProfile">保存修改并写入审计日志</button>
+              </div>
+            </div>
+
+            <!-- 只读展示模式 -->
+            <div v-else class="ldd-kv-grid">
+              <div>
+                <span class="ldd-k">性别 / 所属行业</span>
+                <strong class="ldd-v">{{ profile.gender }} · {{ profile.industry }}</strong>
+              </div>
+              <div>
+                <span class="ldd-k">国家 / 城市</span>
+                <strong class="ldd-v">{{ lead.country }}（{{ profile.city }}）</strong>
+              </div>
               <div>
                 <span class="ldd-k">工作邮箱</span>
                 <strong class="ldd-v">
@@ -259,6 +468,14 @@ function handleSubmitFollowUp() {
                   >
                     {{ lead.mailStatus }}
                   </span>
+                  <button
+                    v-if="canComposeEmail"
+                    class="ldd-inline-mail-btn"
+                    @click="openQuickEmail"
+                  >
+                    <Send :size="11" />
+                    写信
+                  </button>
                 </strong>
               </div>
               <div>
@@ -342,7 +559,13 @@ function handleSubmitFollowUp() {
         <div v-else-if="activeTab === 'timeline'" class="ldd-section-stack">
           <!-- 快速登记跟进 & 同步日程 -->
           <div v-if="canEdit" class="ldd-card">
-            <h4>登记跟进结论 & 同步下次日程至「01 My工作台」</h4>
+            <div class="ldd-card-head">
+              <h4>登记跟进结论（需求 / 障碍 / 下一步）& 同步日程至「01 My工作台」</h4>
+              <button v-if="canComposeEmail" class="crm-btn crm-btn-soft crm-btn-sm" @click="openQuickEmail">
+                <Send :size="13" />
+                直接写信
+              </button>
+            </div>
             <div class="ldd-follow-form">
               <div class="ldd-form-row">
                 <select v-model="followForm.category" class="crm-select">
@@ -360,22 +583,43 @@ function handleSubmitFollowUp() {
                 class="crm-input"
                 placeholder="沟通主题（如：电话沟通废铜报价并邀请官网注册）"
               />
+              <div class="ldd-form-row">
+                <input
+                  v-model="followForm.demand"
+                  class="crm-input"
+                  placeholder="客户需求（如：月采购 No.1 废铜 150 MT，CIF 宁波）"
+                />
+                <input
+                  v-model="followForm.obstacle"
+                  class="crm-input"
+                  placeholder="当前障碍/卡点（如：比价观望、需先看资质样例）"
+                />
+              </div>
               <textarea
                 v-model="followForm.summary"
                 class="crm-textarea"
                 rows="2"
-                placeholder="记录关键沟通结论、采购需求量或当前卡点..."
+                placeholder="记录关键沟通结论与客户反馈..."
               />
               <label class="ldd-check">
                 <input v-model="followForm.createNextTask" type="checkbox" />
                 <span>同步安排下一步日程至「01 My工作台 → 我的日程」（同一事项自动沿用防重）</span>
               </label>
-              <div v-if="followForm.createNextTask" class="ldd-form-row-3">
+              <div v-if="followForm.createNextTask" class="ldd-form-row-4">
                 <input
                   v-model="followForm.nextTaskTitle"
                   class="crm-input"
-                  placeholder="下一步待办标题（可选）"
+                  placeholder="下一步待办标题"
                 />
+                <select v-model="followForm.nextTaskOwner" class="crm-select" title="指定任务负责人">
+                  <option
+                    v-for="s in crm.staffList.filter((m) => m.role !== 'auditor')"
+                    :key="s.id"
+                    :value="s.name"
+                  >
+                    负责人：{{ s.name }}
+                  </option>
+                </select>
                 <input v-model="followForm.nextTaskDate" type="date" class="crm-input" />
                 <input v-model="followForm.nextTaskTime" type="time" class="crm-input" />
               </div>
@@ -436,6 +680,10 @@ function handleSubmitFollowUp() {
                 </div>
                 <strong>{{ item.title }}</strong>
                 <p>{{ item.summary }}</p>
+                <div v-if="item.demand || item.obstacle" class="ldd-tl-tags">
+                  <span v-if="item.demand" class="crm-badge crm-badge-teal">需求：{{ item.demand }}</span>
+                  <span v-if="item.obstacle" class="crm-badge crm-badge-warning">障碍：{{ item.obstacle }}</span>
+                </div>
                 <span v-if="item.nextPlan" class="ldd-tl-next">下一步：{{ item.nextPlan }}</span>
               </div>
             </div>
@@ -503,6 +751,53 @@ function handleSubmitFollowUp() {
               </div>
             </div>
           </div>
+        </div>
+      </div>
+      <!-- 快捷写信弹窗（有邮箱即可写信） -->
+      <div v-if="showEmailModal" class="ldd-email-backdrop" @click.self="showEmailModal = false">
+        <div class="ldd-email-modal crm-card">
+          <header class="ldd-email-head">
+            <div>
+              <h4>发送邮件给 {{ lead.name }}</h4>
+              <p>收件人：{{ profile.email }} · 发出后自动归档至「往来邮件」（仅更新最近联系时间）</p>
+            </div>
+            <button class="crm-btn crm-btn-outline crm-btn-sm" @click="showEmailModal = false">
+              <X :size="14" />
+            </button>
+          </header>
+          <div class="ldd-email-body">
+            <div>
+              <label class="ldd-k">快速套用双语邮件模板</label>
+              <select
+                :value="emailForm.templateName"
+                class="crm-select ldd-full"
+                @change="applyEmailTemplate(($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="tpl in emailTemplates" :key="tpl.name" :value="tpl.name">
+                  {{ tpl.name }}
+                </option>
+              </select>
+            </div>
+            <div>
+              <label class="ldd-k">邮件主题 *</label>
+              <input v-model="emailForm.subject" class="crm-input ldd-full" />
+            </div>
+            <div>
+              <label class="ldd-k">正文内容 *</label>
+              <textarea v-model="emailForm.body" class="crm-textarea ldd-full" rows="6" />
+            </div>
+          </div>
+          <footer class="ldd-email-foot">
+            <button class="crm-btn crm-btn-outline crm-btn-sm" @click="showEmailModal = false">取消</button>
+            <button
+              class="crm-btn crm-btn-primary crm-btn-sm"
+              :disabled="!emailForm.subject.trim() || !emailForm.body.trim()"
+              @click="handleSendQuickEmail"
+            >
+              <Send :size="13" />
+              立即发送并归档
+            </button>
+          </footer>
         </div>
       </div>
     </aside>
@@ -952,5 +1247,113 @@ function handleSubmitFollowUp() {
   font-size: 12.5px;
   color: var(--crm-text-muted);
   padding: 8px 0;
+}
+
+.ldd-card-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ldd-edit-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.ldd-span-2 {
+  grid-column: span 2;
+}
+
+.ldd-full {
+  width: 100%;
+}
+
+.ldd-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ldd-inline-mail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--crm-brand-border);
+  background: var(--crm-brand-soft);
+  color: var(--crm-brand-active);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ldd-form-row-4 {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr 0.75fr;
+  gap: 8px;
+}
+
+.ldd-tl-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ldd-email-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 105;
+  background: rgba(15, 23, 42, 0.45);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.ldd-email-modal {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ldd-email-head {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--crm-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ldd-email-head h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.ldd-email-head p {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.ldd-email-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ldd-email-foot {
+  padding: 12px 18px;
+  border-top: 1px solid var(--crm-border);
+  background: var(--crm-bg-subtle);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 </style>
