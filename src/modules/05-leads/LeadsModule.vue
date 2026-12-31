@@ -200,23 +200,57 @@ const batchFirstContactAudit = computed(() => {
 
 function confirmBatchScheduleFirstContact() {
   if (selectedLeads.value.length === 0) return
-  leadsStore.saveLeadSegmentAndExecute({
-    name: `批量首联任务批次 (${selectedLeads.value.length}人 · ${getDynamicDateOffset(0).slice(5)})`,
-    segmentType: 'static',
-    matchLogic: 'all',
-    conditions: [],
-    targetLeads: selectedLeads.value,
-    visibility: '本人可见',
-    executeAction: '批量安排首联',
-    firstContactConfig: {
-      dueDate: batchFirstContactForm.dueDate,
-      dueTime: batchFirstContactForm.dueTime,
-      taskTitle: batchFirstContactForm.taskTitle,
-    },
+  leadsStore.batchScheduleFirstContactDirect({
+    leads: selectedLeads.value,
+    dueDate: batchFirstContactForm.dueDate,
+    dueTime: batchFirstContactForm.dueTime,
+    taskTitle: batchFirstContactForm.taskTitle,
   })
   showBatchFirstContactModal.value = false
   batchFirstContactForm.taskTitle = ''
   selectedIds.value = []
+}
+
+// 批量认领（仅统计所选中可认领的公海线索）与批量分配弹窗
+const selectedClaimablePoolCount = computed(
+  () =>
+    selectedLeads.value.filter(
+      (l) => l.ownerName === null && !l.convertedCompanyId && !leadsStore.isCompanyBlacklisted(l.companyName)
+    ).length
+)
+
+function handleBatchClaim() {
+  if (selectedClaimablePoolCount.value === 0) return
+  const count = leadsStore.batchClaimLeadsFromPool(selectedIds.value)
+  if (count > 0) selectedIds.value = []
+}
+
+const showBatchAssignModal = ref(false)
+const batchAssignForm = reactive({
+  targetOwner: '肖楠',
+  reason: '',
+})
+const selectedAssignableCount = computed(
+  () =>
+    selectedLeads.value.filter(
+      (l) =>
+        !l.convertedCompanyId &&
+        !leadsStore.isCompanyBlacklisted(l.companyName) &&
+        leadsStore.canAssignOrConvertLeadForUser(l, crm.currentUser.value)
+    ).length
+)
+
+function openBatchAssignModal() {
+  batchAssignForm.targetOwner =
+    crm.staffList.find((m) => m.role !== 'auditor' && m.name !== crm.currentUser.value.name)?.name || '肖楠'
+  batchAssignForm.reason = ''
+  showBatchAssignModal.value = true
+}
+
+function confirmBatchAssign() {
+  const count = leadsStore.batchAssignLeads(selectedIds.value, batchAssignForm.targetOwner, batchAssignForm.reason)
+  showBatchAssignModal.value = false
+  if (count > 0) selectedIds.value = []
 }
 
 // 抽屉与转化弹窗
@@ -229,7 +263,7 @@ function handleConverted(companyId: string) {
   crm.openCompanyDrawer(companyId)
 }
 
-// 新建个人线索弹窗（不预填硬编码国家/品类/展会，避免污染归因）
+// 新建个人线索弹窗（不预填硬编码国家/品类/展会，且每次打开同步最新登录人与当前时间）
 const showCreateModal = ref(false)
 const createForm = reactive({
   name: '',
@@ -254,6 +288,15 @@ const createForm = reactive({
   tagsText: '',
 })
 
+function openCreateModal() {
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  createForm.inviterName = crm.currentUser.value.name
+  createForm.inviterDept = crm.currentUser.value.department
+  createForm.invitedAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+  showCreateModal.value = true
+}
+
 const duplicateEmailHint = computed(() => {
   const email = createForm.email.trim().toLowerCase()
   if (!email) return null
@@ -262,9 +305,26 @@ const duplicateEmailHint = computed(() => {
   )
 })
 
+const blacklistedCompanyHint = computed(() => {
+  const company = createForm.companyName.trim()
+  if (!company) return false
+  return leadsStore.isCompanyBlacklisted(company)
+})
+
 function submitCreateLead() {
   if (!createForm.name.trim() || !createForm.companyName.trim()) {
     notifyToast('请填写联系人姓名与所属公司名称', 'warning')
+    return
+  }
+  if (blacklistedCompanyHint.value) {
+    notifyToast(`黑名单拦截：「${createForm.companyName.trim()}」已被整企禁联，禁止新建线索！`, 'warning')
+    return
+  }
+  if (duplicateEmailHint.value) {
+    notifyToast(
+      `邮箱查重拦截：${createForm.email.trim()} 已存在于线索「${duplicateEmailHint.value.name}」(${duplicateEmailHint.value.leadCode})`,
+      'warning'
+    )
     return
   }
   const tags = createForm.tagsText
@@ -293,6 +353,7 @@ function submitCreateLead() {
     assignToMe: createForm.assignToMe,
     tags,
   })
+  if (!created) return
   showCreateModal.value = false
   createForm.name = ''
   createForm.gender = '未知'
@@ -351,7 +412,7 @@ function submitCreateLead() {
         <button
           v-if="!isAuditor"
           class="crm-btn crm-btn-primary"
-          @click="showCreateModal = true"
+          @click="openCreateModal"
         >
           <Plus :size="15" />
           新建个人线索
@@ -416,6 +477,22 @@ function submitCreateLead() {
         <div v-if="selectedIds.length > 0" class="lm-scope-row">
           <div class="lm-batch-bar">
             <span>已选 <strong>{{ selectedIds.length }}</strong> 人</span>
+            <button
+              v-if="!isAuditor && selectedClaimablePoolCount > 0"
+              class="crm-btn crm-btn-teal crm-btn-sm"
+              @click="handleBatchClaim"
+            >
+              <UserPlus :size="13" />
+              批量认领公海 ({{ selectedClaimablePoolCount }})
+            </button>
+            <button
+              v-if="!isAuditor && selectedAssignableCount > 0"
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="openBatchAssignModal"
+            >
+              <UserCheck :size="13" />
+              批量分配 / 转交 ({{ selectedAssignableCount }})
+            </button>
             <button class="crm-btn crm-btn-soft crm-btn-sm" @click="saveSelectedAsStaticSegment">
               <FolderPlus :size="13" />
               另存为固定客群
@@ -666,6 +743,9 @@ function submitCreateLead() {
             <div>
               <label class="lm-label">所属公司名称 *</label>
               <input v-model="createForm.companyName" class="crm-input lm-full" placeholder="如：Apex Scrap Metals" />
+              <span v-if="blacklistedCompanyHint" class="lm-dup-warn">
+                黑名单拦截：该公司处于整企禁联黑名单状态，禁止新建线索
+              </span>
             </div>
             <div>
               <label class="lm-label">所属行业</label>
@@ -748,7 +828,13 @@ function submitCreateLead() {
         </div>
         <footer class="lm-modal-foot">
           <button class="crm-btn crm-btn-outline" @click="showCreateModal = false">取消</button>
-          <button class="crm-btn crm-btn-primary" @click="submitCreateLead">保存并建档</button>
+          <button
+            class="crm-btn crm-btn-primary"
+            :disabled="Boolean(duplicateEmailHint) || blacklistedCompanyHint"
+            @click="submitCreateLead"
+          >
+            保存并建档
+          </button>
         </footer>
       </div>
     </div>
@@ -833,6 +919,54 @@ function submitCreateLead() {
           >
             <CalendarPlus :size="14" />
             确认派发 {{ batchFirstContactAudit.assignedValid }} 项首联任务
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 列表勾选：批量分配 / 转交弹窗 -->
+    <div v-if="showBatchAssignModal" class="lm-modal-backdrop" @click.self="showBatchAssignModal = false">
+      <div class="lm-modal crm-card" style="max-width: 480px;">
+        <header class="lm-modal-head">
+          <div>
+            <h3>批量分配 / 转交线索（可操作 {{ selectedAssignableCount }} 人）</h3>
+            <p>分配后记录仍保留在线索库，未结承诺待办自动同步移交至新负责人</p>
+          </div>
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="showBatchAssignModal = false">关闭</button>
+        </header>
+        <div class="lm-modal-body">
+          <div class="lm-form-grid">
+            <div class="lm-col-2">
+              <label class="lm-label">指定新负责人 *</label>
+              <select v-model="batchAssignForm.targetOwner" class="crm-select lm-full">
+                <option
+                  v-for="s in crm.staffList.filter((m) => m.role !== 'auditor')"
+                  :key="s.id"
+                  :value="s.name"
+                >
+                  {{ s.name }}（{{ s.roleLabel }} · {{ s.department }}）
+                </option>
+              </select>
+            </div>
+            <div class="lm-col-2">
+              <label class="lm-label">分配 / 转交原因</label>
+              <input
+                v-model="batchAssignForm.reason"
+                class="crm-input lm-full"
+                placeholder="如：按北美市场区域分工统一指派"
+              />
+            </div>
+          </div>
+        </div>
+        <footer class="lm-modal-foot">
+          <button class="crm-btn crm-btn-outline" @click="showBatchAssignModal = false">取消</button>
+          <button
+            class="crm-btn crm-btn-primary"
+            :disabled="selectedAssignableCount === 0"
+            @click="confirmBatchAssign"
+          >
+            <UserCheck :size="14" />
+            确认分配 {{ selectedAssignableCount }} 人给 {{ batchAssignForm.targetOwner }}
           </button>
         </footer>
       </div>

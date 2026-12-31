@@ -6,6 +6,7 @@ import {
   CalendarPlus,
   CheckCircle2,
   Copy,
+  Download,
   Eye,
   Filter,
   Mail,
@@ -111,7 +112,7 @@ interface RecipientAuditRow {
   reason: string
 }
 
-const recipientAudit = computed(() => {
+function computeRecipientAudit(leads: SharedLeadSummary[]) {
   const seenEmails = new Set<string>()
   const rows: RecipientAuditRow[] = []
   let deliverable = 0
@@ -120,7 +121,7 @@ const recipientAudit = computed(() => {
   let duplicateEmails = 0
   let missingEmail = 0
 
-  matchedLeads.value.forEach((lead) => {
+  leads.forEach((lead) => {
     const email = leadsStore.getLeadProfile(lead).email.trim()
     const lower = email.toLowerCase()
     if (leadsStore.isCompanyBlacklisted(lead.companyName)) {
@@ -150,7 +151,7 @@ const recipientAudit = computed(() => {
 
   return {
     rows,
-    matchedPersons: matchedLeads.value.length,
+    matchedPersons: leads.length,
     deliverable,
     excludedTotal: unsubscribedOrBounced + blacklisted + duplicateEmails + missingEmail,
     unsubscribedOrBounced,
@@ -158,7 +159,21 @@ const recipientAudit = computed(() => {
     duplicateEmails,
     missingEmail,
   }
-})
+}
+
+function computeFirstContactAudit(leads: SharedLeadSummary[]) {
+  let assignedValid = 0
+  let poolUnassigned = 0
+  let blacklisted = 0
+  leads.forEach((l) => {
+    if (leadsStore.isCompanyBlacklisted(l.companyName)) blacklisted += 1
+    else if (!l.ownerName) poolUnassigned += 1
+    else assignedValid += 1
+  })
+  return { assignedValid, poolUnassigned, blacklisted }
+}
+
+const recipientAudit = computed(() => computeRecipientAudit(matchedLeads.value))
 
 // 预览收件人与发信确认弹窗（PDF P4 / P17）
 const showRecipientPreview = ref(false)
@@ -167,6 +182,8 @@ const inviteTemplates = [
   'SUNSHINE 双语注册邀约函（标准版）',
   '北美废铜买家专属注册邀请 + 每日报价订阅',
   '展会后复联 & 免费发布 SUNSHINE Leads 指南',
+  '每周再生金属行情快讯 & 供需撮合推荐',
+  '沉睡未注册线索二次促活邀约函',
 ]
 
 // 批量安排首联配置弹窗（PDF P17：可配置日期/时间/主题，公海未分配对象自动跳过提示）
@@ -176,17 +193,7 @@ const firstContactForm = reactive({
   dueTime: '14:00',
   taskTitle: '',
 })
-const firstContactAudit = computed(() => {
-  let assignedValid = 0
-  let poolUnassigned = 0
-  let blacklisted = 0
-  matchedLeads.value.forEach((l) => {
-    if (leadsStore.isCompanyBlacklisted(l.companyName)) blacklisted += 1
-    else if (!l.ownerName) poolUnassigned += 1
-    else assignedValid += 1
-  })
-  return { assignedValid, poolUnassigned, blacklisted }
-})
+const firstContactAudit = computed(() => computeFirstContactAudit(matchedLeads.value))
 
 function handleExecute(action: '仅保存' | '注册邀约邮件' | '批量安排首联') {
   const finalName = segForm.name.trim() || `线索客群 (${matchedLeads.value.length}人 · ${getDynamicDateOffset(0)})`
@@ -290,9 +297,128 @@ function openBatchSnapshot(seg: LeadSegment, batchId: string, leadIds: string[])
 }
 
 function liveMatchedCount(seg: LeadSegment): number {
-  if (seg.segmentType === 'static') return seg.staticLeadIds.length
-  return leadsStore.evaluateLeadSegment(seg.conditions, seg.matchLogic).length
+  return leadsStore.getSegmentLiveLeads(seg).length
 }
+
+// 已创建客群二次执行：发起邮件营销 / 批量安排首联 / 导出当前名单 CSV
+const execEmailSeg = ref<LeadSegment | null>(null)
+const execEmailTemplate = ref(inviteTemplates[0])
+const execEmailLeads = computed(() =>
+  execEmailSeg.value ? leadsStore.getSegmentLiveLeads(execEmailSeg.value) : []
+)
+const execEmailAudit = computed(() => computeRecipientAudit(execEmailLeads.value))
+
+function openExistingEmailModal(seg: LeadSegment) {
+  execEmailSeg.value = seg
+  execEmailTemplate.value = inviteTemplates[0]
+}
+
+function confirmExistingEmail() {
+  if (!execEmailSeg.value) return
+  const ok = leadsStore.executeExistingLeadSegment({
+    segId: execEmailSeg.value.id,
+    executeAction: '注册邀约邮件',
+    templateName: execEmailTemplate.value,
+  })
+  if (ok) execEmailSeg.value = null
+}
+
+const execFirstContactSeg = ref<LeadSegment | null>(null)
+const execFirstContactForm = reactive({
+  dueDate: getDynamicDateOffset(1),
+  dueTime: '14:00',
+  taskTitle: '',
+})
+const execFirstContactLeads = computed(() =>
+  execFirstContactSeg.value ? leadsStore.getSegmentLiveLeads(execFirstContactSeg.value) : []
+)
+const execFirstContactAudit = computed(() => computeFirstContactAudit(execFirstContactLeads.value))
+
+function openExistingFirstContactModal(seg: LeadSegment) {
+  execFirstContactSeg.value = seg
+  execFirstContactForm.dueDate = getDynamicDateOffset(1)
+  execFirstContactForm.dueTime = '14:00'
+  execFirstContactForm.taskTitle = ''
+}
+
+function confirmExistingFirstContact() {
+  if (!execFirstContactSeg.value) return
+  const ok = leadsStore.executeExistingLeadSegment({
+    segId: execFirstContactSeg.value.id,
+    executeAction: '批量安排首联',
+    firstContactConfig: {
+      dueDate: execFirstContactForm.dueDate,
+      dueTime: execFirstContactForm.dueTime,
+      taskTitle: execFirstContactForm.taskTitle,
+    },
+  })
+  if (ok) execFirstContactSeg.value = null
+}
+
+function csvCell(value: string): string {
+  const s = String(value ?? '').replace(/"/g, '""')
+  return `"${s}"`
+}
+
+function exportSegmentCsv(seg: LeadSegment) {
+  const leads = leadsStore.getSegmentLiveLeads(seg)
+  if (leads.length === 0) {
+    crm.notifyToast(`客群「${seg.name}」当前无成员可导出`, 'warning')
+    return
+  }
+  const headers = [
+    '线索编号',
+    '姓名',
+    '职位',
+    '所属公司',
+    '国家/地区',
+    '关注品类',
+    '注册状态',
+    '邮箱状态',
+    '邮箱',
+    '电话',
+    '当前负责人',
+    '首次来源',
+  ]
+  const rows = leads.map((lead) => {
+    const profile = leadsStore.getLeadProfile(lead)
+    const masked = leadsStore.shouldMaskLeadForUser(lead, crm.currentUser.value)
+    return [
+      lead.leadCode,
+      lead.name,
+      lead.title,
+      lead.companyName,
+      lead.country,
+      lead.interestedMaterial,
+      lead.registerStatus,
+      lead.mailStatus,
+      maskSensitiveText(profile.email, masked),
+      maskSensitiveText(profile.phone, masked),
+      lead.ownerName || '线索公海',
+      lead.source,
+    ]
+      .map(csvCell)
+      .join(',')
+  })
+  const csvContent = '\uFEFF' + [headers.map(csvCell).join(','), ...rows].join('\r\n')
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  const safeName = seg.name.replace(/[\\/:*?"<>|]/g, '_')
+  a.href = url
+  a.download = `${safeName}_名单_${getDynamicDateOffset(0)}.csv`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+  crm.notifyToast(`已导出客群「${seg.name}」当前名单（${leads.length} 人，脱敏规则已自动生效）`)
+}
+
+// 查看当前实时成员名单弹窗（动态客群重算后可直接核对命中成员）
+const viewingLiveMembersSeg = ref<LeadSegment | null>(null)
+const viewingLiveMembers = computed(() =>
+  viewingLiveMembersSeg.value ? leadsStore.getSegmentLiveLeads(viewingLiveMembersSeg.value) : []
+)
 </script>
 
 <template>
@@ -650,6 +776,10 @@ function liveMatchedCount(seg: LeadSegment): number {
             </p>
           </div>
           <div class="lsw-seg-ops">
+            <button class="crm-btn crm-btn-outline crm-btn-sm" @click="viewingLiveMembersSeg = seg">
+              <Eye :size="12" />
+              当前成员 ({{ liveMatchedCount(seg) }})
+            </button>
             <button class="crm-btn crm-btn-outline crm-btn-sm" @click="toggleShowConditions(seg.id)">
               <Filter :size="12" />
               {{ expandedCondSegIds.includes(seg.id) ? '收起条件' : '建群条件' }}
@@ -694,6 +824,39 @@ function liveMatchedCount(seg: LeadSegment): number {
               删除
             </button>
           </div>
+        </div>
+
+        <!-- 已创建客群业务执行栏（支持固定/动态客群反复发起多波次邮件营销、批量首联与导出） -->
+        <div v-if="!seg.isArchived" class="lsw-seg-exec-bar">
+          <div class="lsw-seg-exec-btns">
+            <button
+              class="crm-btn crm-btn-primary crm-btn-sm"
+              :disabled="crm.currentUser.value.role === 'auditor' || liveMatchedCount(seg) === 0"
+              @click="openExistingEmailModal(seg)"
+            >
+              <Mail :size="13" />
+              发起邮件营销 / 注册邀约
+            </button>
+            <button
+              class="crm-btn crm-btn-soft crm-btn-sm"
+              :disabled="crm.currentUser.value.role === 'auditor' || liveMatchedCount(seg) === 0"
+              @click="openExistingFirstContactModal(seg)"
+            >
+              <CalendarPlus :size="13" />
+              批量安排首联
+            </button>
+            <button
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              :disabled="liveMatchedCount(seg) === 0"
+              @click="exportSegmentCsv(seg)"
+            >
+              <Download :size="13" />
+              导出名单 (CSV)
+            </button>
+          </div>
+          <span class="lsw-seg-exec-hint">
+            {{ seg.segmentType === 'static' ? '固定名单可反复分波次执行，每次追加独立批次统计' : '执行时按最新动态口径命中，自动去重并拦截退订/禁联' }}
+          </span>
         </div>
 
         <!-- 建群条件展开区 -->
@@ -816,6 +979,172 @@ function liveMatchedCount(seg: LeadSegment): number {
               </span>
             </div>
             <p class="lsw-pr-sub">{{ lead.companyName }} ({{ lead.country }}) · {{ lead.interestedMaterial }}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 已创建客群：二次邮件营销 / 注册邀约确认弹窗 -->
+    <div v-if="execEmailSeg" class="lsw-modal-backdrop" @click.self="execEmailSeg = null">
+      <div class="lsw-modal crm-card">
+        <header class="lsw-modal-head">
+          <div>
+            <h3>发起邮件营销 / 注册邀约 · {{ execEmailSeg.name }}</h3>
+            <p>
+              当前口径命中 {{ execEmailAudit.matchedPersons }} 人 · 拟实发 <strong>{{ execEmailAudit.deliverable }}</strong> 封 ·
+              自动剔除 {{ execEmailAudit.excludedTotal }} 人（退订/退信 {{ execEmailAudit.unsubscribedOrBounced }} · 禁联 {{ execEmailAudit.blacklisted }} · 重复邮箱 {{ execEmailAudit.duplicateEmails }} · 缺失 {{ execEmailAudit.missingEmail }}）
+            </p>
+          </div>
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="execEmailSeg = null">关闭</button>
+        </header>
+        <div class="lsw-modal-body">
+          <div class="lsw-tpl-box">
+            <label class="lsw-label">选择本波次营销 / 邀约邮件模板</label>
+            <select v-model="execEmailTemplate" class="crm-select lsw-full">
+              <option v-for="tpl in inviteTemplates" :key="tpl" :value="tpl">{{ tpl }}</option>
+            </select>
+          </div>
+          <div
+            v-for="row in execEmailAudit.rows"
+            :key="row.lead.id"
+            class="lsw-preview-row"
+            :class="{ excluded: row.status !== 'deliverable' }"
+          >
+            <div class="lsw-pr-main">
+              <strong>{{ row.lead.name }}</strong>
+              <span class="lsw-pr-code">{{ row.lead.companyName }}</span>
+              <span
+                class="crm-badge"
+                :class="row.status === 'deliverable' ? 'crm-badge-teal' : 'crm-badge-danger'"
+              >
+                {{ row.reason }}
+              </span>
+            </div>
+            <p class="lsw-pr-sub">
+              邮箱：{{ maskSensitiveText(row.email, leadsStore.shouldMaskLeadForUser(row.lead, crm.currentUser.value)) }}
+            </p>
+          </div>
+        </div>
+        <footer class="lsw-modal-foot">
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="execEmailSeg = null">取消</button>
+          <button
+            class="crm-btn crm-btn-primary crm-btn-sm"
+            :disabled="crm.currentUser.value.role === 'auditor' || execEmailAudit.deliverable === 0"
+            @click="confirmExistingEmail"
+          >
+            <Mail :size="13" />
+            确认发出本波次 {{ execEmailAudit.deliverable }} 封邮件
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 已创建客群：批量安排首联弹窗 -->
+    <div v-if="execFirstContactSeg" class="lsw-modal-backdrop" @click.self="execFirstContactSeg = null">
+      <div class="lsw-modal crm-card">
+        <header class="lsw-modal-head">
+          <div>
+            <h3>批量安排首联日程 · {{ execFirstContactSeg.name }}</h3>
+            <p>同步至各负责人 My工作台日程；同一对象同一事项自动沿用已有未结任务，不重复建单</p>
+          </div>
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="execFirstContactSeg = null">关闭</button>
+        </header>
+        <div class="lsw-modal-body">
+          <div class="lsw-form-grid">
+            <div>
+              <label class="lsw-label">计划首联日期 *</label>
+              <input v-model="execFirstContactForm.dueDate" type="date" class="crm-input lsw-full" />
+            </div>
+            <div>
+              <label class="lsw-label">计划时间 *</label>
+              <input v-model="execFirstContactForm.dueTime" type="time" class="crm-input lsw-full" />
+            </div>
+            <div class="lsw-col-2">
+              <label class="lsw-label">任务标题前缀（可选）</label>
+              <input
+                v-model="execFirstContactForm.taskTitle"
+                class="crm-input lsw-full"
+                placeholder="如：二次促活电话回访"
+              />
+            </div>
+          </div>
+
+          <div class="lsw-tpl-box">
+            <strong>本波次派单校验摘要：</strong>
+            <p class="lsw-pr-sub">
+              可派发给原负责人：<strong>{{ execFirstContactAudit.assignedValid }} 人</strong>
+              <template v-if="execFirstContactAudit.poolUnassigned > 0">
+                · 公海未分配跳过：<strong>{{ execFirstContactAudit.poolUnassigned }} 人</strong>
+              </template>
+              <template v-if="execFirstContactAudit.blacklisted > 0">
+                · 黑名单拦截：<strong>{{ execFirstContactAudit.blacklisted }} 人</strong>
+              </template>
+            </p>
+            <p v-if="execFirstContactAudit.poolUnassigned > 0" class="lsw-pool-warn">
+              <AlertTriangle :size="13" />
+              按规则（PDF P17），公海未分配线索不可直接派发首联任务，将自动跳过（请先认领或交主管指派）。
+            </p>
+          </div>
+        </div>
+        <footer class="lsw-modal-foot">
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="execFirstContactSeg = null">取消</button>
+          <button
+            class="crm-btn crm-btn-primary crm-btn-sm"
+            :disabled="execFirstContactAudit.assignedValid === 0"
+            @click="confirmExistingFirstContact"
+          >
+            <CalendarPlus :size="13" />
+            确认派发 {{ execFirstContactAudit.assignedValid }} 项首联任务
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 当前实时成员名单弹窗 -->
+    <div v-if="viewingLiveMembersSeg" class="lsw-modal-backdrop" @click.self="viewingLiveMembersSeg = null">
+      <div class="lsw-modal crm-card">
+        <header class="lsw-modal-head">
+          <div>
+            <h3>当前命中成员名单 · {{ viewingLiveMembersSeg.name }}（{{ viewingLiveMembers.length }} 人）</h3>
+            <p>
+              {{
+                viewingLiveMembersSeg.segmentType === 'dynamic'
+                  ? '动态客群实时重算结果（点击任意线索可打开 360 档案）'
+                  : '固定客群当前有效成员名单（点击任意线索可打开 360 档案）'
+              }}
+            </p>
+          </div>
+          <button class="crm-btn crm-btn-outline crm-btn-sm" @click="viewingLiveMembersSeg = null">关闭</button>
+        </header>
+        <div class="lsw-modal-body">
+          <CrmEmptyState
+            v-if="viewingLiveMembers.length === 0"
+            title="当前无命中成员"
+            description="动态客群可能因成员已转化/注册而自动移出，或固定客群尚未添加成员。"
+          />
+          <div
+            v-for="lead in viewingLiveMembers"
+            :key="lead.id"
+            class="lsw-preview-row"
+            @click="emit('openLead', lead); viewingLiveMembersSeg = null"
+          >
+            <div class="lsw-pr-main">
+              <strong>{{ lead.name }}</strong>
+              <span class="lsw-pr-code">{{ lead.leadCode }}</span>
+              <span class="crm-badge" :class="lead.registerStatus === '已注册' ? 'crm-badge-teal' : 'crm-badge-neutral'">
+                {{ lead.registerStatus }}
+              </span>
+              <span class="crm-badge" :class="lead.mailStatus === '可发送' ? 'crm-badge-info' : 'crm-badge-danger'">
+                {{ lead.mailStatus }}
+              </span>
+              <span class="crm-badge crm-badge-neutral">
+                {{ lead.ownerName || '线索公海' }}
+              </span>
+            </div>
+            <p class="lsw-pr-sub">
+              {{ lead.title }} · {{ lead.companyName }} ({{ lead.country }}) · {{ lead.interestedMaterial }} ·
+              {{ maskSensitiveText(leadsStore.getLeadProfile(lead).email, leadsStore.shouldMaskLeadForUser(lead, crm.currentUser.value)) }}
+            </p>
           </div>
         </div>
       </div>
@@ -1276,5 +1605,29 @@ function liveMatchedCount(seg: LeadSegment): number {
   color: var(--crm-danger);
   border-color: #fecaca;
   background: var(--crm-danger-soft);
+}
+
+.lsw-seg-exec-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--crm-radius-md);
+  background: var(--crm-surface-subtle);
+  border: 1px solid var(--crm-border);
+}
+
+.lsw-seg-exec-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lsw-seg-exec-hint {
+  font-size: 12px;
+  color: var(--crm-muted);
 }
 </style>

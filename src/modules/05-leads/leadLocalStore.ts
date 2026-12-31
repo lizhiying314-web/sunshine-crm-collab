@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import type { SharedLeadSummary, StaffMember } from '../../shared/types'
+import type { SharedCrmTask, SharedLeadSummary, StaffMember } from '../../shared/types'
 import { formatNowTimestamp, notifyToast, pushBusEvent, useCrmStore } from '../../shared/crmSharedStore'
 import type {
   LeadEnrichedProfile,
@@ -895,6 +895,259 @@ export function useLeadsModuleStore() {
     assignOrTransferLead(leadId, assignee, `按区域规则自动分配（${lead.country}市场主负责组）`)
   }
 
+  function releaseLeadToPool(leadId: string, reason: string): boolean {
+    const lead = crm.state.leads.find((l) => l.id === leadId)
+    if (!lead) return false
+    if (lead.convertedCompanyId) {
+      notifyToast('已转化为公司客户的线索不可退回线索公海', 'warning')
+      return false
+    }
+    if (!lead.ownerName) {
+      notifyToast('该线索当前已在「线索公海」中', 'info')
+      return false
+    }
+    if (!canAssignOrConvertLeadForUser(lead, crm.currentUser.value)) {
+      notifyToast('权限拦截：仅本人名下线索或主管/管理员可退回线索公海', 'warning')
+      return false
+    }
+    const oldOwner = lead.ownerName
+    lead.ownerName = null
+    const nowStr = formatNowTimestamp()
+    const cleanReason = reason.trim() || '主动释放回线索公海'
+
+    crm.state.tasks.forEach((t) => {
+      if (t.targetType === 'lead' && t.targetId === leadId && t.status !== 'completed') {
+        t.note = `${t.note} [线索已由 ${oldOwner} 退回公海：${cleanReason}]`
+      }
+    })
+
+    const profile = getLeadProfile(lead)
+    profile.timelines.unshift({
+      id: `lt-${Date.now()}`,
+      leadId: lead.id,
+      occurredAt: nowStr,
+      category: 'system',
+      direction: 'system',
+      actor: crm.currentUser.value.name,
+      title: `退回线索公海（原负责人：${oldOwner}）`,
+      summary: `原因：${cleanReason}。其他业务员可在公海认领并继续跟进，历史沟通记录完整保留。`,
+    })
+    profile.auditLogs.unshift({
+      id: `la-${Date.now()}`,
+      occurredAt: nowStr,
+      actor: crm.currentUser.value.name,
+      action: '退回线索公海',
+      detail: `原负责人 ${oldOwner} 释放至公海（${cleanReason}）`,
+    })
+
+    saveLocalState()
+    pushBusEvent('05 线索库', '01 My工作台', crm.currentUser.value.name, `将线索「${lead.name}」从 ${oldOwner} 退回线索公海`)
+    notifyToast(`已将「${lead.name}」退回【线索公海】，原互动记录已完整保留！`, 'info')
+    return true
+  }
+
+  function batchClaimLeadsFromPool(leadIds: string[]): number {
+    if (crm.currentUser.value.role === 'auditor') {
+      notifyToast('权限拦截：审核岗不可认领线索', 'warning')
+      return 0
+    }
+    let claimed = 0
+    let skippedOwnedOrConverted = 0
+    let skippedBlacklisted = 0
+    const myName = crm.currentUser.value.name
+    const nowStr = formatNowTimestamp()
+
+    leadIds.forEach((id) => {
+      const lead = crm.state.leads.find((l) => l.id === id)
+      if (!lead || lead.ownerName !== null || lead.convertedCompanyId) {
+        skippedOwnedOrConverted += 1
+        return
+      }
+      if (isCompanyBlacklisted(lead.companyName)) {
+        skippedBlacklisted += 1
+        return
+      }
+      lead.ownerName = myName
+      const profile = getLeadProfile(lead)
+      profile.timelines.unshift({
+        id: `lt-bclaim-${Date.now()}-${lead.id}`,
+        leadId: lead.id,
+        occurredAt: nowStr,
+        category: 'system',
+        direction: 'system',
+        actor: myName,
+        title: `批量公海认领进入「我的线索」（负责人：${myName}）`,
+        summary: '认领后联系方式已解除脱敏，自动同步首联待办至 My工作台。',
+      })
+      profile.auditLogs.unshift({
+        id: `la-bclaim-${Date.now()}-${lead.id}`,
+        occurredAt: nowStr,
+        actor: myName,
+        action: '批量公海认领',
+        detail: `归属更新为 ${myName}`,
+      })
+      crm.upsertSharedTask({
+        targetType: 'lead',
+        targetId: lead.id,
+        targetName: `${lead.name} (${lead.companyName})`,
+        contactName: lead.name,
+        taskCategory: '线索首联',
+        title: `线索首联：联系 ${lead.name}（${lead.interestedMaterial}）`,
+        dueDate: getDynamicDateOffset(1),
+        dueTime: '11:00',
+        ownerName: myName,
+        note: `05 线索库批量认领自动生成首联任务（${lead.leadCode}）`,
+      })
+      claimed += 1
+    })
+
+    if (claimed > 0) {
+      saveLocalState()
+      pushBusEvent('05 线索库', '01 My工作台', myName, `批量认领公海线索 ${claimed} 人进入「我的线索」`)
+      notifyToast(
+        `批量认领完成：成功认领 ${claimed} 人进入【我的线索】${skippedOwnedOrConverted ? `，跳过非公海/已转化 ${skippedOwnedOrConverted} 人` : ''}${skippedBlacklisted ? `，拦截黑名单 ${skippedBlacklisted} 人` : ''}！`
+      )
+    } else {
+      notifyToast('所选线索中没有可认领的公海线索（已归属他人、已转化或企业禁联）', 'warning')
+    }
+    return claimed
+  }
+
+  function batchAssignLeads(leadIds: string[], targetOwnerName: string, reason: string): number {
+    const cleanTarget = targetOwnerName.trim()
+    if (!cleanTarget) return 0
+    if (crm.currentUser.value.role === 'auditor') {
+      notifyToast('权限拦截：审核岗不可执行批量分配', 'warning')
+      return 0
+    }
+    let assigned = 0
+    let skipped = 0
+    const nowStr = formatNowTimestamp()
+    const cleanReason = reason.trim() || '批量分配/转交'
+
+    leadIds.forEach((id) => {
+      const lead = crm.state.leads.find((l) => l.id === id)
+      if (!lead || lead.convertedCompanyId || isCompanyBlacklisted(lead.companyName)) {
+        skipped += 1
+        return
+      }
+      if (!canAssignOrConvertLeadForUser(lead, crm.currentUser.value)) {
+        skipped += 1
+        return
+      }
+      const oldOwner = lead.ownerName || '线索公海'
+      lead.ownerName = cleanTarget
+
+      let movedTasks = 0
+      crm.state.tasks.forEach((t) => {
+        if (t.targetType === 'lead' && t.targetId === id && t.status !== 'completed') {
+          t.ownerName = cleanTarget
+          t.note = `${t.note} [批量分配：${oldOwner} → ${cleanTarget}，${cleanReason}]`
+          movedTasks += 1
+        }
+      })
+      if (movedTasks === 0) {
+        crm.upsertSharedTask({
+          targetType: 'lead',
+          targetId: lead.id,
+          targetName: `${lead.name} (${lead.companyName})`,
+          contactName: lead.name,
+          taskCategory: '线索首联',
+          title: `分配首联：跟进 ${lead.name}（${lead.interestedMaterial}）`,
+          dueDate: getDynamicDateOffset(1),
+          dueTime: '16:00',
+          ownerName: cleanTarget,
+          note: `由 ${crm.currentUser.value.name} 批量分配给 ${cleanTarget}`,
+        })
+      }
+
+      const profile = getLeadProfile(lead)
+      profile.timelines.unshift({
+        id: `lt-bassign-${Date.now()}-${lead.id}`,
+        leadId: lead.id,
+        occurredAt: nowStr,
+        category: 'system',
+        direction: 'system',
+        actor: crm.currentUser.value.name,
+        title: `批量分配 / 转交：${oldOwner} → ${cleanTarget}`,
+        summary: `原因：${cleanReason}，同步移交 ${movedTasks} 条未结承诺待办。`,
+      })
+      profile.auditLogs.unshift({
+        id: `la-bassign-${Date.now()}-${lead.id}`,
+        occurredAt: nowStr,
+        actor: crm.currentUser.value.name,
+        action: '批量分配/转交',
+        detail: `${oldOwner} → ${cleanTarget}`,
+      })
+      assigned += 1
+    })
+
+    if (assigned > 0) {
+      saveLocalState()
+      pushBusEvent('05 线索库', '01 My工作台', crm.currentUser.value.name, `批量将 ${assigned} 条线索分配给 ${cleanTarget}`)
+      notifyToast(
+        `批量分配完成：已将 ${assigned} 条线索分配给 ${cleanTarget}${skipped ? `（跳过无权/已转化/黑名单 ${skipped} 条）` : ''}！`
+      )
+    } else {
+      notifyToast('所选线索均不可分配（无权限、已转化或企业禁联）', 'warning')
+    }
+    return assigned
+  }
+
+  function batchScheduleFirstContactDirect(params: {
+    leads: SharedLeadSummary[]
+    dueDate: string
+    dueTime: string
+    taskTitle?: string
+  }): { created: number; reused: number; skippedPool: number } {
+    if (crm.currentUser.value.role === 'auditor') {
+      notifyToast('权限拦截：审核岗不可批量派发首联任务', 'warning')
+      return { created: 0, reused: 0, skippedPool: 0 }
+    }
+    let created = 0
+    let reused = 0
+    let skippedPool = 0
+    const customPrefix = params.taskTitle?.trim()
+
+    params.leads.forEach((lead) => {
+      if (isCompanyBlacklisted(lead.companyName)) return
+      if (!lead.ownerName) {
+        skippedPool += 1
+        return
+      }
+      const res = crm.upsertSharedTask({
+        targetType: 'lead',
+        targetId: lead.id,
+        targetName: `${lead.name} (${lead.companyName})`,
+        contactName: lead.name,
+        taskCategory: '线索首联',
+        title: customPrefix ? `${customPrefix} · ${lead.name}` : `线索首联：联系 ${lead.name}（${lead.interestedMaterial}）`,
+        dueDate: params.dueDate,
+        dueTime: params.dueTime,
+        ownerName: lead.ownerName,
+        note: `05 线索台账勾选批量安排首联（不自动生成冗余客群）`,
+      })
+      if (res.created) created += 1
+      else reused += 1
+    })
+
+    if (created > 0 || reused > 0) {
+      saveLocalState()
+      pushBusEvent(
+        '05 线索库',
+        '01 My工作台',
+        crm.currentUser.value.name,
+        `台账勾选批量安排首联：新建 ${created} 项、沿用未结待办 ${reused} 项`
+      )
+      notifyToast(
+        `批量首联派发完成：新建 ${created} 项、沿用未结待办 ${reused} 项${skippedPool ? `（${skippedPool} 位公海未分配线索已跳过）` : ''}！`
+      )
+    } else {
+      notifyToast(`无可派发首联的线索（公海未分配 ${skippedPool} 人已跳过）`, 'warning')
+    }
+    return { created, reused, skippedPool }
+  }
+
   function createNewLead(payload: {
     name: string
     gender?: '男' | '女' | '未知'
@@ -916,11 +1169,29 @@ export function useLeadsModuleStore() {
     newsSubscribed?: boolean
     assignToMe: boolean
     tags: string[]
-  }): SharedLeadSummary {
+  }): SharedLeadSummary | null {
+    if (crm.currentUser.value.role === 'auditor') {
+      notifyToast('权限拦截：审核岗不可新建线索', 'warning')
+      return null
+    }
+    if (isCompanyBlacklisted(payload.companyName)) {
+      notifyToast(`黑名单拦截：「${payload.companyName}」已被整企禁联，禁止新建线索！`, 'warning')
+      return null
+    }
+    const cleanEmail = payload.email.trim().toLowerCase()
+    if (cleanEmail) {
+      const dup = crm.state.leads.find(
+        (l) => getLeadProfile(l).email.trim().toLowerCase() === cleanEmail
+      )
+      if (dup) {
+        notifyToast(`邮箱查重拦截：${payload.email.trim()} 已存在于线索「${dup.name}」(${dup.leadCode})，请勿重复建档！`, 'warning')
+        return null
+      }
+    }
     const nowStr = formatNowTimestamp()
     const id = `lead-${Date.now()}`
     const leadCode = `LD-2026-${Math.floor(450 + Math.random() * 500)}`
-    const ownerName = payload.assignToMe && crm.currentUser.value.role !== 'auditor' ? crm.currentUser.value.name : null
+    const ownerName = payload.assignToMe ? crm.currentUser.value.name : null
     const summarySource: SharedLeadSummary['source'] =
       payload.source === '历史合规表格' ? '公开名录' : payload.source
 
@@ -1165,6 +1436,7 @@ export function useLeadsModuleStore() {
     summary: string
     demand?: string
     obstacle?: string
+    nextTaskCategory?: SharedCrmTask['taskCategory']
     nextTaskTitle?: string
     nextTaskDate?: string
     nextTaskTime?: string
@@ -1184,6 +1456,7 @@ export function useLeadsModuleStore() {
     }
 
     const taskOwner = params.nextTaskOwner?.trim() || lead.ownerName || crm.currentUser.value.name
+    const taskCategory: SharedCrmTask['taskCategory'] = params.nextTaskCategory || '常规跟进'
 
     profile.timelines.unshift({
       id: `lt-${Date.now()}`,
@@ -1197,37 +1470,91 @@ export function useLeadsModuleStore() {
       demand: params.demand?.trim() || undefined,
       obstacle: params.obstacle?.trim() || undefined,
       nextPlan: params.nextTaskDate
-        ? `${params.nextTaskDate} ${params.nextTaskTime || '10:30'} [${taskOwner}] ${params.nextTaskTitle || '跟进回访'}`
+        ? `${params.nextTaskDate} ${params.nextTaskTime || '10:30'} [${taskCategory} · ${taskOwner}] ${params.nextTaskTitle || '跟进回访'}`
         : undefined,
     })
 
+    let taskFeedback = ''
     if (params.nextTaskTitle && params.nextTaskDate) {
+      const targetTime = params.nextTaskTime || '10:30'
       const res = crm.upsertSharedTask({
         targetType: 'lead',
         targetId: lead.id,
         targetName: `${lead.name} (${lead.companyName})`,
         contactName: lead.name,
-        taskCategory: '线索首联',
+        taskCategory,
         title: params.nextTaskTitle,
         dueDate: params.nextTaskDate,
-        dueTime: params.nextTaskTime || '10:30',
+        dueTime: targetTime,
         ownerName: taskOwner,
         note: `05 线索库登记跟进后同步工作台（${lead.leadCode}）`,
       })
+      if (!res.created && (res.task.dueDate !== params.nextTaskDate || res.task.dueTime !== targetTime)) {
+        crm.rescheduleTask(res.task.id, params.nextTaskDate, targetTime, `跟进登记更新日程：${params.nextTaskTitle}`)
+        res.task.title = params.nextTaskTitle
+        res.task.ownerName = taskOwner
+        taskFeedback = `；已沿用原「${taskCategory}」待办并改期至 ${params.nextTaskDate} ${targetTime}（负责人：${taskOwner}）`
+      } else if (res.created) {
+        taskFeedback = `；已同步日程至 My工作台（${params.nextTaskDate} ${targetTime} · ${taskOwner}）`
+      } else {
+        taskFeedback = `；已沿用原「${taskCategory}」待办（${res.task.dueDate} ${res.task.dueTime} · ${res.task.ownerName}）`
+      }
       pushBusEvent(
         '05 线索库',
         '01 My工作台',
         crm.currentUser.value.name,
-        `${res.created ? '新建' : '沿用'}线索「${lead.name}」跟进日程 (${params.nextTaskDate} · 负责人：${taskOwner})`
+        `${res.created ? '新建' : '沿用并更新'}线索「${lead.name}」${taskCategory}日程 (${params.nextTaskDate} · 负责人：${taskOwner})`
       )
     }
 
     saveLocalState()
     notifyToast(
-      params.direction === 'inbound_effective'
-        ? '已记录客户有效沟通，并同步更新最近有效沟通时间！'
-        : '已记录单向触达（仅更新最近联系时间）！'
+      (params.direction === 'inbound_effective'
+        ? '已记录客户有效沟通并更新有效沟通时间'
+        : '已记录单向触达（仅更新最近联系时间）') + taskFeedback
     )
+  }
+
+  function completeLeadTask(leadId: string, taskId: string, conclusion: string) {
+    const lead = crm.state.leads.find((l) => l.id === leadId)
+    if (!lead) return
+    if (!canEditLeadForUser(lead, crm.currentUser.value)) {
+      notifyToast('权限拦截：只读视角或他人私海线索不可办结待办', 'warning')
+      return
+    }
+    const task = crm.state.tasks.find((t) => t.id === taskId)
+    if (!task) return
+    const cleanConclusion = conclusion.trim() || '已完成跟进沟通'
+    crm.completeTaskAndOptionalNext(taskId, cleanConclusion)
+
+    const profile = getLeadProfile(lead)
+    const nowStr = formatNowTimestamp()
+    profile.lastContactAt = nowStr
+    profile.timelines.unshift({
+      id: `lt-task-done-${Date.now()}`,
+      leadId: lead.id,
+      occurredAt: nowStr,
+      category: 'follow_up',
+      direction: 'inbound_effective',
+      actor: crm.currentUser.value.name,
+      title: `办结工作台日程：${task.title}`,
+      summary: cleanConclusion,
+    })
+    saveLocalState()
+    pushBusEvent('05 线索库', '01 My工作台', crm.currentUser.value.name, `办结线索「${lead.name}」待办：${task.title}`)
+  }
+
+  function rescheduleLeadTask(leadId: string, taskId: string, newDate: string, newTime: string, reason: string) {
+    const lead = crm.state.leads.find((l) => l.id === leadId)
+    if (!lead) return
+    if (!canEditLeadForUser(lead, crm.currentUser.value)) {
+      notifyToast('权限拦截：只读视角或他人私海线索不可改期待办', 'warning')
+      return
+    }
+    if (!newDate) return
+    crm.rescheduleTask(taskId, newDate, newTime || '10:30', reason.trim() || '线索详情内调整日程')
+    saveLocalState()
+    pushBusEvent('05 线索库', '01 My工作台', crm.currentUser.value.name, `将线索「${lead.name}」待办改期至 ${newDate} ${newTime || '10:30'}`)
   }
 
   function addLeadTag(leadId: string, tag: string) {
@@ -1413,6 +1740,176 @@ export function useLeadsModuleStore() {
     localState.segments.unshift(newSeg)
     saveLocalState()
     return newSeg
+  }
+
+  function getSegmentLiveLeads(seg: LeadSegment): SharedLeadSummary[] {
+    if (seg.segmentType === 'static') {
+      return seg.staticLeadIds
+        .map((id) => crm.state.leads.find((l) => l.id === id))
+        .filter((l): l is SharedLeadSummary => Boolean(l))
+    }
+    return evaluateLeadSegment(seg.conditions, seg.matchLogic)
+  }
+
+  function executeExistingLeadSegment(params: {
+    segId: string
+    executeAction: '注册邀约邮件' | '批量安排首联'
+    templateName?: string
+    firstContactConfig?: {
+      dueDate: string
+      dueTime: string
+      taskTitle?: string
+    }
+  }): boolean {
+    if (crm.currentUser.value.role === 'auditor') {
+      notifyToast('权限拦截：审核岗不可发起客群邮件营销或批量派单', 'warning')
+      return false
+    }
+    const seg = localState.segments.find((s) => s.id === params.segId)
+    if (!seg) return false
+    if (seg.isArchived) {
+      notifyToast('已归档客群不可直接执行，请先恢复为使用中客群', 'warning')
+      return false
+    }
+
+    const nowStr = formatNowTimestamp()
+    const matchedLeads = getSegmentLiveLeads(seg)
+    if (matchedLeads.length === 0) {
+      notifyToast(`客群「${seg.name}」当前无可命中线索，无法执行`, 'warning')
+      return false
+    }
+
+    // 按人去重 + 按邮箱去重，并剔除退订 / 退信 / 企业黑名单禁联地址
+    const seenEmails = new Set<string>()
+    const deliverableLeads: SharedLeadSummary[] = []
+    matchedLeads.forEach((lead) => {
+      if (lead.mailStatus !== '可发送') return
+      if (isCompanyBlacklisted(lead.companyName)) return
+      const profile = getLeadProfile(lead)
+      const email = profile.email.trim().toLowerCase()
+      if (!email || seenEmails.has(email)) return
+      seenEmails.add(email)
+      deliverableLeads.push(lead)
+    })
+
+    const waveNo = seg.batches.filter((b) => b.actionType !== '仅保存').length + 1
+
+    if (params.executeAction === '注册邀约邮件') {
+      if (deliverableLeads.length === 0) {
+        notifyToast(`客群「${seg.name}」当前无符合发送条件的有效邮箱（均已退订/退信/禁联或缺失）`, 'warning')
+        return false
+      }
+      const tplLabel = params.templateName || 'SUNSHINE 双语注册邀约函（标准版）'
+      deliverableLeads.forEach((lead) => {
+        const profile = getLeadProfile(lead)
+        profile.lastContactAt = nowStr
+        profile.timelines.unshift({
+          id: `lt-seg-${Date.now()}-${lead.id}`,
+          leadId: lead.id,
+          occurredAt: nowStr,
+          category: 'email',
+          direction: 'outbound_only',
+          actor: crm.currentUser.value.name,
+          title: `线索客群第 ${waveNo} 波次营销邮件：「${seg.name}」`,
+          summary: `[模板：${tplLabel}] 系统已向 ${profile.email} 发送营销/邀约邮件（已通过邮箱去重与退订/禁联拦截）。`,
+        })
+      })
+      seg.batches.unshift({
+        batchId: `LBATCH-${Date.now().toString().slice(-6)}`,
+        executedAt: nowStr,
+        actionType: '注册邀约邮件',
+        templateName: tplLabel,
+        matchedCount: matchedLeads.length,
+        dedupedDeliverableCount: deliverableLeads.length,
+        sentCount: deliverableLeads.length,
+        deliveredCount: deliverableLeads.length,
+        bouncedCount: 0,
+        repliedCount: 0,
+        registeredCount: 0,
+        newTasksCreated: 0,
+        reusedTasksCount: 0,
+        snapshotLeadIds: matchedLeads.map((l) => l.id),
+        nextAdvice: `第 ${waveNo} 波次：使用「${tplLabel}」按人命中 ${matchedLeads.length} 人，邮箱去重并剔除退订/黑名单后实发 ${deliverableLeads.length} 封。`,
+      })
+      seg.lastMatchedIds = matchedLeads.map((l) => l.id)
+      seg.updatedAt = nowStr
+      saveLocalState()
+      pushBusEvent(
+        '05 线索库',
+        '03 邮件',
+        crm.currentUser.value.name,
+        `已建客群「${seg.name}」发起第 ${waveNo} 波次邮件营销（命中 ${matchedLeads.length} 人，实发 ${deliverableLeads.length} 封）`
+      )
+      notifyToast(`客群「${seg.name}」第 ${waveNo} 波次邮件已发出：命中 ${matchedLeads.length} 人，去重实发 ${deliverableLeads.length} 封！`)
+      return true
+    }
+
+    // 批量安排首联
+    let createdCount = 0
+    let reusedCount = 0
+    let skippedPoolCount = 0
+    const dueDate = params.firstContactConfig?.dueDate || getDynamicDateOffset(1)
+    const dueTime = params.firstContactConfig?.dueTime || '14:00'
+    const customPrefix = params.firstContactConfig?.taskTitle?.trim()
+
+    matchedLeads.forEach((lead) => {
+      if (isCompanyBlacklisted(lead.companyName)) return
+      if (!lead.ownerName) {
+        skippedPoolCount += 1
+        return
+      }
+      const res = crm.upsertSharedTask({
+        targetType: 'lead',
+        targetId: lead.id,
+        targetName: `${lead.name} (${lead.companyName})`,
+        contactName: lead.name,
+        taskCategory: '线索首联',
+        title: customPrefix ? `${customPrefix} · ${lead.name}` : `客群首联：${seg.name} · 联系 ${lead.name}`,
+        dueDate,
+        dueTime,
+        ownerName: lead.ownerName,
+        sourceSegmentId: seg.id,
+        sourceSegmentName: seg.name,
+        note: `来自线索客群「${seg.name}」第 ${waveNo} 波次批量安排首联`,
+      })
+      if (res.created) createdCount += 1
+      else reusedCount += 1
+    })
+
+    if (createdCount === 0 && reusedCount === 0) {
+      notifyToast(`客群「${seg.name}」无已分配且未禁联的线索可派单（公海未分配 ${skippedPoolCount} 人已跳过）`, 'warning')
+      return false
+    }
+
+    seg.batches.unshift({
+      batchId: `LBATCH-${Date.now().toString().slice(-6)}`,
+      executedAt: nowStr,
+      actionType: '批量安排首联',
+      matchedCount: matchedLeads.length,
+      dedupedDeliverableCount: deliverableLeads.length,
+      sentCount: 0,
+      deliveredCount: 0,
+      bouncedCount: 0,
+      repliedCount: 0,
+      registeredCount: 0,
+      newTasksCreated: createdCount,
+      reusedTasksCount: reusedCount,
+      snapshotLeadIds: matchedLeads.map((l) => l.id),
+      nextAdvice: `第 ${waveNo} 波次：新建首联日程 ${createdCount} 项、沿用未结待办 ${reusedCount} 项${skippedPoolCount ? `；另有 ${skippedPoolCount} 位公海未分配线索已按规则跳过` : ''}。`,
+    })
+    seg.lastMatchedIds = matchedLeads.map((l) => l.id)
+    seg.updatedAt = nowStr
+    saveLocalState()
+    pushBusEvent(
+      '05 线索库',
+      '01 My工作台',
+      crm.currentUser.value.name,
+      `已建客群「${seg.name}」第 ${waveNo} 波次批量安排首联：新建 ${createdCount} 项、沿用 ${reusedCount} 项`
+    )
+    notifyToast(
+      `客群「${seg.name}」第 ${waveNo} 波次首联已派发：新建 ${createdCount} 项，沿用 ${reusedCount} 项${skippedPoolCount ? `（${skippedPoolCount} 位公海未分配线索已跳过）` : ''}！`
+    )
+    return true
   }
 
   function refreshDynamicLeadSegment(segId: string) {
@@ -1818,14 +2315,22 @@ export function useLeadsModuleStore() {
     claimLeadFromPool,
     assignOrTransferLead,
     autoAssignLeadByRule,
+    releaseLeadToPool,
+    batchClaimLeadsFromPool,
+    batchAssignLeads,
+    batchScheduleFirstContactDirect,
     createNewLead,
     batchImportLeads,
     updateLeadProfile,
     sendQuickEmailToLead,
     recordLeadFollowUp,
+    completeLeadTask,
+    rescheduleLeadTask,
     addLeadTag,
     removeLeadTag,
     saveLeadSegmentAndExecute,
+    getSegmentLiveLeads,
+    executeExistingLeadSegment,
     refreshDynamicLeadSegment,
     renameLeadSegment,
     duplicateLeadSegment,

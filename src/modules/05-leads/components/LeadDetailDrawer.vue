@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   Activity,
   ArrowRightLeft,
@@ -20,7 +20,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-vue-next'
-import type { SharedLeadSummary } from '../../../shared/types'
+import type { SharedCrmTask, SharedLeadSummary } from '../../../shared/types'
 import { maskSensitiveText, useCrmStore } from '../../../shared/crmSharedStore'
 import { getDynamicDateOffset, useLeadsModuleStore } from '../leadLocalStore'
 import type { LeadTimelineItem } from '../leadTypes'
@@ -164,11 +164,71 @@ const followForm = reactive({
   demand: '',
   obstacle: '',
   createNextTask: true,
+  nextTaskCategory: '常规跟进' as SharedCrmTask['taskCategory'],
   nextTaskTitle: '',
   nextTaskDate: getDynamicDateOffset(1),
   nextTaskTime: '10:30',
   nextTaskOwner: props.lead.ownerName || crm.currentUser.value.name,
 })
+
+watch(
+  [() => props.lead.id, () => props.lead.ownerName, () => crm.currentUser.value.name],
+  () => {
+    followForm.nextTaskOwner = props.lead.ownerName || crm.currentUser.value.name
+  }
+)
+
+// 关联日程行内办结 / 改期状态
+const activeTaskAction = ref<{
+  taskId: string
+  mode: 'complete' | 'reschedule'
+  conclusion: string
+  newDate: string
+  newTime: string
+  reason: string
+} | null>(null)
+
+function openCompleteTask(t: SharedCrmTask) {
+  activeTaskAction.value = {
+    taskId: t.id,
+    mode: 'complete',
+    conclusion: '',
+    newDate: t.dueDate,
+    newTime: t.dueTime,
+    reason: '',
+  }
+}
+
+function openRescheduleTask(t: SharedCrmTask) {
+  activeTaskAction.value = {
+    taskId: t.id,
+    mode: 'reschedule',
+    conclusion: '',
+    newDate: getDynamicDateOffset(2),
+    newTime: t.dueTime || '10:30',
+    reason: '',
+  }
+}
+
+function confirmTaskAction() {
+  if (!activeTaskAction.value) return
+  if (activeTaskAction.value.mode === 'complete') {
+    leadsStore.completeLeadTask(
+      props.lead.id,
+      activeTaskAction.value.taskId,
+      activeTaskAction.value.conclusion || '已完成跟进沟通'
+    )
+  } else {
+    leadsStore.rescheduleLeadTask(
+      props.lead.id,
+      activeTaskAction.value.taskId,
+      activeTaskAction.value.newDate,
+      activeTaskAction.value.newTime,
+      activeTaskAction.value.reason || '线索详情内调整日程'
+    )
+  }
+  activeTaskAction.value = null
+}
 
 const linkedCompany = computed(() =>
   props.lead.convertedCompanyId
@@ -192,7 +252,11 @@ function handleAddTag() {
 }
 
 function handleTransfer() {
-  leadsStore.assignOrTransferLead(props.lead.id, transferTarget.value, transferReason.value || '手工分配/转交')
+  if (transferTarget.value === '__POOL__') {
+    leadsStore.releaseLeadToPool(props.lead.id, transferReason.value || '退回线索公海')
+  } else {
+    leadsStore.assignOrTransferLead(props.lead.id, transferTarget.value, transferReason.value || '手工分配/转交')
+  }
   showTransferBox.value = false
   transferReason.value = ''
 }
@@ -207,6 +271,7 @@ function handleSubmitFollowUp() {
     summary: followForm.summary.trim(),
     demand: followForm.demand.trim() || undefined,
     obstacle: followForm.obstacle.trim() || undefined,
+    nextTaskCategory: followForm.createNextTask ? followForm.nextTaskCategory : undefined,
     nextTaskTitle: followForm.createNextTask ? followForm.nextTaskTitle.trim() || `跟进 ${props.lead.name}` : undefined,
     nextTaskDate: followForm.createNextTask ? followForm.nextTaskDate : undefined,
     nextTaskTime: followForm.createNextTask ? followForm.nextTaskTime : undefined,
@@ -311,7 +376,7 @@ function handleSubmitFollowUp() {
             </button>
           </div>
 
-          <!-- 分配 / 转交面板 -->
+          <!-- 分配 / 转交 / 退回公海面板 -->
           <div v-if="showTransferBox && canAssignOrConvert" class="ldd-transfer-box">
             <select v-model="transferTarget" class="crm-select">
               <option
@@ -321,11 +386,14 @@ function handleSubmitFollowUp() {
               >
                 {{ s.name }}（{{ s.roleLabel }}）
               </option>
+              <option v-if="lead.ownerName !== null" value="__POOL__">
+                退回「线索公海」（释放归属）
+              </option>
             </select>
             <input
               v-model="transferReason"
               class="crm-input"
-              placeholder="分配或转交原因（保留原承诺待办）"
+              :placeholder="transferTarget === '__POOL__' ? '退回公海原因（原沟通记录完整保留）' : '分配或转交原因（保留原承诺待办）'"
             />
             <button class="crm-btn crm-btn-primary crm-btn-sm" @click="handleTransfer">确认</button>
           </div>
@@ -603,14 +671,22 @@ function handleSubmitFollowUp() {
               />
               <label class="ldd-check">
                 <input v-model="followForm.createNextTask" type="checkbox" />
-                <span>同步安排下一步日程至「01 My工作台 → 我的日程」（同一事项自动沿用防重）</span>
+                <span>同步安排下一步日程至「01 My工作台 → 我的日程」（同类别未结事项自动沿用并同步改期）</span>
               </label>
-              <div v-if="followForm.createNextTask" class="ldd-form-row-4">
+              <div v-if="followForm.createNextTask" class="ldd-form-row">
+                <select v-model="followForm.nextTaskCategory" class="crm-select" title="日程类别">
+                  <option value="常规跟进">日程类别：常规跟进</option>
+                  <option value="线索首联">日程类别：线索首联</option>
+                  <option value="客户回信">日程类别：客户回信</option>
+                  <option value="认证补件">日程类别：认证补件</option>
+                </select>
                 <input
                   v-model="followForm.nextTaskTitle"
                   class="crm-input"
                   placeholder="下一步待办标题"
                 />
+              </div>
+              <div v-if="followForm.createNextTask" class="ldd-form-row-3">
                 <select v-model="followForm.nextTaskOwner" class="crm-select" title="指定任务负责人">
                   <option
                     v-for="s in crm.staffList.filter((m) => m.role !== 'auditor')"
@@ -636,22 +712,64 @@ function handleSubmitFollowUp() {
             </div>
           </div>
 
-          <!-- 关联的共享任务 -->
+          <!-- 关联的共享任务（支持行内直接办结 / 改期，实时同步至 01 My工作台） -->
           <div class="ldd-card">
             <h4>关联工作台日程（共 {{ leadTasks.length }} 条）</h4>
             <div v-if="leadTasks.length === 0" class="ldd-empty-inline">暂无关联日程任务</div>
             <div v-else class="ldd-task-list">
-              <div v-for="t in leadTasks" :key="t.id" class="ldd-task-row">
-                <div>
-                  <strong>{{ t.title }}</strong>
-                  <p>{{ t.dueDate }} {{ t.dueTime }} · 负责人：{{ t.ownerName }} · {{ t.note }}</p>
+              <div v-for="t in leadTasks" :key="t.id" class="ldd-task-item">
+                <div class="ldd-task-row">
+                  <div>
+                    <div class="ldd-task-title-line">
+                      <strong>{{ t.title }}</strong>
+                      <span class="crm-badge crm-badge-neutral">{{ t.taskCategory }}</span>
+                    </div>
+                    <p>{{ t.dueDate }} {{ t.dueTime }} · 负责人：{{ t.ownerName }} · {{ t.note }}</p>
+                  </div>
+                  <div class="ldd-task-right">
+                    <span
+                      class="crm-badge"
+                      :class="t.status === 'completed' ? 'crm-badge-teal' : t.status === 'overdue' ? 'crm-badge-danger' : 'crm-badge-brand'"
+                    >
+                      {{ t.status === 'completed' ? '已办结' : t.status === 'overdue' ? '已逾期' : '待跟进' }}
+                    </span>
+                    <template v-if="canEdit && t.status !== 'completed'">
+                      <button class="crm-btn crm-btn-teal crm-btn-sm" @click="openCompleteTask(t)">
+                        办结
+                      </button>
+                      <button class="crm-btn crm-btn-outline crm-btn-sm" @click="openRescheduleTask(t)">
+                        改期
+                      </button>
+                    </template>
+                  </div>
                 </div>
-                <span
-                  class="crm-badge"
-                  :class="t.status === 'completed' ? 'crm-badge-teal' : t.status === 'overdue' ? 'crm-badge-danger' : 'crm-badge-brand'"
+                <div
+                  v-if="activeTaskAction && activeTaskAction.taskId === t.id"
+                  class="ldd-task-inline-editor"
                 >
-                  {{ t.status === 'completed' ? '已办结' : t.status === 'overdue' ? '已逾期' : '待跟进' }}
-                </span>
+                  <template v-if="activeTaskAction.mode === 'complete'">
+                    <input
+                      v-model="activeTaskAction.conclusion"
+                      class="crm-input"
+                      placeholder="填写办结结论（如：已完成报价确认，客户准备注册）"
+                      style="flex: 1;"
+                    />
+                    <button class="crm-btn crm-btn-teal crm-btn-sm" @click="confirmTaskAction">确认办结</button>
+                    <button class="crm-btn crm-btn-outline crm-btn-sm" @click="activeTaskAction = null">取消</button>
+                  </template>
+                  <template v-else>
+                    <input v-model="activeTaskAction.newDate" type="date" class="crm-input" />
+                    <input v-model="activeTaskAction.newTime" type="time" class="crm-input" />
+                    <input
+                      v-model="activeTaskAction.reason"
+                      class="crm-input"
+                      placeholder="改期原因（如：客户出差顺延）"
+                      style="flex: 1;"
+                    />
+                    <button class="crm-btn crm-btn-primary crm-btn-sm" @click="confirmTaskAction">确认改期</button>
+                    <button class="crm-btn crm-btn-outline crm-btn-sm" @click="activeTaskAction = null">取消</button>
+                  </template>
+                </div>
               </div>
             </div>
           </div>
@@ -1355,5 +1473,43 @@ function handleSubmitFollowUp() {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.ldd-form-row-3 {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 0.8fr;
+  gap: 8px;
+}
+
+.ldd-task-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ldd-task-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ldd-task-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.ldd-task-inline-editor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--crm-radius-md);
+  background: var(--crm-bg-subtle);
+  border: 1px solid var(--crm-border);
 }
 </style>
