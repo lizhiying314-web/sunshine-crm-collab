@@ -15,7 +15,9 @@ import {
   MailCheck,
   MailWarning,
   Paperclip,
+  Pencil,
   Reply,
+  RotateCcw,
   Search,
   Send,
   ShieldAlert,
@@ -35,6 +37,7 @@ import {
   useCrmStore,
 } from '../../../shared/crmSharedStore'
 import { CrmEmptyState } from '../../../shared/ui'
+import ConfirmDialog from './ConfirmDialog.vue'
 
 const props = defineProps<{
   mailboxes: MailboxAccount[]
@@ -56,6 +59,8 @@ const emit = defineEmits<{
   (e: 'markFollowupDone', threadId: string): void
   (e: 'markEffectiveInbound', threadId: string): void
   (e: 'createFollowupTask', thread: MailThread): void
+  (e: 'deleteThread', threadId: string, mode: 'trash' | 'permanent'): void
+  (e: 'restoreThread', threadId: string): void
 }>()
 
 const store = useCrmStore()
@@ -64,9 +69,14 @@ const searchKeyword = ref('')
 const filterOutNoise = ref(true) // 过滤退信、退订与自动回复（PDF P7）
 const previewAttachment = ref<MailAttachment | null>(null)
 
-// 人工归属确认选择 state
+// 人工归属确认 / 编辑归属 state
 const conflictCompanyPick = ref('')
 const conflictDealPick = ref('')
+const editingAttributionThreadId = ref<string | null>(null)
+const editCompanyPick = ref('')
+const editContactPick = ref('')
+const editDealPick = ref('')
+const pendingPermanentDeleteThread = ref<MailThread | null>(null)
 
 const crossFolders: { key: CrossBoxFolder; label: string; icon: any }[] = [
   { key: 'inbox', label: '全部收件', icon: Inbox },
@@ -185,6 +195,62 @@ function submitConflictConfirm(thread: MailThread) {
   )
   conflictCompanyPick.value = ''
   conflictDealPick.value = ''
+}
+
+function toggleEditAttribution(thread: MailThread) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗仅查阅审批资料，不可编辑邮件归属', 'warning')
+    return
+  }
+  if (editingAttributionThreadId.value === thread.id) {
+    editingAttributionThreadId.value = null
+    return
+  }
+  editingAttributionThreadId.value = thread.id
+  editCompanyPick.value = thread.matchedCompanyId || ''
+  editContactPick.value = thread.matchedContactName || ''
+  editDealPick.value = thread.matchedDealTitle || ''
+}
+
+function onEditCompanyChange() {
+  const comp = store.state.companies.find((c) => c.id === editCompanyPick.value)
+  if (comp && !editContactPick.value.trim()) {
+    editContactPick.value = comp.contacts[0]?.name || ''
+  }
+}
+
+function submitEditAttribution(thread: MailThread) {
+  if (!editCompanyPick.value) {
+    notifyToast('请选择要归属的公司客户', 'warning')
+    return
+  }
+  const comp = store.state.companies.find((c) => c.id === editCompanyPick.value)
+  emit(
+    'confirmAttribution',
+    thread.id,
+    editCompanyPick.value,
+    editContactPick.value.trim() || comp?.contacts[0]?.name || '主联系人',
+    editDealPick.value.trim()
+  )
+  editingAttributionThreadId.value = null
+}
+
+function handleTrashOrPermanentDelete(thread: MailThread) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗不可删除邮件', 'warning')
+    return
+  }
+  if (thread.folder === 'Trash' || thread.folder === 'Drafts') {
+    pendingPermanentDeleteThread.value = thread
+    return
+  }
+  emit('deleteThread', thread.id, 'trash')
+}
+
+function confirmPermanentDeleteThread() {
+  if (!pendingPermanentDeleteThread.value) return
+  emit('deleteThread', pendingPermanentDeleteThread.value.id, 'permanent')
+  pendingPermanentDeleteThread.value = null
 }
 
 function simulateDownload(att: MailAttachment) {
@@ -395,8 +461,76 @@ function simulateDownload(att: MailAttachment) {
             >
               <CalendarPlus :size="14" /> 转为跟进任务
             </button>
+            <button
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="toggleEditAttribution(activeThread)"
+            >
+              <Pencil :size="14" /> 编辑归属
+            </button>
+            <button
+              v-if="activeThread.folder === 'Trash'"
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="emit('restoreThread', activeThread.id)"
+            >
+              <RotateCcw :size="14" /> 恢复至收件箱
+            </button>
+            <button
+              class="crm-btn crm-btn-danger crm-btn-sm"
+              @click="handleTrashOrPermanentDelete(activeThread)"
+            >
+              <Trash2 :size="14" />
+              {{ activeThread.folder === 'Trash' || activeThread.folder === 'Drafts' ? '彻底删除' : '删除' }}
+            </button>
           </div>
         </header>
+
+        <!-- 编辑邮件归属条（支持调整公司、联系人和关联商机） -->
+        <div
+          v-if="editingAttributionThreadId === activeThread.id"
+          class="edit-attr-banner"
+        >
+          <div class="ea-title">
+            <Pencil :size="14" />
+            <strong>编辑邮件归属</strong>
+            <span class="ea-hint">调整后将同步归档至目标公司跟进动态</span>
+          </div>
+          <div class="ea-controls">
+            <select v-model="editCompanyPick" class="crm-select" @change="onEditCompanyChange">
+              <option value="">-- 请选择归属公司 --</option>
+              <option
+                v-for="comp in store.state.companies.filter((c) => !c.isBlacklisted)"
+                :key="comp.id"
+                :value="comp.id"
+              >
+                {{ comp.name }}
+              </option>
+            </select>
+            <input
+              v-model="editContactPick"
+              class="crm-input"
+              placeholder="联系人姓名"
+            />
+            <input
+              v-model="editDealPick"
+              class="crm-input"
+              placeholder="可选：关联商机名称"
+            />
+            <div class="ea-btns">
+              <button
+                class="crm-btn crm-btn-primary crm-btn-sm"
+                @click="submitEditAttribution(activeThread)"
+              >
+                保存归属
+              </button>
+              <button
+                class="crm-btn crm-btn-outline crm-btn-sm"
+                @click="editingAttributionThreadId = null"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
 
         <!-- 手写批注红线：公用邮箱或同一人代表多家公司，须先人工确认本次归属 -->
         <div v-if="activeThread.attributionStatus === 'pending_confirm'" class="conflict-banner">
@@ -512,6 +646,16 @@ function simulateDownload(att: MailAttachment) {
         </div>
       </div>
     </div>
+
+    <ConfirmDialog
+      :open="Boolean(pendingPermanentDeleteThread)"
+      title="确认彻底删除邮件"
+      :description="`确定彻底删除「${pendingPermanentDeleteThread?.subject || ''}」？彻底删除后无法从已删除/草稿箱恢复。`"
+      confirm-text="彻底删除"
+      tone="danger"
+      @confirm="confirmPermanentDeleteThread"
+      @cancel="pendingPermanentDeleteThread = null"
+    />
   </div>
 </template>
 
@@ -814,6 +958,44 @@ function simulateDownload(att: MailAttachment) {
   flex-wrap: wrap;
 }
 
+.edit-attr-banner {
+  margin: 14px 20px 0;
+  padding: 12px 16px;
+  border-radius: var(--crm-radius-md);
+  background: var(--crm-bg-subtle);
+  border: 1px solid var(--crm-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ea-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--crm-ink);
+  flex-wrap: wrap;
+}
+
+.ea-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--crm-text-muted);
+}
+
+.ea-controls {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.ea-btns {
+  display: flex;
+  gap: 6px;
+}
+
 .conflict-banner {
   margin: 14px 20px 0;
   padding: 14px 16px;
@@ -994,7 +1176,8 @@ function simulateDownload(att: MailAttachment) {
   .mail-workspace {
     grid-template-columns: 210px 290px minmax(0, 1fr);
   }
-  .cb-controls {
+  .cb-controls,
+  .ea-controls {
     grid-template-columns: 1fr;
   }
 }

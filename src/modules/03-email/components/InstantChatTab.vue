@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   Building2,
   CalendarPlus,
   CheckCheck,
   Info,
   MessageCircle,
+  Pencil,
   Send,
+  Trash2,
+  X,
 } from 'lucide-vue-next'
 import type { InstantChannel, InstantChatSession } from '../emailTypes'
 import {
@@ -15,6 +18,7 @@ import {
   useCrmStore,
 } from '../../../shared/crmSharedStore'
 import { CrmEmptyState } from '../../../shared/ui'
+import ConfirmDialog from './ConfirmDialog.vue'
 
 const props = defineProps<{
   sessions: InstantChatSession[]
@@ -22,6 +26,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'sendChat', sessionId: string, text: string): void
+  (e: 'updateSession', session: InstantChatSession): void
+  (e: 'deleteSession', sessionId: string): void
 }>()
 
 const store = useCrmStore()
@@ -29,6 +35,17 @@ const store = useCrmStore()
 const channelFilter = ref<'all' | InstantChannel>('all')
 const selectedSessionId = ref<string>(props.sessions[0]?.id || '')
 const replyDraft = ref('')
+
+const showEditModal = ref(false)
+const pendingDeleteSession = ref<InstantChatSession | null>(null)
+const editForm = reactive({
+  id: '',
+  channel: 'WhatsApp' as InstantChannel,
+  channelAccount: '',
+  companyId: '',
+  contactName: '',
+  authScopeNote: '',
+})
 
 const filteredSessions = computed(() => {
   if (channelFilter.value === 'all') return props.sessions
@@ -38,6 +55,63 @@ const filteredSessions = computed(() => {
 const activeSession = computed(
   () => props.sessions.find((s) => s.id === selectedSessionId.value) || filteredSessions.value[0] || null
 )
+
+watch(
+  () => props.sessions.length,
+  () => {
+    if (!props.sessions.some((s) => s.id === selectedSessionId.value)) {
+      selectedSessionId.value = props.sessions[0]?.id || ''
+    }
+  }
+)
+
+function openEditBinding(session: InstantChatSession) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗仅查阅审批资料，不可编辑会话绑定', 'warning')
+    return
+  }
+  editForm.id = session.id
+  editForm.channel = session.channel
+  editForm.channelAccount = session.channelAccount
+  editForm.companyId = session.companyId
+  editForm.contactName = session.contactName
+  editForm.authScopeNote = session.authScopeNote
+  showEditModal.value = true
+}
+
+function submitEditBinding() {
+  if (!editForm.companyId || !editForm.contactName.trim() || !editForm.channelAccount.trim()) {
+    notifyToast('请完整填写绑定公司、联系人与渠道账号', 'warning')
+    return
+  }
+  const target = props.sessions.find((s) => s.id === editForm.id)
+  if (!target) return
+  const comp = store.state.companies.find((c) => c.id === editForm.companyId)
+  emit('updateSession', {
+    ...target,
+    channel: editForm.channel,
+    channelAccount: editForm.channelAccount.trim(),
+    companyId: editForm.companyId,
+    companyName: comp?.name || target.companyName,
+    contactName: editForm.contactName.trim(),
+    authScopeNote: editForm.authScopeNote.trim() || target.authScopeNote,
+  })
+  showEditModal.value = false
+}
+
+function requestDeleteSession(session: InstantChatSession) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗不可删除会话记录', 'warning')
+    return
+  }
+  pendingDeleteSession.value = session
+}
+
+function confirmDeleteSession() {
+  if (!pendingDeleteSession.value) return
+  emit('deleteSession', pendingDeleteSession.value.id)
+  pendingDeleteSession.value = null
+}
 
 function handleSend() {
   if (!activeSession.value || !replyDraft.value.trim()) return
@@ -151,12 +225,26 @@ function createTaskFromChat(session: InstantChatSession) {
               <span>接入授权范围说明：{{ activeSession.authScopeNote }}（按天展开聊天，自动合并重复同步消息）</span>
             </div>
           </div>
-          <button
-            class="crm-btn crm-btn-outline crm-btn-sm"
-            @click="createTaskFromChat(activeSession)"
-          >
-            <CalendarPlus :size="14" /> 转为跟进任务
-          </button>
+          <div class="ch-actions">
+            <button
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="openEditBinding(activeSession)"
+            >
+              <Pencil :size="14" /> 编辑绑定
+            </button>
+            <button
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="createTaskFromChat(activeSession)"
+            >
+              <CalendarPlus :size="14" /> 转为跟进任务
+            </button>
+            <button
+              class="crm-btn crm-btn-danger crm-btn-sm"
+              @click="requestDeleteSession(activeSession)"
+            >
+              <Trash2 :size="14" /> 删除会话
+            </button>
+          </div>
         </header>
 
         <div class="chat-body">
@@ -198,6 +286,74 @@ function createTaskFromChat(session: InstantChatSession) {
         </footer>
       </template>
     </section>
+
+    <!-- 编辑会话绑定弹窗 -->
+    <div v-if="showEditModal" class="chat-modal-backdrop" @click.self="showEditModal = false">
+      <div class="chat-modal crm-card">
+        <header class="cm-head">
+          <h3>编辑即时会话绑定</h3>
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="showEditModal = false">
+            <X :size="13" /> 关闭
+          </button>
+        </header>
+        <div class="cm-form">
+          <div class="cm-row-2">
+            <label class="cm-field">
+              <span>渠道类型</span>
+              <select v-model="editForm.channel" class="crm-select">
+                <option value="WhatsApp">WhatsApp</option>
+                <option value="微信">微信</option>
+                <option value="官网咨询">官网咨询</option>
+              </select>
+            </label>
+            <label class="cm-field">
+              <span>渠道账号</span>
+              <input v-model="editForm.channelAccount" class="crm-input" />
+            </label>
+          </div>
+          <div class="cm-row-2">
+            <label class="cm-field">
+              <span>绑定公司客户</span>
+              <select v-model="editForm.companyId" class="crm-select">
+                <option
+                  v-for="comp in store.state.companies.filter((c) => !c.isBlacklisted)"
+                  :key="comp.id"
+                  :value="comp.id"
+                >
+                  {{ comp.name }}
+                </option>
+              </select>
+            </label>
+            <label class="cm-field">
+              <span>联系人姓名</span>
+              <input v-model="editForm.contactName" class="crm-input" />
+            </label>
+          </div>
+          <label class="cm-field">
+            <span>渠道授权范围说明</span>
+            <input v-model="editForm.authScopeNote" class="crm-input" />
+          </label>
+        </div>
+        <footer class="cm-foot">
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="showEditModal = false">
+            取消
+          </button>
+          <button type="button" class="crm-btn crm-btn-primary crm-btn-sm" @click="submitEditBinding">
+            保存修改
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <ConfirmDialog
+      :open="Boolean(pendingDeleteSession)"
+      title="确认删除即时会话"
+      :description="`确定删除「${pendingDeleteSession?.companyName || ''} · ${pendingDeleteSession?.contactName || ''}」的 ${pendingDeleteSession?.channel || ''} 会话窗口？已同步写入公司档案时间线的历史记录会保留。`"
+      confirm-text="确认删除"
+      tone="danger"
+      @confirm="confirmDeleteSession"
+      @cancel="pendingDeleteSession = null"
+    />
   </div>
 </template>
 
@@ -307,6 +463,75 @@ function createTaskFromChat(session: InstantChatSession) {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chat-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: var(--crm-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.chat-modal {
+  width: min(560px, 100%);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: var(--crm-shadow-md);
+}
+
+.cm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cm-head h3 {
+  font-size: 16px;
+  color: var(--crm-ink);
+}
+
+.cm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cm-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.cm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cm-field span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--crm-text-secondary);
+}
+
+.cm-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .ch-title-row {

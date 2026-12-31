@@ -1,21 +1,24 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   Building2,
   CalendarPlus,
   CheckCircle2,
   Clock,
-  Mail,
+  Pencil,
+  Plus,
   Send,
   ShieldAlert,
+  Trash2,
   Users,
+  X,
 } from 'lucide-vue-next'
 import type {
+  BilingualTemplate,
   CampaignRecipientSnapshot,
   EmailCampaignBatch,
   MailboxAccount,
 } from '../emailTypes'
-import { BILINGUAL_TEMPLATES } from '../localMock'
 import {
   evaluateSegmentCompanies,
   formatNowTimestamp,
@@ -25,15 +28,21 @@ import {
   shouldMaskCompanyForUser,
   useCrmStore,
 } from '../../../shared/crmSharedStore'
+import ConfirmDialog from './ConfirmDialog.vue'
 
 const props = defineProps<{
   mailboxes: MailboxAccount[]
   batches: EmailCampaignBatch[]
+  templates: BilingualTemplate[]
 }>()
 
 const emit = defineEmits<{
   (e: 'createBatch', batch: EmailCampaignBatch): void
   (e: 'simulateReplyToTask', batchId: string, recipientEmail: string): void
+  (e: 'saveTemplate', template: BilingualTemplate, isNew: boolean): void
+  (e: 'deleteTemplate', templateId: string): void
+  (e: 'updateBatch', batchId: string, patch: { segmentName: string; timezoneStrategy: string }): void
+  (e: 'deleteBatch', batchId: string): void
 }>()
 
 const store = useCrmStore()
@@ -45,10 +54,28 @@ const form = reactive({
   segmentId: store.state.companySegments[0]?.id || '',
   leadSegmentId: 'lead-seg-us-copper',
   mailboxId: connectedMailboxes.value[0]?.id || '',
-  templateId: BILINGUAL_TEMPLATES[1].id,
+  templateId: props.templates[1]?.id || props.templates[0]?.id || '',
   languageMode: 'bilingual' as 'bilingual' | 'en' | 'zh',
   timezoneStrategy: '按客户当地时间 09:00~11:30 错峰投递',
 })
+
+watch(
+  () => props.templates.length,
+  () => {
+    if (!props.templates.some((t) => t.id === form.templateId)) {
+      form.templateId = props.templates[0]?.id || ''
+    }
+  }
+)
+
+watch(
+  () => connectedMailboxes.value.map((m) => m.id).join(','),
+  () => {
+    if (!connectedMailboxes.value.some((m) => m.id === form.mailboxId)) {
+      form.mailboxId = connectedMailboxes.value[0]?.id || ''
+    }
+  }
+)
 
 const leadSegments = computed(() => [
   {
@@ -68,8 +95,130 @@ const selectedMailbox = computed(
 )
 
 const selectedTemplate = computed(
-  () => BILINGUAL_TEMPLATES.find((t) => t.id === form.templateId) || BILINGUAL_TEMPLATES[0]
+  () => props.templates.find((t) => t.id === form.templateId) || props.templates[0]
 )
+
+// 双语营销模板 新建 / 编辑 / 删除
+const showTemplateModal = ref(false)
+const templateIsNew = ref(false)
+const templateForm = reactive<BilingualTemplate>({
+  id: '',
+  name: '',
+  category: '注册邀约',
+  subjectEn: '',
+  subjectZh: '',
+  bodyEn: '',
+  bodyZh: '',
+})
+const pendingDeleteTemplate = ref<BilingualTemplate | null>(null)
+
+function ensureCanEditMarketing(): boolean {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗仅查阅审批资料，不可编辑营销模板或批次', 'warning')
+    return false
+  }
+  return true
+}
+
+function openCreateTemplate() {
+  if (!ensureCanEditMarketing()) return
+  templateIsNew.value = true
+  templateForm.id = `tpl-${Date.now()}`
+  templateForm.name = ''
+  templateForm.category = '注册邀约'
+  templateForm.subjectEn = ''
+  templateForm.subjectZh = ''
+  templateForm.bodyEn = ''
+  templateForm.bodyZh = ''
+  showTemplateModal.value = true
+}
+
+function openEditTemplate() {
+  if (!ensureCanEditMarketing() || !selectedTemplate.value) return
+  templateIsNew.value = false
+  templateForm.id = selectedTemplate.value.id
+  templateForm.name = selectedTemplate.value.name
+  templateForm.category = selectedTemplate.value.category
+  templateForm.subjectEn = selectedTemplate.value.subjectEn
+  templateForm.subjectZh = selectedTemplate.value.subjectZh
+  templateForm.bodyEn = selectedTemplate.value.bodyEn
+  templateForm.bodyZh = selectedTemplate.value.bodyZh
+  showTemplateModal.value = true
+}
+
+function submitTemplateForm() {
+  if (!templateForm.name.trim() || (!templateForm.subjectEn.trim() && !templateForm.subjectZh.trim())) {
+    notifyToast('请填写模板名称以及至少一个语言版本的主题', 'warning')
+    return
+  }
+  const saved: BilingualTemplate = {
+    id: templateForm.id,
+    name: templateForm.name.trim(),
+    category: templateForm.category,
+    subjectEn: templateForm.subjectEn.trim() || templateForm.subjectZh.trim(),
+    subjectZh: templateForm.subjectZh.trim() || templateForm.subjectEn.trim(),
+    bodyEn: templateForm.bodyEn,
+    bodyZh: templateForm.bodyZh,
+  }
+  emit('saveTemplate', saved, templateIsNew.value)
+  form.templateId = saved.id
+  showTemplateModal.value = false
+}
+
+function requestDeleteTemplate() {
+  if (!ensureCanEditMarketing() || !selectedTemplate.value) return
+  if (props.templates.length <= 1) {
+    notifyToast('至少需要保留 1 个营销模板，无法删除最后一个模板', 'warning')
+    return
+  }
+  pendingDeleteTemplate.value = selectedTemplate.value
+}
+
+function confirmDeleteTemplate() {
+  if (!pendingDeleteTemplate.value) return
+  emit('deleteTemplate', pendingDeleteTemplate.value.id)
+  pendingDeleteTemplate.value = null
+}
+
+// 批次编辑 / 删除
+const showEditBatchModal = ref(false)
+const batchEditForm = reactive({
+  id: '',
+  segmentName: '',
+  timezoneStrategy: '',
+})
+const pendingDeleteBatch = ref<EmailCampaignBatch | null>(null)
+
+function openEditBatch(batch: EmailCampaignBatch) {
+  if (!ensureCanEditMarketing()) return
+  batchEditForm.id = batch.id
+  batchEditForm.segmentName = batch.segmentName
+  batchEditForm.timezoneStrategy = batch.timezoneStrategy
+  showEditBatchModal.value = true
+}
+
+function submitBatchEdit() {
+  if (!batchEditForm.segmentName.trim()) {
+    notifyToast('请填写批次名称/备注', 'warning')
+    return
+  }
+  emit('updateBatch', batchEditForm.id, {
+    segmentName: batchEditForm.segmentName.trim(),
+    timezoneStrategy: batchEditForm.timezoneStrategy.trim(),
+  })
+  showEditBatchModal.value = false
+}
+
+function requestDeleteBatch(batch: EmailCampaignBatch) {
+  if (!ensureCanEditMarketing()) return
+  pendingDeleteBatch.value = batch
+}
+
+function confirmDeleteBatch() {
+  if (!pendingDeleteBatch.value) return
+  emit('deleteBatch', pendingDeleteBatch.value.id)
+  pendingDeleteBatch.value = null
+}
 
 // 发送前实时合规核查（按邮箱去重 + 拦截个人退订 + 拦截整企黑名单 + 缺失无效地址）
 const preflightCheck = computed(() => {
@@ -217,6 +366,15 @@ const remainingQuota = computed(() => {
 const activeBatchId = ref<string>(props.batches[0]?.id || '')
 const selectedBatch = computed(
   () => props.batches.find((b) => b.id === activeBatchId.value) || props.batches[0] || null
+)
+
+watch(
+  () => props.batches.length,
+  () => {
+    if (!props.batches.some((b) => b.id === activeBatchId.value)) {
+      activeBatchId.value = props.batches[0]?.id || ''
+    }
+  }
 )
 
 function executeCampaign() {
@@ -370,7 +528,7 @@ function executeCampaign() {
           <label class="f-row">
             <span>双语营销模板</span>
             <select v-model="form.templateId" class="crm-select">
-              <option v-for="tpl in BILINGUAL_TEMPLATES" :key="tpl.id" :value="tpl.id">
+              <option v-for="tpl in templates" :key="tpl.id" :value="tpl.id">
                 [{{ tpl.category }}] {{ tpl.name }}
               </option>
             </select>
@@ -385,9 +543,22 @@ function executeCampaign() {
           </label>
         </div>
 
-        <!-- 模板预览 -->
-        <div class="tpl-preview">
-          <div class="tp-title">模板预览：{{ selectedTemplate.subjectEn }}</div>
+        <!-- 模板预览 + 模板增改删 -->
+        <div v-if="selectedTemplate" class="tpl-preview">
+          <div class="tp-head">
+            <div class="tp-title">模板预览：{{ selectedTemplate.subjectEn }}</div>
+            <div class="tp-ops">
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="openCreateTemplate">
+                <Plus :size="12" /> 新建模板
+              </button>
+              <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="openEditTemplate">
+                <Pencil :size="12" /> 编辑模板
+              </button>
+              <button type="button" class="crm-btn crm-btn-danger crm-btn-sm" @click="requestDeleteTemplate">
+                <Trash2 :size="12" /> 删除模板
+              </button>
+            </div>
+          </div>
           <div v-if="form.languageMode !== 'zh'" class="tp-body">{{ selectedTemplate.bodyEn }}</div>
           <div v-if="form.languageMode !== 'en'" class="tp-body zh">{{ selectedTemplate.bodyZh }}</div>
         </div>
@@ -453,6 +624,28 @@ function executeCampaign() {
       </div>
 
       <div v-if="selectedBatch" class="batch-detail">
+        <div class="bd-head">
+          <div>
+            <strong>{{ selectedBatch.id }}</strong>
+            <span class="bd-sub">{{ selectedBatch.segmentName }} · {{ selectedBatch.timezoneStrategy }}</span>
+          </div>
+          <div class="bd-ops">
+            <button
+              type="button"
+              class="crm-btn crm-btn-outline crm-btn-sm"
+              @click="openEditBatch(selectedBatch)"
+            >
+              <Pencil :size="12" /> 编辑批次
+            </button>
+            <button
+              type="button"
+              class="crm-btn crm-btn-danger crm-btn-sm"
+              @click="requestDeleteBatch(selectedBatch)"
+            >
+              <Trash2 :size="12" /> 删除批次
+            </button>
+          </div>
+        </div>
         <div class="bd-kpis tabular-nums">
           <div>
             <span>实发 / 送达</span>
@@ -541,6 +734,109 @@ function executeCampaign() {
         </div>
       </div>
     </section>
+
+    <!-- 模板新建 / 编辑弹窗 -->
+    <div v-if="showTemplateModal" class="camp-modal-backdrop" @click.self="showTemplateModal = false">
+      <div class="camp-modal crm-card">
+        <header class="cm-head">
+          <h3>{{ templateIsNew ? '新建双语营销模板' : '编辑双语营销模板' }}</h3>
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="showTemplateModal = false">
+            <X :size="13" /> 关闭
+          </button>
+        </header>
+        <div class="cm-form">
+          <div class="f-row-2">
+            <label class="f-row">
+              <span>模板名称</span>
+              <input v-model="templateForm.name" class="crm-input" placeholder="如：Q1 废铜展会回访模板" />
+            </label>
+            <label class="f-row">
+              <span>模板分类</span>
+              <select v-model="templateForm.category" class="crm-select">
+                <option value="注册邀约">注册邀约</option>
+                <option value="续费提醒">续费提醒</option>
+                <option value="认证补件">认证补件</option>
+                <option value="展会回访">展会回访</option>
+              </select>
+            </label>
+          </div>
+          <label class="f-row">
+            <span>英文主题</span>
+            <input v-model="templateForm.subjectEn" class="crm-input" />
+          </label>
+          <label class="f-row">
+            <span>中文主题</span>
+            <input v-model="templateForm.subjectZh" class="crm-input" />
+          </label>
+          <label class="f-row">
+            <span>英文正文</span>
+            <textarea v-model="templateForm.bodyEn" class="crm-textarea" rows="4" />
+          </label>
+          <label class="f-row">
+            <span>中文正文</span>
+            <textarea v-model="templateForm.bodyZh" class="crm-textarea" rows="4" />
+          </label>
+        </div>
+        <footer class="cm-foot">
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="showTemplateModal = false">
+            取消
+          </button>
+          <button type="button" class="crm-btn crm-btn-primary crm-btn-sm" @click="submitTemplateForm">
+            {{ templateIsNew ? '创建模板' : '保存修改' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 批次编辑弹窗 -->
+    <div v-if="showEditBatchModal" class="camp-modal-backdrop" @click.self="showEditBatchModal = false">
+      <div class="camp-modal crm-card small">
+        <header class="cm-head">
+          <h3>编辑营销批次信息</h3>
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="showEditBatchModal = false">
+            <X :size="13" /> 关闭
+          </button>
+        </header>
+        <div class="cm-form">
+          <label class="f-row">
+            <span>批次名称 / 备注</span>
+            <input v-model="batchEditForm.segmentName" class="crm-input" />
+          </label>
+          <label class="f-row">
+            <span>时区投递策略</span>
+            <input v-model="batchEditForm.timezoneStrategy" class="crm-input" />
+          </label>
+        </div>
+        <footer class="cm-foot">
+          <button type="button" class="crm-btn crm-btn-outline crm-btn-sm" @click="showEditBatchModal = false">
+            取消
+          </button>
+          <button type="button" class="crm-btn crm-btn-primary crm-btn-sm" @click="submitBatchEdit">
+            保存修改
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <ConfirmDialog
+      :open="Boolean(pendingDeleteTemplate)"
+      title="确认删除营销模板"
+      :description="`确定删除模板「${pendingDeleteTemplate?.name || ''}」？删除后无法在下拉列表中选用该模板（已发出历史批次不受影响）。`"
+      confirm-text="确认删除"
+      tone="danger"
+      @confirm="confirmDeleteTemplate"
+      @cancel="pendingDeleteTemplate = null"
+    />
+
+    <ConfirmDialog
+      :open="Boolean(pendingDeleteBatch)"
+      title="确认删除营销批次"
+      :description="`确定删除批次「${pendingDeleteBatch?.id || ''}（${pendingDeleteBatch?.segmentName || ''}）」？删除后仅从本页追踪列表移除，已写入工作台的跟进任务与客户动态会保留。`"
+      confirm-text="确认删除"
+      tone="danger"
+      @confirm="confirmDeleteBatch"
+      @cancel="pendingDeleteBatch = null"
+    />
   </div>
 </template>
 
@@ -631,9 +927,100 @@ function executeCampaign() {
   gap: 6px;
 }
 
+.tp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .tp-title {
   font-weight: 600;
   color: var(--crm-ink);
+}
+
+.tp-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bd-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.bd-head strong {
+  font-family: var(--crm-font-mono);
+  font-size: 13px;
+  color: var(--crm-ink);
+  display: block;
+}
+
+.bd-sub {
+  font-size: 11px;
+  color: var(--crm-text-muted);
+}
+
+.bd-ops {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.camp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: var(--crm-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.camp-modal {
+  width: min(640px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: var(--crm-shadow-md);
+}
+
+.camp-modal.small {
+  width: min(460px, 100%);
+}
+
+.cm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cm-head h3 {
+  font-size: 16px;
+  color: var(--crm-ink);
+}
+
+.cm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cm-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .tp-body {

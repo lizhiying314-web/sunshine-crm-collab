@@ -9,13 +9,16 @@ import {
   Server,
 } from 'lucide-vue-next'
 import type {
+  BilingualTemplate,
   CrossBoxFolder,
   EmailCampaignBatch,
+  InstantChatSession,
   MailAttachment,
   MailboxAccount,
   MailThread,
 } from './emailTypes'
 import {
+  BILINGUAL_TEMPLATES,
   INITIAL_CAMPAIGN_BATCHES,
   INITIAL_CHAT_SESSIONS,
   INITIAL_MAIL_THREADS,
@@ -41,10 +44,11 @@ const activeTab = ref<EmailTab>('inbox')
 
 const mailboxes = reactive<MailboxAccount[]>(JSON.parse(JSON.stringify(INITIAL_MAILBOXES)))
 const threads = reactive<MailThread[]>(JSON.parse(JSON.stringify(INITIAL_MAIL_THREADS)))
-const chatSessions = reactive(JSON.parse(JSON.stringify(INITIAL_CHAT_SESSIONS)))
+const chatSessions = reactive<InstantChatSession[]>(JSON.parse(JSON.stringify(INITIAL_CHAT_SESSIONS)))
 const campaignBatches = reactive<EmailCampaignBatch[]>(
   JSON.parse(JSON.stringify(INITIAL_CAMPAIGN_BATCHES))
 )
+const templates = reactive<BilingualTemplate[]>(JSON.parse(JSON.stringify(BILINGUAL_TEMPLATES)))
 
 const activeScopeMode = ref<'cross' | 'single'>('cross')
 const activeCrossFolder = ref<CrossBoxFolder>('inbox')
@@ -432,6 +436,34 @@ function handleCreateFollowupTask(thread: MailThread) {
   )
 }
 
+function handleDeleteThread(threadId: string, mode: 'trash' | 'permanent') {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗不可删除邮件', 'warning')
+    return
+  }
+  const idx = threads.findIndex((t) => t.id === threadId)
+  if (idx === -1) return
+  if (mode === 'trash') {
+    threads[idx].folder = 'Trash'
+    threads[idx].isUnread = false
+    selectedThreadId.value = null
+    notifyToast('已移入「已删除」，可在已删除文件夹中恢复或彻底删除', 'info')
+  } else {
+    const removed = threads.splice(idx, 1)[0]
+    if (selectedThreadId.value === threadId) {
+      selectedThreadId.value = threads[0]?.id || null
+    }
+    notifyToast(`已彻底删除邮件「${removed.subject}」`)
+  }
+}
+
+function handleRestoreThread(threadId: string) {
+  const th = threads.find((t) => t.id === threadId)
+  if (!th) return
+  th.folder = 'INBOX'
+  notifyToast('已恢复至收件箱')
+}
+
 function handleSendChat(sessionId: string, text: string) {
   const session = chatSessions.find((s: any) => s.id === sessionId)
   if (!session) return
@@ -461,8 +493,83 @@ function handleSendChat(sessionId: string, text: string) {
   })
 }
 
+function handleUpdateSession(updated: InstantChatSession) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗不可编辑会话绑定', 'warning')
+    return
+  }
+  const idx = chatSessions.findIndex((s) => s.id === updated.id)
+  if (idx === -1) return
+  chatSessions[idx] = updated
+  notifyToast(`已更新「${updated.companyName} · ${updated.contactName}」的会话绑定信息`)
+}
+
+function handleDeleteSession(sessionId: string) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗不可删除会话记录', 'warning')
+    return
+  }
+  const idx = chatSessions.findIndex((s) => s.id === sessionId)
+  if (idx === -1) return
+  const removed = chatSessions.splice(idx, 1)[0]
+  notifyToast(`已删除「${removed.companyName}」的 ${removed.channel} 会话窗口（客户档案历史时间线保留）`, 'info')
+}
+
 function handleCreateCampaignBatch(batch: EmailCampaignBatch) {
   campaignBatches.unshift(batch)
+}
+
+function handleSaveTemplate(tpl: BilingualTemplate, isNew: boolean) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗不可编辑营销模板', 'warning')
+    return
+  }
+  if (isNew) {
+    templates.unshift(tpl)
+    notifyToast(`已新建营销模板「${tpl.name}」`)
+  } else {
+    const idx = templates.findIndex((t) => t.id === tpl.id)
+    if (idx !== -1) templates[idx] = tpl
+    notifyToast(`已保存营销模板「${tpl.name}」`)
+  }
+}
+
+function handleDeleteTemplate(templateId: string) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗不可删除营销模板', 'warning')
+    return
+  }
+  if (templates.length <= 1) {
+    notifyToast('至少需要保留 1 个营销模板', 'warning')
+    return
+  }
+  const idx = templates.findIndex((t) => t.id === templateId)
+  if (idx === -1) return
+  const removed = templates.splice(idx, 1)[0]
+  notifyToast(`已删除营销模板「${removed.name}」`, 'info')
+}
+
+function handleUpdateBatch(batchId: string, patch: { segmentName: string; timezoneStrategy: string }) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗不可编辑营销批次', 'warning')
+    return
+  }
+  const batch = campaignBatches.find((b) => b.id === batchId)
+  if (!batch) return
+  batch.segmentName = patch.segmentName
+  batch.timezoneStrategy = patch.timezoneStrategy
+  notifyToast(`已更新批次 ${batch.id} 信息`)
+}
+
+function handleDeleteBatch(batchId: string) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗不可删除营销批次', 'warning')
+    return
+  }
+  const idx = campaignBatches.findIndex((b) => b.id === batchId)
+  if (idx === -1) return
+  const removed = campaignBatches.splice(idx, 1)[0]
+  notifyToast(`已删除营销批次 ${removed.id}`, 'info')
 }
 
 function handleSimulateReplyToTask(batchId: string, recipientEmail: string) {
@@ -510,6 +617,57 @@ function handleSimulateReplyToTask(batchId: string, recipientEmail: string) {
 function handleAddMailbox(account: MailboxAccount) {
   mailboxes.unshift(account)
   notifyToast(`已绑定工作邮箱 ${account.email} 并完成收发连通测试！`)
+}
+
+function handleUpdateMailbox(account: MailboxAccount) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗仅查阅审批资料，不可编辑邮箱配置', 'warning')
+    return
+  }
+  const idx = mailboxes.findIndex((m) => m.id === account.id)
+  if (idx === -1) return
+  mailboxes[idx] = account
+  if (!mailboxes.some((m) => m.id === activeMailboxId.value)) {
+    activeMailboxId.value = mailboxes[0]?.id || ''
+  }
+  notifyToast(`已更新邮箱「${account.label}（${account.email}）」配置！`)
+}
+
+function handleDeleteMailbox(id: string) {
+  if (store.currentUser.value.role === 'auditor') {
+    notifyToast('权限拦截：审核岗仅查阅审批资料，不可删除邮箱配置', 'warning')
+    return
+  }
+  const idx = mailboxes.findIndex((m) => m.id === id)
+  if (idx === -1) return
+  const removed = mailboxes.splice(idx, 1)[0]
+
+  // 若删除默认发件箱且仍有已连接邮箱，自动顺位指定默认发件账号
+  if (removed.isDefaultSend) {
+    const nextConnected = mailboxes.find((m) => m.status === 'connected')
+    if (nextConnected) {
+      nextConnected.isDefaultSend = true
+    }
+  }
+
+  // 若当前处于被删邮箱的单箱视图，安全回退到跨箱收件汇总
+  if (activeScopeMode.value === 'single' && activeMailboxId.value === id) {
+    activeScopeMode.value = 'cross'
+    activeCrossFolder.value = 'inbox'
+    activeMailboxId.value = mailboxes[0]?.id || ''
+    selectedThreadId.value = null
+  } else if (activeMailboxId.value === id) {
+    activeMailboxId.value = mailboxes[0]?.id || ''
+  }
+
+  // 符合 PDF P10：历史原信与附件保留，仅标记来源邮箱已移除/归档
+  threads.forEach((t) => {
+    if (t.mailboxId === id) {
+      t.archivedAfterUnbind = true
+    }
+  })
+
+  notifyToast(`已删除邮箱配置「${removed.label}」（关联历史邮件已归档保留）`, 'info')
 }
 
 function handleSetDefaultMailbox(id: string) {
@@ -669,26 +827,37 @@ function syncAllMailboxes() {
       @mark-followup-done="handleMarkFollowupDone"
       @mark-effective-inbound="handleMarkEffectiveInbound"
       @create-followup-task="handleCreateFollowupTask"
+      @delete-thread="handleDeleteThread"
+      @restore-thread="handleRestoreThread"
     />
 
     <InstantChatTab
       v-else-if="activeTab === 'chat'"
       :sessions="chatSessions"
       @send-chat="handleSendChat"
+      @update-session="handleUpdateSession"
+      @delete-session="handleDeleteSession"
     />
 
     <CampaignMarketingTab
       v-else-if="activeTab === 'campaign'"
       :mailboxes="mailboxes"
       :batches="campaignBatches"
+      :templates="templates"
       @create-batch="handleCreateCampaignBatch"
       @simulate-reply-to-task="handleSimulateReplyToTask"
+      @save-template="handleSaveTemplate"
+      @delete-template="handleDeleteTemplate"
+      @update-batch="handleUpdateBatch"
+      @delete-batch="handleDeleteBatch"
     />
 
     <MailboxSettingsTab
       v-else
       :mailboxes="mailboxes"
       @add-mailbox="handleAddMailbox"
+      @update-mailbox="handleUpdateMailbox"
+      @delete-mailbox="handleDeleteMailbox"
       @set-default="handleSetDefaultMailbox"
       @toggle-bind="handleToggleBindMailbox"
       @test-connection="handleTestMailboxConnection"
